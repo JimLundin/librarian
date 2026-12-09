@@ -198,7 +198,6 @@ class IndexFiles:
         return record()
 
     def _build(self, root: Path, plan: IndexPlan) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         _ = FrozenList(self._prepare(root, command) for command in plan.setup)
         parts = FrozenList(
             self._run(root, command, number)

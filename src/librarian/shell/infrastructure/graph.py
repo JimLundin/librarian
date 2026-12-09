@@ -13,7 +13,6 @@ from librarian.core.graph import (
     FileImport,
     NamedTarget,
     NameUse,
-    affected_tests,
     edges_from_names,
     edges_to,
     start_walk,
@@ -422,9 +421,3 @@ class GraphStore:
                 depth,
             )
         return walk.reached
-
-    def affected_tests(
-        self, symbol_ids: Sequence[str], depth: int | None = None
-    ) -> FrozenList[str]:
-        reach = (*symbol_ids, *self.impact(symbol_ids, depth))
-        return affected_tests(self.kinds(reach))
