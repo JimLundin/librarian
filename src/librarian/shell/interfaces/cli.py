@@ -4,7 +4,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Final, Literal, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from pydantic import Field, TypeAdapter
 
@@ -20,8 +20,8 @@ OK: Final = 0
 REFUSED: Final = 1
 
 
-def _agent(value: str | None) -> str:
-    found = agent_name(value, os.environ.get(AGENT_ENV))
+def _agent(value: str | None, environment: str | None) -> str:
+    found = agent_name(value, environment)
     if found is None:
         raise SystemExit(NO_AGENT)
     return found
@@ -34,7 +34,7 @@ class HookCommand:
     repo: str
 
     @staticmethod
-    def run(_librarian: Librarian) -> int:
+    def run(_librarian: Librarian, _agent: str | None) -> int:
         return hook.run()
 
 
@@ -46,8 +46,10 @@ class GateCommand:
     agent: str | None
     no_notify: bool
 
-    def run(self, librarian: Librarian) -> int:
-        decision = librarian.gate(_agent(self.agent), notify=not self.no_notify)
+    def run(self, librarian: Librarian, agent: str | None) -> int:
+        decision = librarian.gate(
+            _agent(self.agent, agent), notify=not self.no_notify
+        )
         _ = sys.stderr.write(report(decision))
         return OK if decision.allowed else REFUSED
 
@@ -59,8 +61,8 @@ class McpCommand:
     repo: str
 
     @staticmethod
-    def run(librarian: Librarian) -> int:
-        build_server(librarian, os.environ.get(AGENT_ENV)).run()
+    def run(librarian: Librarian, agent: str | None) -> int:
+        build_server(librarian, agent).run()
         return OK
 
 
@@ -72,7 +74,7 @@ class MapCommand:
     base: str | None
     summary: bool
 
-    def run(self, librarian: Librarian) -> int:
+    def run(self, librarian: Librarian, _agent: str | None) -> int:
         codemap = librarian.codemap(self.base)
         _ = sys.stdout.write(
             summary(codemap) if self.summary else page(codemap)
@@ -123,11 +125,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    environment: Mapping[str, str] = os.environ,
+) -> int:
     namespace = build_parser().parse_args(argv)
     command = COMMAND.validate_python(vars(namespace))
-    match Librarian.at(Path(command.repo), os.environ):
+    match Librarian.at(Path(command.repo), environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
-            return command.run(librarian)
+            return command.run(librarian, environment.get(AGENT_ENV))

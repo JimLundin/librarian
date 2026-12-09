@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from librarian.core.indexers import missing_message
 from librarian.shell.application import Librarian
@@ -14,8 +14,8 @@ USAGE: Final = (
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
-def _rebuild(root: Path) -> int:
-    match Librarian.at(root, os.environ):
+def _rebuild(root: Path, environment: Mapping[str, str]) -> int:
+    match Librarian.at(root, environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
@@ -24,10 +24,12 @@ def _rebuild(root: Path) -> int:
             return OK
 
 
-def main(arguments: Sequence[str]) -> int:
+def main(
+    arguments: Sequence[str], environment: Mapping[str, str] = os.environ
+) -> int:
     match arguments:
         case [_, root]:
-            return _rebuild(Path(root))
+            return _rebuild(Path(root), environment)
         case _:
             raise SystemExit(USAGE)
 
