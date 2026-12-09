@@ -1,0 +1,30 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "librarian"
+version = "0.3.0"
+description = "Symbol-level leases for parallel coding agents (part of Orchestra)"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "tree-sitter>=0.23",
+    "tree-sitter-python>=0.23",
+    "tree-sitter-typescript>=0.23",
+    "tree-sitter-rust>=0.23",
+]
+
+[project.optional-dependencies]
+mcp = ["mcp>=1.2"]  # 1.x (FastMCP) and 2.x (MCPServer) both work
+dev = ["pytest>=8", "mcp>=1.2"]
+
+[project.scripts]
+librarian = "librarian.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/librarian"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
