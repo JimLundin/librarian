@@ -45,7 +45,7 @@ def status(leases: Sequence[Lease]) -> str:
 
 def graph_header(stats: GraphStats) -> str:
     mode = (
-        f"SCIP, {stats.exact_symbols}/{stats.symbols} symbols exact (rest by name)"
+        f"SCIP, {stats.exact_symbols}/{stats.symbols} symbols exact, {stats.named_files} files by name"
         if stats.scip_edges
         else "names only (run `librarian index` for exact edges)"
     )

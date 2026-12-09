@@ -127,9 +127,10 @@ class IndexMeta:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Hashes:
-    header: str
-    body: str
+class SymbolHashes:
+    id: str
+    header_hash: str
+    body_hash: str
 
 
 @final
@@ -323,12 +324,24 @@ def index_meta(commit: str | None, sources: Mapping[str, bytes]) -> IndexMeta:
     return IndexMeta(commit, FrozenList(starmap(snapshot, sources.items())))
 
 
-def indexed_hashes(meta: IndexMeta) -> FrozenOrderedDict[str, Hashes]:
-    return FrozenOrderedDict(
-        (symbol.id, Hashes(symbol.header_hash, symbol.body_hash))
-        for snap in meta.files
-        for symbol in snap.symbols
+def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
+    return FrozenList(
+        SymbolHashes(symbol.id, symbol.header_hash, symbol.body_hash)
+        for symbol in symbols
     )
+
+
+def indexed_hashes(meta: IndexMeta) -> FrozenList[SymbolHashes]:
+    return symbol_hashes(
+        FrozenList(chain.from_iterable(snap.symbols for snap in meta.files))
+    )
+
+
+def exact_symbols(
+    symbols: Sequence[SymbolHashes], indexed: Sequence[SymbolHashes]
+) -> FrozenList[str]:
+    known = FrozenOrderedSet(indexed)
+    return FrozenList(symbol.id for symbol in symbols if symbol in known)
 
 
 def _containers(

@@ -6,8 +6,14 @@ lazy from pathlib import Path
 import pytest
 from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.edges import Edge, EdgeKind
-from librarian.core.scip import decode_index, index_meta, scip_edges
+from librarian.core.edges import Edge, EdgeKind, Evidence
+from librarian.core.scip import (
+    SymbolHashes,
+    decode_index,
+    exact_symbols,
+    index_meta,
+    scip_edges,
+)
 from librarian.core.symbols import Position
 from tests.scip_fixtures import (
     CALLER,
@@ -110,6 +116,71 @@ def test_typed_edges(scip_repo: Path) -> None:
 def test_fully_fresh_index_is_exact_everywhere(scip_repo: Path) -> None:
     stats = synced(scip_repo).stats()
     assert stats.exact_symbols == stats.symbols
+
+
+LATE: Final = """\
+from billing import total
+
+
+def late(items):
+    return total(items)
+"""
+
+
+def test_a_current_index_serves_indexed_files_without_names(
+    scip_repo: Path,
+) -> None:
+    graph = synced(scip_repo)
+    assert not graph.dependents("caller.py::total")
+    assert not graph.impact(("caller.py::total",)).reach
+    assert all(
+        edge.evidence is Evidence.SCIP
+        for edge in graph.dependents("billing.py::total")
+    )
+    assert graph.stats().named_files == 0
+
+
+def test_a_caller_added_after_the_build_is_served_by_names(
+    scip_repo: Path,
+) -> None:
+    _ = (scip_repo / "late.py").write_text(LATE)
+    graph = synced(scip_repo)
+    found = {e.src: e.evidence for e in graph.dependents("billing.py::total")}
+    assert entry(found, "late.py::late") is Evidence.NAME
+    assert entry(found, "caller.py::report") is Evidence.SCIP
+    assert "late.py::late" in graph.impact(("billing.py::total",)).reach
+    assert dependents(graph, "caller.py::total") == FrozenOrderedSet((
+        "late.py::late",
+    ))
+    assert graph.stats().named_files == 1
+
+
+def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
+    same = SymbolHashes("a.py::f", "h", "b")
+    symbols = (
+        same,
+        SymbolHashes("a.py::g", "h", "new"),
+        SymbolHashes("a.py::k", "new", "b"),
+        SymbolHashes("b.py::n", "h", "b"),
+    )
+    indexed = (
+        same,
+        SymbolHashes("a.py::g", "h", "old"),
+        SymbolHashes("a.py::k", "old", "b"),
+    )
+    assert exact_symbols(symbols, indexed) == FrozenList(("a.py::f",))
+
+
+def test_an_edited_file_serves_names_only_from_its_changed_symbols(
+    scip_repo: Path,
+) -> None:
+    _ = (scip_repo / "billing.py").write_text(
+        BILLING.replace("self.amount() * RATE", "total(self.items) * RATE")
+    )
+    graph = synced(scip_repo)
+    found = {e.src: e.evidence for e in graph.dependents("caller.py::total")}
+    assert found == {"billing.py::Invoice.vat": Evidence.NAME}
+    assert graph.stats().named_files == 1
 
 
 def test_edited_file_keeps_exact_edges_for_untouched_symbols(

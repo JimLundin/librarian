@@ -60,6 +60,7 @@ class GraphStats:
     symbols: int
     exact_symbols: int
     scip_edges: int
+    named_files: int
 
 
 def edges_to(

@@ -30,7 +30,9 @@ SNAPSHOTS: Final = FrozenList((
     Snapshot("a.py", "h", FrozenList(), FrozenList()),
     Snapshot("b.py", "h", FrozenList(), FrozenList()),
 ))
-STATS: Final = GraphStats(files=3, symbols=10, exact_symbols=4, scip_edges=5)
+STATS: Final = GraphStats(
+    files=3, symbols=10, exact_symbols=4, scip_edges=5, named_files=1
+)
 CALL: Final = Edge("a.py::f", "b.py::g", EdgeKind.CALL, "a.py")
 NAMED: Final = Edge("a.py::f", "b.py::h", EdgeKind.REF, "a.py", Evidence.NAME)
 
@@ -125,9 +127,11 @@ def test_render_status() -> None:
 
 def test_render_graph_lines() -> None:
     assert render.graph_header(STATS) == (
-        "# graph: 3 files, SCIP, 4/10 symbols exact (rest by name)\n"
+        "# graph: 3 files, SCIP, 4/10 symbols exact, 1 files by name\n"
     )
-    names_only = GraphStats(files=1, symbols=2, exact_symbols=0, scip_edges=0)
+    names_only = GraphStats(
+        files=1, symbols=2, exact_symbols=0, scip_edges=0, named_files=1
+    )
     assert render.graph_header(names_only) == (
         "# graph: 1 files, names only (run `librarian index` for exact edges)\n"
     )

@@ -20,7 +20,14 @@ from librarian.core.graph import (
     step,
 )
 from librarian.core.languages import spec_for
-from librarian.core.scip import IndexContents, content_hash, indexed_hashes
+from librarian.core.scip import (
+    IndexContents,
+    SymbolHashes,
+    content_hash,
+    exact_symbols,
+    indexed_hashes,
+    symbol_hashes,
+)
 from librarian.core.symbols import DECLARATIONS, SymbolKind, simple_name
 from librarian.core.sync import (
     ReadFile,
@@ -98,23 +105,6 @@ DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
 """
-MARK_EXACT: Final = """
-UPDATE graph_symbols SET exact = EXISTS (
-    SELECT 1 FROM graph_indexed i
-    WHERE i.id = graph_symbols.id
-    AND i.header_hash = graph_symbols.header_hash
-    AND i.body_hash = graph_symbols.body_hash
-)
-"""
-MARK_EXACT_IN: Final = """
-UPDATE graph_symbols SET exact = EXISTS (
-    SELECT 1 FROM graph_indexed i
-    WHERE i.id = graph_symbols.id
-    AND i.header_hash = graph_symbols.header_hash
-    AND i.body_hash = graph_symbols.body_hash
-)
-WHERE path IN (SELECT value FROM json_each(?))
-"""
 
 
 @final
@@ -137,6 +127,8 @@ type NamedTargetRows = Listed[NamedTarget]
 TARGETS: Final = TypeAdapter[NamedTargetRows](NamedTargetRows)
 type StoredFileRows = Listed[StoredFile]
 STORED: Final = TypeAdapter[StoredFileRows](StoredFileRows)
+type SymbolHashesRows = Listed[SymbolHashes]
+HASHES: Final = TypeAdapter[SymbolHashesRows](SymbolHashesRows)
 type MetaValueRows = Listed[MetaValue]
 META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows)
 type ExactnessRows = Listed[Exactness]
@@ -191,6 +183,22 @@ def _forget(db: sqlite3.Connection, paths: Sequence[str]) -> None:
     )
 
 
+def _mark_exact(
+    db: sqlite3.Connection, symbols: Sequence[SymbolHashes]
+) -> None:
+    ids = _paths(symbol.id for symbol in symbols)
+    indexed = fetch(
+        db,
+        HASHES,
+        "SELECT id, header_hash, body_hash FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
+        (ids,),
+    )
+    _ = db.execute(
+        "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
+        (_paths(exact_symbols(symbols, indexed)), ids),
+    )
+
+
 def _update_stats(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "UPDATE graph_files SET mtime_ns = ?, size = ? WHERE path = ?",
@@ -230,7 +238,14 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
             for file in files
         ),
     )
-    _ = db.execute(MARK_EXACT_IN, (_paths(file.path for file in files),))
+    _mark_exact(
+        db,
+        symbol_hashes(
+            FrozenList(
+                symbol for _, contents in found for symbol in contents.symbols
+            )
+        ),
+    )
 
 
 def _read(root: Path, path: str, stat: FileStat) -> ReadFile:
@@ -266,15 +281,22 @@ class GraphStore:
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
                 (
-                    (sid, hashes.header, hashes.body)
-                    for sid, hashes in indexed_hashes(contents.meta).items()
+                    (hashes.id, hashes.header_hash, hashes.body_hash)
+                    for hashes in indexed_hashes(contents.meta)
                 ),
             )
             _ = db.execute(
                 "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
                 (stamp,),
             )
-            _ = db.execute(MARK_EXACT)
+            _mark_exact(
+                db,
+                fetch(
+                    db,
+                    HASHES,
+                    "SELECT id, header_hash, body_hash FROM graph_symbols",
+                ),
+            )
 
     def sync(self, root: Path, paths: Sequence[str]) -> SyncReport:
         files = FrozenList(path for path in paths if spec_for(path) is not None)
@@ -401,5 +423,5 @@ class GraphStore:
             return one(
                 db,
                 STATS,
-                "SELECT (SELECT COUNT(*) FROM graph_files) AS files, (SELECT COUNT(*) FROM graph_symbols) AS symbols, (SELECT COUNT(*) FROM graph_symbols WHERE exact = 1) AS exact_symbols, (SELECT COUNT(*) FROM graph_edges) AS scip_edges",
+                "SELECT (SELECT COUNT(*) FROM graph_files) AS files, (SELECT COUNT(*) FROM graph_symbols) AS symbols, (SELECT COUNT(*) FROM graph_symbols WHERE exact = 1) AS exact_symbols, (SELECT COUNT(*) FROM graph_edges) AS scip_edges, (SELECT COUNT(DISTINCT path) FROM graph_symbols WHERE exact = 0) AS named_files",
             )
