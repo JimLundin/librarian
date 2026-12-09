@@ -180,7 +180,7 @@ class Librarian:
             case modules:
                 return import_closure(
                     modules,
-                    self._current().file_imports(),
+                    self.graph.file_imports(),
                     tests=reads.tests_that_reach,
                 )
 
