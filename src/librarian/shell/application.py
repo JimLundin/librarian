@@ -9,7 +9,12 @@ from librarian.core.check import AUTO_INTENT, Decision, decide, needed
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
-from librarian.core.graph import Impact, affected_tests, reads_to_claim
+from librarian.core.graph import (
+    Impact,
+    affected_tests,
+    import_closure,
+    reads_to_claim,
+)
 from librarian.core.indexers import configured, given, plan, stale
 from librarian.core.keys import content_key, read_paths
 from librarian.core.notices import contract_changes, messages, subjects
@@ -146,6 +151,13 @@ class Librarian:
         graph = self._current()
         reach = graph.impact(symbols, depth)
         return Impact(reach, affected_tests(graph.kinds((*symbols, *reach))))
+
+    def import_closure(
+        self, files: Sequence[str], *, tests: bool = False
+    ) -> FrozenList[str]:
+        return import_closure(
+            files, self._current().file_imports(), tests=tests
+        )
 
     def reads_to_claim(
         self, agent: str, symbols: Sequence[str]

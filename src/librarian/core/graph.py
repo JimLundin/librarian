@@ -13,7 +13,8 @@ from librarian.core.edges import (
     kind_for_target,
     of_kinds,
 )
-from librarian.core.symbols import SymbolKind, path_of
+from librarian.core.grouping import group
+from librarian.core.symbols import SymbolKind, module_id, path_of
 
 NO_INDEX: Final = "none"
 TEST_PATH: Final = re.compile(
@@ -35,6 +36,13 @@ class NameUse:
 class NamedTarget:
     id: str
     kind: SymbolKind
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class FileImport:
+    path: str
+    target: str
 
 
 @final
@@ -155,3 +163,42 @@ def _distance_first(hop: tuple[str, int]) -> tuple[int, str]:
 
 def nearest_first(reach: Mapping[str, int]) -> FrozenList[tuple[str, int]]:
     return FrozenList(sorted(reach.items(), key=_distance_first))
+
+
+def _reach(
+    seeds: Sequence[str], links: Mapping[str, FrozenOrderedSet[str]]
+) -> FrozenOrderedSet[str]:
+    seen = FrozenOrderedSet(seeds)
+    frontier = FrozenList(seen)
+    while frontier:
+        new = FrozenOrderedSet(
+            linked
+            for path in frontier
+            for linked in links.get(path, FrozenOrderedSet[str]())
+            if linked not in seen
+        )
+        seen |= new
+        frontier = FrozenList(new)
+    return seen
+
+
+def _tests_reaching(
+    closure: Sequence[str], pairs: Sequence[tuple[str, str]]
+) -> FrozenOrderedSet[str]:
+    importers = group(FrozenList((imported, path) for path, imported in pairs))
+    return FrozenOrderedSet(
+        path for path in _reach(closure, importers) if is_test(module_id(path))
+    )
+
+
+def import_closure(
+    files: Sequence[str], imports: Sequence[FileImport], *, tests: bool
+) -> FrozenList[str]:
+    pairs = FrozenList((use.path, path_of(use.target)) for use in imports)
+    closure = _reach(files, group(pairs))
+    reaching = (
+        _tests_reaching(FrozenList(closure), pairs)
+        if tests
+        else FrozenOrderedSet[str]()
+    )
+    return FrozenList(sorted(closure | reaching))

@@ -8,8 +8,9 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
 
-from librarian.core.edges import CONTRACT_KINDS, Edge, of_kinds
+from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind, of_kinds
 from librarian.core.graph import (
+    FileImport,
     NamedTarget,
     NameUse,
     affected_tests,
@@ -43,7 +44,6 @@ from librarian.shell.infrastructure.shared.database import (
     one,
     transaction,
 )
-lazy from librarian.core.edges import EdgeKind
 lazy from librarian.core.sync import FileStat, ReadFile
 
 SCHEMA_VERSION: Final = "3"
@@ -116,6 +116,8 @@ class Exactness:
 
 type EdgeRows = Listed[Edge]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
+type FileImportRows = Listed[FileImport]
+FILE_IMPORTS: Final = TypeAdapter[FileImportRows](FileImportRows)
 type NameUseRows = Listed[NameUse]
 NAME_USES: Final = TypeAdapter[NameUseRows](NameUseRows)
 type NamedTargetRows = Listed[NamedTarget]
@@ -391,6 +393,18 @@ class GraphStore:
         return edges_from_names(
             symbol_id, self._named_targets(symbol_id), kinds
         )
+
+    def file_imports(self) -> FrozenList[FileImport]:
+        with connect(self.path) as db:
+            return fetch(
+                db,
+                FILE_IMPORTS,
+                "SELECT path, dst AS target FROM graph_edges WHERE kind = ? UNION SELECT n.path, s.id FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) ORDER BY 1, 2",
+                (
+                    EdgeKind.IMPORT.value,
+                    _paths(kind.value for kind in DECLARATIONS),
+                ),
+            )
 
     def impact(
         self,
