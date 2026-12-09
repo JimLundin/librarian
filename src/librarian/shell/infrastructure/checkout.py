@@ -7,7 +7,13 @@ lazy from pathlib import PurePath
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import (
+    GIT_STATUS_CONFLICTED,
+    GIT_STATUS_WT_DELETED,
+    GIT_STATUS_WT_MODIFIED,
     GIT_STATUS_WT_NEW,
+    GIT_STATUS_WT_RENAMED,
+    GIT_STATUS_WT_TYPECHANGE,
+    GIT_STATUS_WT_UNREADABLE,
     Blob,
     Commit,
     Index,
@@ -17,9 +23,18 @@ from pygit2 import (
     Tree,
     discover_repository,
 )
+from pygit2 import hash as blob_hash
 
+from librarian.core.keys import Digest
 from librarian.core.sync import FileStat
-from librarian.core.tree import FileTree, InvalidPath, file_tree, parse_paths
+from librarian.core.tree import (
+    File,
+    FileTree,
+    InvalidPath,
+    RepoPath,
+    file_tree,
+    parse_paths,
+)
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
@@ -27,6 +42,14 @@ from librarian.shell.infrastructure.shared.files import (
 
 STATE_DIR: Final = "librarian"
 DATABASE: Final = "leases.db"
+WORKTREE_CHANGES: Final = (
+    GIT_STATUS_WT_MODIFIED
+    | GIT_STATUS_WT_DELETED
+    | GIT_STATUS_WT_TYPECHANGE
+    | GIT_STATUS_WT_RENAMED
+    | GIT_STATUS_WT_UNREADABLE
+    | GIT_STATUS_CONFLICTED
+)
 
 
 def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
@@ -85,6 +108,39 @@ class Checkout:
             for path in paths
             if (data := self.read(path)) is not None
         )
+
+    def _worktree_changes(self) -> FrozenOrderedSet[str]:
+        return FrozenOrderedSet(
+            path
+            for path, flags in self.repository.status(
+                untracked_files="no"
+            ).items()
+            if flags & WORKTREE_CHANGES
+        )
+
+    def digests(self, tree: FileTree) -> FrozenOrderedDict[RepoPath, Digest]:
+        blob_ids = self._entries()
+        changed = self._worktree_changes()
+        files = FrozenList(
+            (file.path, str(file.path))
+            for file in tree.nodes.values()
+            if isinstance(file, File)
+        )
+        edited = self.contents(
+            FrozenList(path for _, path in files if path in changed)
+        )
+        clean = (
+            (repo_path, Digest(str(blob_id)))
+            for repo_path, path in files
+            if path not in changed
+            and (blob_id := blob_ids.get(path)) is not None
+        )
+        hashed = (
+            (repo_path, Digest(str(blob_hash(data))))
+            for repo_path, path in files
+            if (data := edited.get(path)) is not None
+        )
+        return FrozenOrderedDict(sorted((*clean, *hashed)))
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(

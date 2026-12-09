@@ -3,7 +3,16 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
-from librarian.core.keys import Reads
+from librarian.core.keys import (
+    CheckName,
+    Digest,
+    InputName,
+    Part,
+    Reads,
+    Scope,
+    Tool,
+    Version,
+)
 from librarian.core.selection import (
     Exactly,
     ImportedBy,
@@ -15,12 +24,22 @@ from librarian.core.selection import (
 from librarian.core.tree import Role
 from librarian.shell.interfaces.library import Keys
 from tests.scip_fixtures import index
-from tests.support import init, librarian_at, stage, tracked_file, write_index
+from tests.support import (
+    init,
+    librarian_at,
+    repo_path,
+    stage,
+    tracked_file,
+    write_index,
+)
+lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
-CHECK: Final = "lint"
-SCOPE: Final = "src"
-PINS: Final = FrozenOrderedDict[str, str]((("ruff", "0.17.6"),))
+CHECK: Final = CheckName("lint")
+SCOPE: Final = Scope(repo_path("src"), None)
+PINS: Final = FrozenOrderedDict[Tool, Version]((
+    (Tool("ruff"), Version("0.17.6")),
+))
 SOURCES: Final = (
     ("a.py", "from b import f\n\n\ndef g():\n    return f()\n"),
     ("b.py", "def f():\n    return 1\n"),
@@ -62,7 +81,7 @@ def _reaching(keys: Keys) -> Selection:
     return Union(FrozenList((module, tests)))
 
 
-def _key(keys: Keys, selection: Selection) -> str:
+def _key(keys: Keys, selection: Selection) -> Key:
     return keys.key(CHECK, SCOPE, Reads(selection, PINS))
 
 
@@ -100,20 +119,29 @@ def test_many_keys_refresh_the_graph_once(tmp_path: Path) -> None:
     assert librarian_at(root).refresh().files.parsed == 1
 
 
-def _digested(keys: Keys, digest: str) -> str:
+def _digested(keys: Keys, digest: Digest) -> Key:
     return keys.key(
         CHECK,
         SCOPE,
         Reads(
             _exactly(keys, "a.py"),
             PINS,
-            FrozenOrderedDict[str, str]((("schema", digest),)),
+            FrozenOrderedDict(((InputName("schema"), digest),)),
         ),
     )
 
 
-def test_a_digest_changes_the_key(tmp_path: Path) -> None:
+def test_an_input_digest_changes_the_key(tmp_path: Path) -> None:
     keys = _keys(_repo(tmp_path / "repo"))
-    first = _digested(keys, "1a2b")
-    assert _digested(keys, "1a2b") == first
-    assert _digested(keys, "3c4d") != first
+    first = _digested(keys, Digest("1a2b"))
+    assert _digested(keys, Digest("1a2b")) == first
+    assert _digested(keys, Digest("3c4d")) != first
+
+
+def test_a_scope_in_a_part_keys_apart_from_one_without(tmp_path: Path) -> None:
+    keys = _keys(_repo(tmp_path / "repo"))
+    reads = Reads(_exactly(keys, "a.py"), PINS)
+    path = repo_path("tests")
+    assert keys.key(CHECK, Scope(path, None), reads) != keys.key(
+        CHECK, Scope(path, Part(path)), reads
+    )

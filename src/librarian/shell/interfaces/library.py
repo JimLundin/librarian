@@ -3,17 +3,15 @@ from dataclasses import dataclass
 from typing import final
 lazy from pathlib import Path
 
-from librarian.core.tree import InvalidPath
+from librarian.core.keys import CheckName, Key, KeySession, Reads, Scope
+from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.keys import Reads
-lazy from librarian.core.tree import FileTree
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Keys:
-    librarian: Librarian
-    tree: FileTree
+    session: KeySession
 
     @classmethod
     def at(cls, repo: Path) -> Keys | InvalidPath | None:
@@ -22,15 +20,19 @@ class Keys:
                 return None
             case librarian:
                 _ = librarian.refresh()
-                return cls._opened(librarian)
+                return cls._opened(librarian.keys())
 
     @classmethod
-    def _opened(cls, librarian: Librarian) -> Keys | InvalidPath:
-        match librarian.checkout.tree():
-            case InvalidPath() as invalid:
-                return invalid
-            case tree:
-                return cls(librarian, tree)
+    def _opened(cls, session: KeySession | InvalidPath) -> Keys | InvalidPath:
+        match session:
+            case InvalidPath():
+                return session
+            case _:
+                return cls(session)
 
-    def key(self, check: str, scope: str, reads: Reads) -> str:
-        return self.librarian.key(check, scope, reads, self.tree)
+    @property
+    def tree(self) -> FileTree:
+        return self.session.tree
+
+    def key(self, check: CheckName, scope: Scope, reads: Reads) -> Key:
+        return self.session.key(check, scope, reads)

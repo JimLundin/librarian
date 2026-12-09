@@ -1,4 +1,4 @@
-import hashlib
+from hashlib import sha256
 from typing import Final
 
 from ordered.types import FrozenList, FrozenOrderedDict
@@ -7,10 +7,23 @@ from librarian.core.diff import Change, ChangeKind, diff_symbols
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import NameUse, edges_to
 from librarian.core.indexers import IndexPlan, given
-from librarian.core.keys import content_key
+from librarian.core.keys import (
+    CheckName,
+    Digest,
+    InputName,
+    Part,
+    Reads,
+    Scope,
+    Tool,
+    Version,
+    content_key,
+)
 from librarian.core.leases import Lease, Mode, Request, plan_claim
+from librarian.core.selection import Under
 from librarian.core.symbols import Position, Symbol, SymbolKind
+from librarian.core.tree import ROOT, Directory
 from librarian.core.views import LeaseView, lease_views
+from tests.support import repo_path
 
 F: Final = "a.py::f"
 G: Final = "a.py::g"
@@ -93,14 +106,16 @@ def test_a_lease_view_keeps_its_base_commit() -> None:
 
 
 def test_a_content_key_hashes_one_canonical_document() -> None:
-    data = hashlib.sha256(b"x").hexdigest()
-    document = f'{{"check":"lint","scope":"src","pins":[["ruff","1"]],"digests":[["part","d"]],"files":[["a.py","{data}"]]}}'
-    expected = hashlib.sha256(document.encode()).hexdigest()
+    document = '{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]],"files":[["a.py","1a"]]}'
+    expected = sha256(document.encode()).hexdigest()
     key = content_key(
-        "lint",
-        "src",
-        FrozenOrderedDict({"a.py": b"x"}),
-        FrozenOrderedDict({"ruff": "1"}),
-        FrozenOrderedDict({"part": "d"}),
+        CheckName("lint"),
+        Scope(repo_path("src"), Part(ROOT)),
+        FrozenOrderedDict(((repo_path("a.py"), Digest("1a")),)),
+        Reads(
+            Under(Directory(ROOT, FrozenList())),
+            FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
+            FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
+        ),
     )
     assert key == expected

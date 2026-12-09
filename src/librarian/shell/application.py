@@ -11,20 +11,19 @@ from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
 from librarian.core.graph import Impact, affected_tests, reads_to_claim
 from librarian.core.indexers import configured, given, plan, stale
-from librarian.core.keys import content_key
+from librarian.core.keys import KeySession
 from librarian.core.notices import contract_changes, messages, subjects
-from librarian.core.selection import import_graph, select
+from librarian.core.selection import import_graph
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh, graphed, read_files
+from librarian.core.tree import InvalidPath
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import IndexFiles, available
 from librarian.shell.infrastructure.leases import LeaseStore
 lazy from librarian.core.indexers import IndexPlan
-lazy from librarian.core.keys import Reads
 lazy from librarian.core.scip import IndexMeta
-lazy from librarian.core.tree import FileTree
 
 if TYPE_CHECKING:
     from librarian.core.leases import ClaimResult, Lease, Notice, Request
@@ -164,19 +163,16 @@ class Librarian:
         )
         return reads_to_claim(symbols, uses, held)
 
-    def key(self, check: str, scope: str, reads: Reads, tree: FileTree) -> str:
-        files = select(
-            reads.selection, tree, import_graph(self.graph.file_imports())
-        )
-        return content_key(
-            check,
-            scope,
-            self.checkout.contents(
-                FrozenList(str(file.path) for file in files)
-            ),
-            reads.pins,
-            reads.digests,
-        )
+    def keys(self) -> KeySession | InvalidPath:
+        match self.checkout.tree():
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                return KeySession(
+                    tree,
+                    import_graph(self.graph.file_imports()),
+                    self.checkout.digests(tree),
+                )
 
     def _check(self, agent: str, changes: Sequence[Change]) -> Decision:
         return decide(
