@@ -141,11 +141,27 @@ def indexed(path: str) -> bool:
     return any(indexer.matches(path) for indexer in INDEXERS)
 
 
-def stale(
-    built: IndexMeta | None, head: str | None, staged: Sequence[str]
-) -> bool:
+@final
+@dataclass(frozen=True, slots=True)
+class IndexSource:
+    commands: FrozenList[str]
+    changed: FrozenList[str] | None
+    staged: FrozenList[str]
+
+
+def _outdated(built: IndexMeta, source: IndexSource) -> bool:
+    match source.changed:
+        case None:
+            return True
+        case changed:
+            return built.commands != source.commands or any(
+                map(indexed, (*changed, *source.staged))
+            )
+
+
+def stale(built: IndexMeta | None, source: IndexSource) -> bool:
     match built:
         case None:
-            return False
+            return bool(source.commands)
         case meta:
-            return meta.commit != head or any(map(indexed, staged))
+            return bool(source.commands) and _outdated(meta, source)

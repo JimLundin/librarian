@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Final, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path, PurePath
@@ -10,7 +11,7 @@ from librarian.core.codemap import CodeMap
 from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
 from librarian.core.graph import Impact, affected_tests, reads_to_claim
-from librarian.core.indexers import configured, given, plan, stale
+from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.selection import import_graph
@@ -72,12 +73,8 @@ class Librarian:
                 pinned = FrozenOrderedDict[str, str](((INDEXER_ENV, indexers),))
         return self.index.rebuild(self.checkout.root, pinned)
 
-    def _first_index(self) -> None:
-        if self.index.built() is None and self._plan_index().commands:
-            _ = self._rebuild()
-
     def refresh(self) -> Refresh:
-        self._first_index()
+        _ = self._reindex(())
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
@@ -215,10 +212,21 @@ class Librarian:
         _ = self._reindex(paths)
         return decision
 
+    def _index_source(
+        self, built: IndexMeta | None, staged: Sequence[str]
+    ) -> IndexSource:
+        return IndexSource(
+            self._plan_index().commands,
+            self.checkout.changed_since(
+                built.commit if built is not None else None
+            ),
+            FrozenList(staged),
+        )
+
     def _reindex(self, staged: Sequence[str]) -> bool:
-        return (
-            stale(self.index.built(), self.checkout.head_commit(), staged)
-            and self._rebuild()
+        built = self.index.built()
+        return stale(built, self._index_source(built, staged)) and (
+            self._rebuild()
         )
 
     def _notify_one(self, author: str, change: Change) -> int:
@@ -243,9 +251,10 @@ class Librarian:
             has_uv_lock=self.checkout.has(UV_LOCK),
         )
 
-    def _record_index(self) -> IndexMeta:
+    def _record_index(self, commands: Sequence[str]) -> IndexMeta:
         return self.index.write_meta(
             self.checkout.head_commit(),
+            commands,
             self.checkout.contents(self.index.indexed_paths()),
         )
 
@@ -286,5 +295,9 @@ class Librarian:
 
     def build_index(self) -> IndexPlan:
         chosen = self._plan_index()
-        _ = self.index.build(self.checkout.root, chosen, self._record_index)
+        _ = self.index.build(
+            self.checkout.root,
+            chosen,
+            partial(self._record_index, chosen.commands),
+        )
         return chosen

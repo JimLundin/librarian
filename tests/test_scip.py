@@ -49,7 +49,7 @@ RUST_ANALYZER: Final = "rust-analyzer scip . --output {output}"
 
 def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
     meta = index_meta(
-        None, {path: source.encode() for path, source in sources.items()}
+        None, (), {path: source.encode() for path, source in sources.items()}
     )
     return scip_edges(decode_index(data), meta)
 

@@ -9,10 +9,10 @@ from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Callable, Generator, Mapping
+lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import Tool
@@ -62,6 +62,15 @@ def _launch(
         setpgroup=0,
     )
     _ = os.waitpid(launcher, 0)
+
+
+def _decoded(data: bytes | None) -> IndexMeta | None:
+    if data is None:
+        return None
+    try:
+        return META.validate_json(data)
+    except ValidationError:
+        return None
 
 
 @contextmanager
@@ -115,14 +124,18 @@ class IndexFiles:
             return NO_INDEX
         return f"{found.st_mtime_ns}:{found.st_size}"
 
+    def _recorded(self) -> IndexMeta | None:
+        return _decoded(read_optional(self.meta_path))
+
     def meta(self) -> IndexMeta:
-        data = read_optional(self.meta_path)
-        return (
-            META.validate_json(data) if data is not None else NO_CONTENTS.meta
-        )
+        match self._recorded():
+            case None:
+                return NO_CONTENTS.meta
+            case recorded:
+                return recorded
 
     def built(self) -> IndexMeta | None:
-        return None if self.stamp() == NO_INDEX else self.meta()
+        return None if self.stamp() == NO_INDEX else self._recorded()
 
     def busy(self) -> bool:
         with _exclusive(self.lock_path) as free:
@@ -158,9 +171,12 @@ class IndexFiles:
         return indexable(decode_index(self.path.read_bytes()))
 
     def write_meta(
-        self, commit: str | None, sources: Mapping[str, bytes]
+        self,
+        commit: str | None,
+        commands: Sequence[str],
+        sources: Mapping[str, bytes],
     ) -> IndexMeta:
-        meta = index_meta(commit, sources)
+        meta = index_meta(commit, commands, sources)
         _ = self.meta_path.write_bytes(META.dump_json(meta))
         return meta
 

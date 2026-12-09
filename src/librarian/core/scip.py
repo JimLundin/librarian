@@ -125,6 +125,7 @@ class Snapshot:
 class IndexMeta:
     commit: str | None
     files: Listed[Snapshot]
+    commands: Listed[str]
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((snap.path, snap) for snap in self.files)
@@ -325,8 +326,14 @@ def indexable(documents: Sequence[Document]) -> FrozenList[str]:
     )
 
 
-def index_meta(commit: str | None, sources: Mapping[str, bytes]) -> IndexMeta:
-    return IndexMeta(commit, FrozenList(starmap(snapshot, sources.items())))
+def index_meta(
+    commit: str | None, commands: Sequence[str], sources: Mapping[str, bytes]
+) -> IndexMeta:
+    return IndexMeta(
+        commit,
+        FrozenList(starmap(snapshot, sources.items())),
+        FrozenList(commands),
+    )
 
 
 def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
@@ -479,7 +486,9 @@ class IndexContents:
     meta: IndexMeta
 
 
-NO_CONTENTS: Final = IndexContents(FrozenList(), IndexMeta(None, FrozenList()))
+NO_CONTENTS: Final = IndexContents(
+    FrozenList(), IndexMeta(None, FrozenList(), FrozenList())
+)
 
 
 def scip_edges(

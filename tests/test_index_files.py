@@ -38,7 +38,7 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
 
 def _recorded(files: IndexFiles) -> IndexMeta:
     assert files.path.read_bytes()
-    return files.write_meta("abc", {})
+    return files.write_meta("abc", (), {})
 
 
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
@@ -74,7 +74,7 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     files.path.parent.mkdir()
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     assert files.meta() == NO_CONTENTS.meta
-    meta = files.write_meta("abc", {"billing.py": b"x = 1\n"})
+    meta = files.write_meta("abc", (), {"billing.py": b"x = 1\n"})
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     _ = files.path.write_bytes(billing_index())
@@ -84,13 +84,24 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert files.built() == meta
 
 
+def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    files.path.parent.mkdir()
+    _ = files.path.write_bytes(billing_index())
+    _ = files.meta_path.write_bytes(b'{"commit": "abc", "files": []}')
+    assert files.built() is None
+    assert files.meta() == NO_CONTENTS.meta
+
+
 def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert files.contents() == NO_CONTENTS
     files.path.parent.mkdir()
     _ = files.path.write_bytes(billing_index())
     meta = files.write_meta(
-        "abc", {"billing.py": BILLING.encode(), "caller.py": CALLER.encode()}
+        "abc",
+        (),
+        {"billing.py": BILLING.encode(), "caller.py": CALLER.encode()},
     )
     assert files.indexed_paths() == ("billing.py", "caller.py")
     contents = files.contents()

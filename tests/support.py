@@ -1,7 +1,7 @@
-import time
 from dataclasses import dataclass
+from time import monotonic, sleep
 from typing import Final, final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Callable, Mapping
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedSet
@@ -128,11 +128,15 @@ def synced(repo: Path, indexers: str = "") -> Librarian:
     return found
 
 
+def until(condition: Callable[[], bool]) -> bool:
+    deadline = monotonic() + SETTLE_SECONDS
+    while not condition() and monotonic() < deadline:
+        sleep(SETTLE_POLL)
+    return condition()
+
+
 def settled(index: IndexFiles) -> bool:
-    deadline = time.monotonic() + SETTLE_SECONDS
-    while index.built() is None and time.monotonic() < deadline:
-        time.sleep(SETTLE_POLL)
-    return index.built() is not None
+    return until(lambda: index.built() is not None)
 
 
 def index_of(repo: Path) -> IndexFiles:
@@ -143,7 +147,9 @@ def write_index(repo: Path, data: bytes) -> None:
     found = librarian_at(repo)
     index = found.index
     _ = index.path.write_bytes(data)
-    _ = index.write_meta(None, found.checkout.contents(index.indexed_paths()))
+    _ = index.write_meta(
+        None, (), found.checkout.contents(index.indexed_paths())
+    )
 
 
 TESTS: Final = """\

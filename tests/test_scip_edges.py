@@ -41,7 +41,7 @@ def document(path: str, *occurrences: bytes, infos: bytes = b"") -> bytes:
 
 
 def edges(data: bytes, sources: Mapping[str, bytes]) -> FrozenList[Edge]:
-    return scip_edges(decode_index(data), index_meta("abc", sources))
+    return scip_edges(decode_index(data), index_meta("abc", (), sources))
 
 
 def test_references_become_typed_edges_from_their_innermost_owner() -> None:
@@ -104,7 +104,7 @@ def test_a_reference_to_a_module_is_an_import_off_the_import_lines() -> None:
 
 
 def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
-    meta = index_meta("abc", {"a.py": SOURCE, "b.py": BASE_SOURCE})
+    meta = index_meta("abc", (), {"a.py": SOURCE, "b.py": BASE_SOURCE})
     assert meta.commit == "abc"
     assert list(meta.snapshots()) == ["a.py", "b.py"]
 

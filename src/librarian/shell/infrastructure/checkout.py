@@ -16,6 +16,7 @@ from pygit2 import (
     GIT_STATUS_WT_UNREADABLE,
     Blob,
     Commit,
+    GitError,
     Index,
     IndexEntry,
     Oid,
@@ -233,6 +234,14 @@ class Checkout:
                 )
             )
         )
+
+    def changed_since(self, commit: str | None) -> FrozenList[str] | None:
+        if commit is None:
+            return None
+        try:
+            return self.changed_paths(commit)
+        except GitError:
+            return None
 
     def head_commit(self) -> str | None:
         repository = self.repository
