@@ -4,6 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.scip import content_hash
@@ -52,6 +53,7 @@ class NameRow:
 class ParsedFile:
     symbols: FrozenList[Symbol]
     names: FrozenList[NameRow]
+    imports: FrozenList[ImportedPath]
 
 
 @final
@@ -128,4 +130,5 @@ def parsed(path: str, data: bytes) -> ParsedFile:
             for src, names in references(path, data).items()
             for name in names
         ),
+        imported_paths(path, data),
     )

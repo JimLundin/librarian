@@ -39,7 +39,7 @@ class NamedTarget:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, order=True)
 class FileImport:
     path: str
     target: str
@@ -189,6 +189,20 @@ def _tests_reaching(
     return FrozenOrderedSet(
         path for path in _reach(closure, importers) if is_test(module_id(path))
     )
+
+
+def file_imports(
+    scip: Sequence[FileImport],
+    names: Sequence[FileImport],
+    reach: Mapping[str, FrozenOrderedSet[str]],
+) -> FrozenList[FileImport]:
+    imported = (
+        use
+        for use in names
+        if path_of(use.target) == use.path
+        or path_of(use.target) in reach.get(use.path, FrozenOrderedSet[str]())
+    )
+    return FrozenList(sorted(FrozenOrderedSet((*scip, *imported))))
 
 
 def import_closure(

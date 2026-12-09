@@ -15,9 +15,11 @@ from librarian.core.graph import (
     NameUse,
     edges_from_names,
     edges_to,
+    file_imports,
     start_walk,
     step,
 )
+from librarian.core.imports import ImportedPath, importable
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
@@ -45,7 +47,7 @@ from librarian.shell.infrastructure.shared.database import (
 )
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "3"
+SCHEMA_VERSION: Final = "4"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -90,6 +92,12 @@ CREATE TABLE IF NOT EXISTS graph_names (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_names_name ON graph_names(name);
 CREATE INDEX IF NOT EXISTS graph_names_path ON graph_names(path);
+CREATE TABLE IF NOT EXISTS graph_imports (
+    path   TEXT NOT NULL,
+    target TEXT NOT NULL,
+    rooted INTEGER NOT NULL,
+    PRIMARY KEY (path, target, rooted)
+) WITHOUT ROWID;
 """
 DROP: Final = """
 DROP TABLE IF EXISTS graph_files;
@@ -98,6 +106,7 @@ DROP TABLE IF EXISTS graph_indexed;
 DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
+DROP TABLE IF EXISTS graph_imports;
 """
 
 
@@ -117,6 +126,8 @@ type EdgeRows = Listed[Edge]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
 type FileImportRows = Listed[FileImport]
 FILE_IMPORTS: Final = TypeAdapter[FileImportRows](FileImportRows)
+type ImportedPathRows = Listed[ImportedPath]
+IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
 type NameUseRows = Listed[NameUse]
 NAME_USES: Final = TypeAdapter[NameUseRows](NameUseRows)
 type NamedTargetRows = Listed[NamedTarget]
@@ -175,6 +186,10 @@ def _forget(db: sqlite3.Connection, paths: Sequence[str]) -> None:
         "DELETE FROM graph_names WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
+    _ = db.execute(
+        "DELETE FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
 
 
 def _mark_exact(
@@ -223,6 +238,14 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
             (row.src, row.name, row.path)
             for _, contents in found
             for row in contents.names
+        ),
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?)",
+        (
+            (row.path, row.target, row.rooted)
+            for _, contents in found
+            for row in contents.imports
         ),
     )
     _ = db.executemany(
@@ -395,15 +418,25 @@ class GraphStore:
 
     def file_imports(self) -> FrozenList[FileImport]:
         with connect(self.path) as db:
-            return fetch(
+            scip = fetch(
                 db,
                 FILE_IMPORTS,
-                "SELECT path, dst AS target FROM graph_edges WHERE kind = ? UNION SELECT n.path, s.id FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) ORDER BY 1, 2",
-                (
-                    EdgeKind.IMPORT.value,
-                    _paths(kind.value for kind in DECLARATIONS),
-                ),
+                "SELECT path, dst AS target FROM graph_edges WHERE kind = ?",
+                (EdgeKind.IMPORT.value,),
             )
+            names = fetch(
+                db,
+                FILE_IMPORTS,
+                "SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
+                (_paths(kind.value for kind in DECLARATIONS),),
+            )
+            imported = fetch(
+                db,
+                IMPORTED_PATHS,
+                "SELECT path, target, rooted FROM graph_imports",
+            )
+            files = FrozenList(_stored(db))
+        return file_imports(scip, names, importable(imported, files))
 
     def impact(
         self,

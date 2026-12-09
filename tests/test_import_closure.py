@@ -33,7 +33,7 @@ LANGUAGES: Final = (
     ),
     Language(
         ".ts",
-        'import {{ {0}_fn }} from "./{0}";',
+        'import {{ {0}_fn }} from "{1}{0}";',
         "export function {0}_fn(): number {{",
         "  return {0};",
         "}",
@@ -60,12 +60,16 @@ def _short(module: Module) -> str:
     return name
 
 
+def _relative(module: Module) -> str:
+    return "../" * module.name.count("/") or "./"
+
+
 def _lines(language: Language, module: Module) -> tuple[str, str, str]:
     match module.imported:
         case None:
             head, value = "", "1"
         case imported:
-            head = language.imports.format(imported)
+            head = language.imports.format(imported, _relative(module))
             value = f"{imported}_fn()"
     return (
         head,
@@ -185,6 +189,29 @@ def test_only_tests_that_reach_the_closure_are_added() -> None:
         "tests/test_b.py",
         "tests/test_helpers.py",
     ))
+    assert import_closure(("a.py",), imports, tests=False) == FrozenList((
+        "a.py",
+        "b.py",
+    ))
+
+
+def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
+    root = tmp_path / "repo"
+    root.mkdir()
+    init(root)
+    sources = (
+        (
+            "a.py",
+            "from b import run\n\n\ndef main():\n    return run(shared())\n",
+        ),
+        ("b.py", "def run(x):\n    return x\n"),
+        ("c.py", "def shared():\n    return 1\n"),
+    )
+    for name, source in sources:
+        _ = (root / name).write_text(source, encoding="utf-8")
+    found = librarian_at(root)
+    _ = found.refresh()
+    imports = found.graph.file_imports()
     assert import_closure(("a.py",), imports, tests=False) == FrozenList((
         "a.py",
         "b.py",
