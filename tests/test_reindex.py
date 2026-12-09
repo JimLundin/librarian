@@ -1,15 +1,17 @@
+import fcntl
 import os
 from typing import Final
 lazy from pathlib import Path
 
-from ordered.types import FrozenList
+from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.indexers import holder, stale
+from librarian.core.indexers import IndexPlan, stale
 from librarian.core.scip import IndexMeta
+from librarian.shell.application import INDEXER_ENV
 from librarian.shell.infrastructure.index import IndexFiles
+from tests.support import librarian_at
 
 BUILT: Final = IndexMeta("abc", FrozenList())
-UNUSED_PID: Final = 2**22 + 1
 
 
 def _files(tmp_path: Path) -> IndexFiles:
@@ -32,28 +34,34 @@ def test_staged_indexed_file_makes_index_stale() -> None:
     assert stale(BUILT, "abc", ("README.md", "src/app.ts"))
 
 
-def test_lock_holder_reads_a_positive_pid() -> None:
-    assert holder(b"42\n") == 42
-    assert holder(b"0") is None
-    assert holder(b"pid") is None
-    assert holder(None) is None
+def _children() -> FrozenOrderedSet[bytes]:
+    found = Path(f"/proc/self/task/{os.getpid()}/children").read_bytes()
+    return FrozenOrderedSet(found.split())
 
 
-def test_two_starts_spawn_one_rebuild(tmp_path: Path) -> None:
+def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    spawned = list[int]()
-
-    def spawn() -> int:
-        spawned.append(os.getpid())
-        return os.getpid()
-
-    assert files.start(spawn)
-    assert not files.start(spawn)
-    assert spawned == [os.getpid()]
+    spawned = list[str]()
+    with files.lock_path.open("ab") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        assert not files.start(lambda: spawned.append("held"))
+    assert files.start(lambda: spawned.append("free"))
+    assert spawned == ["free"]
 
 
-def test_lock_of_a_finished_rebuild_is_free(tmp_path: Path) -> None:
+def test_a_build_that_finds_the_lock_held_builds_nothing(
+    tmp_path: Path,
+) -> None:
     files = _files(tmp_path)
-    _ = files.lock_path.write_text(str(UNUSED_PID))
-    assert files.start(os.getpid)
-    assert files.lock_path.read_text() == str(os.getpid())
+    plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList())
+    with files.lock_path.open("ab") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        assert files.build(tmp_path, plan, lambda: BUILT) is None
+    assert not files.busy()
+
+
+def test_a_start_leaves_no_child_behind(repo: Path) -> None:
+    files = librarian_at(repo).index
+    before = _children()
+    assert files.rebuild(repo, {INDEXER_ENV: ""})
+    assert _children() == before

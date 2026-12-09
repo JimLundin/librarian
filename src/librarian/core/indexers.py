@@ -136,8 +136,3 @@ def stale(
             return False
         case meta:
             return meta.commit != head or any(map(indexed, staged))
-
-
-def holder(lock: bytes | None) -> int | None:
-    text = (lock or b"").strip()
-    return int(text) if text.isdigit() and int(text) > 0 else None

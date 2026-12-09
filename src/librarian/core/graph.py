@@ -146,3 +146,12 @@ def affected_tests(kinds: Mapping[str, SymbolKind]) -> FrozenList[str]:
         for sid, kind in sorted(kinds.items())
         if kind is SymbolKind.FUNCTION and is_test(sid)
     )
+
+
+def _distance_first(hop: tuple[str, int]) -> tuple[int, str]:
+    symbol, distance = hop
+    return distance, symbol
+
+
+def nearest_first(reach: Mapping[str, int]) -> FrozenList[tuple[str, int]]:
+    return FrozenList(sorted(reach.items(), key=_distance_first))

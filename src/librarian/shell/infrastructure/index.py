@@ -1,19 +1,21 @@
+import fcntl
 import os
 import shlex
 import shutil
 import subprocess
 import sys
+from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Callable, Mapping
+lazy from collections.abc import Callable, Generator, Mapping
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import Tool, holder
+from librarian.core.indexers import Tool
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -34,6 +36,9 @@ REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
 LOG_MODE: Final = 0o644
+LAUNCH: Final = (
+    "import os, sys; os.posix_spawn(sys.argv[1], sys.argv[1:], os.environ)"
+)
 
 
 def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
@@ -42,12 +47,12 @@ def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
     )
 
 
-def _detach(
+def _launch(
     executable: str, *arguments: str, log: Path, environment: Mapping[str, str]
-) -> int:
-    return os.posix_spawn(
-        executable,
-        (executable, *arguments),
+) -> None:
+    launcher = os.posix_spawn(
+        sys.executable,
+        (sys.executable, "-I", "-S", "-c", LAUNCH, executable, *arguments),
         {**os.environ, **environment},
         file_actions=(
             (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
@@ -56,14 +61,19 @@ def _detach(
         ),
         setpgroup=0,
     )
+    _ = os.waitpid(launcher, 0)
 
 
-def _alive(pid: int) -> bool:
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    return True
+@contextmanager
+def _exclusive(lock: Path) -> Generator[bool]:
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with lock.open("ab") as held:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+            return
+        yield True
 
 
 def available() -> FrozenOrderedSet[Tool]:
@@ -114,39 +124,20 @@ class IndexFiles:
     def built(self) -> IndexMeta | None:
         return None if self.stamp() == NO_INDEX else self.meta()
 
-    def _take(self) -> bool:
-        try:
-            with self.lock_path.open("x") as lock:
-                _ = lock.write(str(os.getpid()))
-        except FileExistsError:
+    def busy(self) -> bool:
+        with _exclusive(self.lock_path) as free:
+            return not free
+
+    def start(self, spawn: Callable[[], None]) -> bool:
+        if self.busy():
             return False
+        spawn()
         return True
-
-    def _held(self) -> bool:
-        match holder(read_optional(self.lock_path)):
-            case None:
-                return False
-            case pid:
-                return _alive(pid)
-
-    def _retake(self) -> bool:
-        self.lock_path.unlink(missing_ok=True)
-        return self._take()
-
-    def _lock(self) -> bool:
-        return self._take() or (not self._held() and self._retake())
-
-    def start(self, spawn: Callable[[], int]) -> bool:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        locked = self._lock()
-        if locked:
-            _ = self.lock_path.write_text(str(spawn()))
-        return locked
 
     def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
         return self.start(
             partial(
-                _detach,
+                _launch,
                 sys.executable,
                 "-m",
                 REBUILD,
@@ -155,10 +146,6 @@ class IndexFiles:
                 environment=environment,
             )
         )
-
-    def _unlock(self) -> None:
-        if holder(read_optional(self.lock_path)) == os.getpid():
-            self.lock_path.unlink(missing_ok=True)
 
     def contents(self) -> IndexContents:
         data = read_optional(self.path)
@@ -197,10 +184,12 @@ class IndexFiles:
     def build(
         self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
     ) -> IndexMeta | None:
-        try:
-            return self._built(root, plan, record) if plan.commands else None
-        finally:
-            self._unlock()
+        with _exclusive(self.lock_path) as free:
+            return (
+                self._built(root, plan, record)
+                if free and plan.commands
+                else None
+            )
 
     def _built(
         self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]

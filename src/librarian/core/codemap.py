@@ -1,6 +1,5 @@
 import html
 import json
-import operator
 from dataclasses import dataclass
 from itertools import starmap
 from pathlib import PurePosixPath
@@ -10,7 +9,7 @@ lazy from collections.abc import Sequence
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.diff import ChangeKind
-from librarian.core.graph import affected_tests
+from librarian.core.graph import affected_tests, nearest_first
 from librarian.core.symbols import path_of
 from librarian.core.views import EdgeView, Hop, edge_views
 lazy from librarian.core.diff import Change
@@ -225,9 +224,7 @@ def drawn_edges(
 
 
 def _by_distance(impact: Impact) -> FrozenList[tuple[str, int]]:
-    return FrozenList(
-        sorted(impact.reach.items(), key=operator.itemgetter(1, 0))
-    )
+    return nearest_first(impact.reach)
 
 
 def _dependents(impact: Impact) -> FrozenList[Hop]:

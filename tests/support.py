@@ -128,9 +128,9 @@ def synced(repo: Path, indexers: str = "") -> Librarian:
 
 def settled(index: IndexFiles) -> bool:
     deadline = time.monotonic() + SETTLE_SECONDS
-    while index.lock_path.exists() and time.monotonic() < deadline:
+    while index.built() is None and time.monotonic() < deadline:
         time.sleep(SETTLE_POLL)
-    return not index.lock_path.exists()
+    return index.built() is not None
 
 
 def index_of(repo: Path) -> IndexFiles:

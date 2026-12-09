@@ -1,10 +1,10 @@
-import operator
 from typing import NotRequired, TypedDict
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList
 
 from librarian.core.edges import Edge, Evidence
+from librarian.core.graph import nearest_first
 from librarian.core.leases import ClaimResult, Lease, Mode
 from librarian.core.symbols import DECLARATIONS, Symbol
 lazy from librarian.core.graph import Impact
@@ -125,9 +125,7 @@ def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
     return ImpactView(
         affected=FrozenList(
             Hop(symbol=sid, hops=hops)
-            for sid, hops in sorted(
-                impact.reach.items(), key=operator.itemgetter(1, 0)
-            )
+            for sid, hops in nearest_first(impact.reach)
         ),
         tests=impact.tests,
     )
