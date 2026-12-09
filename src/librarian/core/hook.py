@@ -1,42 +1,47 @@
 from dataclasses import dataclass
 from pathlib import PurePath
-from typing import NotRequired, TypedDict
+from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenOrderedSet
+from pydantic import JsonValue
 
 lazy from librarian.core.check import Decision
 
-UNKNOWN_AGENT = "unknown-agent"
-ALLOWED = 0
-BLOCKED = 2
+UNKNOWN_AGENT: Final = "unknown-agent"
+ALLOWED: Final = 0
+BLOCKED: Final = 2
 
 
-class EditInput(TypedDict):
+class EditInput(TypedDict, extra_items=JsonValue):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
 
 
-class ToolInput(EditInput):
+class ToolInput(TypedDict, extra_items=JsonValue):
+    old_string: NotRequired[str]
+    new_string: NotRequired[str]
+    replace_all: NotRequired[bool]
     file_path: NotRequired[str]
     content: NotRequired[str]
     edits: NotRequired[Sequence[EditInput]]
 
 
-class Payload(TypedDict):
+class Payload(TypedDict, extra_items=JsonValue):
     tool_name: NotRequired[str]
     tool_input: NotRequired[ToolInput]
     cwd: NotRequired[str]
     session_id: NotRequired[str]
 
 
-WRITE = "Write"
-EDIT = "Edit"
-MULTI_EDIT = "MultiEdit"
-WRITE_TOOLS = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
+WRITE: Final = "Write"
+EDIT: Final = "Edit"
+MULTI_EDIT: Final = "MultiEdit"
+WRITE_TOOLS: Final = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class WriteRequest:
     tool: str
@@ -81,7 +86,17 @@ def _edits(tool: str, tool_input: ToolInput) -> Sequence[EditInput]:
         case _ if tool == MULTI_EDIT:
             return ()
         case _:
-            return (tool_input,)
+            return (_edit(tool_input),)
+
+
+def _edit(tool_input: ToolInput) -> EditInput:
+    match tool_input:
+        case {"old_string": old, "new_string": new, "replace_all": every}:
+            return EditInput(old_string=old, new_string=new, replace_all=every)
+        case {"old_string": old, "new_string": new}:
+            return EditInput(old_string=old, new_string=new)
+        case _:
+            return EditInput()
 
 
 def _written(tool_input: ToolInput) -> bytes | None:

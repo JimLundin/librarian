@@ -1,11 +1,12 @@
 import operator
 from typing import TYPE_CHECKING
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList
 
 from librarian.core.edges import Edge, Evidence
-lazy from librarian.core.graph import GraphStats
+lazy from librarian.core.graph import GraphStats, Impact
+lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.symbols import Symbol
 
 if TYPE_CHECKING:
@@ -57,20 +58,18 @@ def edge(subject: str, found: Edge, *, dependencies: bool) -> str:
     return f"{subject} {arrow} {other}  [{found.kind}]{exact}"
 
 
-def impact(reach: Mapping[str, int], tests: Sequence[str]) -> str:
+def impact(found: Impact) -> str:
     return lines((
         *(
             f"{hops}  {sid}"
             for sid, hops in sorted(
-                reach.items(), key=operator.itemgetter(1, 0)
+                found.reach.items(), key=operator.itemgetter(1, 0)
             )
         ),
-        f"# {len(reach)} affected, {len(tests)} tests",
-        *(f"test  {test}" for test in tests),
+        f"# {len(found.reach)} affected, {len(found.tests)} tests",
+        *(f"test  {test}" for test in found.tests),
     ))
 
 
-def indexed(
-    files: int, commit: str | None, stats: GraphStats, path: str
-) -> str:
-    return f"indexed {files} files at {(commit or 'no commit')[:12]}: {stats.symbols} symbols, {stats.scip_edges} edges -> {path}\n"
+def indexed(meta: IndexMeta, stats: GraphStats, path: str) -> str:
+    return f"indexed {len(meta.files)} files at {(meta.commit or 'no commit')[:12]}: {stats.symbols} symbols, {stats.scip_edges} edges -> {path}\n"

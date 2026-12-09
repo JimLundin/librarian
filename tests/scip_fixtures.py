@@ -1,3 +1,6 @@
+from typing import Final
+
+
 def varint(value: int) -> bytes:
     remaining = value & ((1 << 64) - 1)
     out = bytearray()
@@ -57,7 +60,7 @@ TOTAL, INVOICE, AMOUNT = (
     "py . shop billing/Invoice#",
     "py . shop billing/Invoice#amount().",
 )
-CALLER = """\
+CALLER: Final = """\
 from billing import total as t
 
 
@@ -95,7 +98,7 @@ def billing_index(*, typed: bool = False) -> bytes:
     )
 
 
-IMPL_SRC = """\
+IMPL_SRC: Final = """\
 class Priced:
     def price(self):
         raise NotImplementedError

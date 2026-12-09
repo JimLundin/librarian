@@ -1,13 +1,15 @@
 from dataclasses import dataclass
 from pathlib import PurePosixPath
+from typing import Final, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
-SEPARATOR = ";;"
-INFER_TSCONFIG = " --infer-tsconfig"
+SEPARATOR: Final = ";;"
+INFER_TSCONFIG: Final = " --infer-tsconfig"
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Indexer:
     language: str
@@ -22,7 +24,7 @@ class Indexer:
         return pure.suffix in self.suffixes or pure.name in self.names
 
 
-INDEXERS = FrozenList((
+INDEXERS: Final = FrozenList((
     Indexer(
         "python",
         "scip-python",

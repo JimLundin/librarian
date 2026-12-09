@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 from itertools import chain
+from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -14,26 +15,29 @@ from librarian.core.edges import (
 )
 from librarian.core.symbols import SymbolKind, path_of
 
-NO_INDEX = "none"
-TEST_PATH = re.compile(
+NO_INDEX: Final = "none"
+TEST_PATH: Final = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs)/|(^|/)(test_[^/]*\.py|[^/]*_test\.(py|go|rs)|[^/]*\.(test|spec)\.[cm]?[jt]sx?)$"
 )
-TEST_PREFIXES = ("test_", "Test")
-TEST_MODULES = FrozenOrderedSet(("tests", "test"))
+TEST_PREFIXES: Final = ("test_", "Test")
+TEST_MODULES: Final = FrozenOrderedSet(("tests", "test"))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class NameUse:
     src: str
     path: str
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class NamedTarget:
     id: str
     kind: SymbolKind
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Walk:
     reached: FrozenOrderedDict[str, int]
@@ -42,6 +46,14 @@ class Walk:
     distance: int
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class Impact:
+    reach: FrozenOrderedDict[str, int]
+    tests: FrozenList[str]
+
+
+@final
 @dataclass(frozen=True, slots=True)
 class GraphStats:
     files: int
@@ -123,6 +135,17 @@ def is_test(symbol_id: str) -> bool:
         TEST_PATH.search(path)
         or name.startswith(TEST_PREFIXES)
         or any(scope in TEST_MODULES for scope in scopes)
+    )
+
+
+def reads_to_claim(
+    symbols: Sequence[str], dependencies: Sequence[Edge], held: Sequence[str]
+) -> FrozenList[str]:
+    skip = FrozenOrderedSet((*held, *symbols))
+    return FrozenList(
+        dst
+        for dst in sorted(FrozenOrderedSet(edge.dst for edge in dependencies))
+        if dst not in skip
     )
 
 

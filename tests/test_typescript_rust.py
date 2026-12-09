@@ -1,3 +1,5 @@
+from typing import Final
+
 import pytest
 from ordered.types import FrozenOrderedSet
 
@@ -5,10 +7,10 @@ from librarian.core.diff import ChangeKind, diff_source
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import SymbolKind, extract
-from librarian.shell.leases import LeaseStore, check_write
-from tests.support import entry
+from tests.support import edit, entry
+lazy from librarian.shell.operations import Librarian
 
-TS = """\
+TS: Final = """\
 import { sum } from "./math";
 
 export const add = (a: number): number => {
@@ -44,7 +46,7 @@ export interface Item {
 export type Id = string;
 """
 
-RS = """\
+RS: Final = """\
 use std::fmt;
 
 #[derive(Debug, Clone)]
@@ -230,12 +232,12 @@ def test_rust_references_are_attributed_by_column() -> None:
     assert "total" in entry(refs, "lib.rs::Invoice.amount")
 
 
-def test_rust_leases_across_agents(store: LeaseStore) -> None:
+def test_rust_leases_across_agents(librarian: Librarian) -> None:
 
     body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
     field = RS.replace(
         "    items: Vec<Item>,\n", "    items: Vec<Item>,\n    paid: bool,\n"
     ).encode()
-    assert check_write(store, "a", "lib.rs", RS.encode(), body).allowed
-    assert check_write(store, "b", "lib.rs", RS.encode(), field).allowed
-    assert not check_write(store, "b", "lib.rs", RS.encode(), body).allowed
+    assert edit(librarian, "a", "lib.rs", RS.encode(), body).allowed
+    assert edit(librarian, "b", "lib.rs", RS.encode(), field).allowed
+    assert not edit(librarian, "b", "lib.rs", RS.encode(), body).allowed

@@ -1,9 +1,12 @@
+from typing import Final
+
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core import render
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.graph import GraphStats
+from librarian.core.graph import GraphStats, Impact, reads_to_claim
 from librarian.core.leases import ClaimResult, Conflict, Lease, Mode
+from librarian.core.scip import IndexMeta, Snapshot
 from librarian.core.symbols import Position, Symbol, SymbolKind
 from librarian.core.views import (
     Hop,
@@ -12,19 +15,24 @@ from librarian.core.views import (
     claim_view,
     impact_view,
     lease_views,
-    suggested_reads,
+    read_suggestions,
     symbol_views,
 )
 
-LEASE = Lease(7, "ann", "a.py::f", Mode.BODY, "fix", None, 0.0)
-CONFLICT = Conflict("a.py::g", Mode.BODY, "bob", Mode.SIGNATURE, "")
-REFUSED = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
-GRANTED = ClaimResult(FrozenList((LEASE,)), FrozenList(), None)
-REACH = FrozenOrderedDict({"b.py::g": 2, "a.py::f": 1, "a.py::e": 2})
-TESTS = FrozenList(("tests/t.py::test_f",))
-STATS = GraphStats(files=3, symbols=10, exact_symbols=4, scip_edges=5)
-CALL = Edge("a.py::f", "b.py::g", EdgeKind.CALL, "a.py")
-NAMED = Edge("a.py::f", "b.py::h", EdgeKind.REF, "a.py", Evidence.NAME)
+LEASE: Final = Lease(7, "ann", "a.py::f", Mode.BODY, "fix", None, 0.0)
+CONFLICT: Final = Conflict("a.py::g", Mode.BODY, "bob", Mode.SIGNATURE, "")
+REFUSED: Final = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
+GRANTED: Final = ClaimResult(FrozenList((LEASE,)), FrozenList(), None)
+REACH: Final = FrozenOrderedDict({"b.py::g": 2, "a.py::f": 1, "a.py::e": 2})
+TESTS: Final = FrozenList(("tests/t.py::test_f",))
+IMPACT: Final = Impact(REACH, TESTS)
+SNAPSHOTS: Final = FrozenList((
+    Snapshot("a.py", "h", FrozenList(), FrozenList()),
+    Snapshot("b.py", "h", FrozenList(), FrozenList()),
+))
+STATS: Final = GraphStats(files=3, symbols=10, exact_symbols=4, scip_edges=5)
+CALL: Final = Edge("a.py::f", "b.py::g", EdgeKind.CALL, "a.py")
+NAMED: Final = Edge("a.py::f", "b.py::h", EdgeKind.REF, "a.py", Evidence.NAME)
 
 
 def symbol(kind: SymbolKind) -> Symbol:
@@ -81,12 +89,15 @@ def test_reads_suggest_dependencies_not_held_or_claimed() -> None:
         NAMED,
         Edge("a.py::f", "a.py::f", EdgeKind.CALL, "a.py"),
     )
-    found = suggested_reads(("a.py::f",), dependencies, ("b.py::h",))
-    assert found == FrozenList((ReadSuggestion(symbol="b.py::g", mode="read"),))
+    found = reads_to_claim(("a.py::f",), dependencies, ("b.py::h",))
+    assert found == FrozenList(("b.py::g",))
+    assert read_suggestions(found) == FrozenList((
+        ReadSuggestion(symbol="b.py::g", mode="read"),
+    ))
 
 
 def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
-    assert impact_view(REACH, TESTS, tests_only=False) == {
+    assert impact_view(IMPACT, tests_only=False) == {
         "affected": FrozenList((
             Hop(symbol="a.py::f", hops=1),
             Hop(symbol="a.py::e", hops=2),
@@ -94,7 +105,7 @@ def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
         )),
         "tests": TESTS,
     }
-    assert impact_view(REACH, TESTS, tests_only=True) == {"tests": TESTS}
+    assert impact_view(IMPACT, tests_only=True) == {"tests": TESTS}
 
 
 def test_render_symbol_and_claim() -> None:
@@ -129,13 +140,13 @@ def test_render_graph_lines() -> None:
 
 
 def test_render_impact_and_index() -> None:
-    assert render.impact(REACH, TESTS) == (
+    assert render.impact(IMPACT) == (
         "1  a.py::f\n2  a.py::e\n2  b.py::g\n# 3 affected, 1 tests\n"
         "test  tests/t.py::test_f\n"
     )
-    assert render.indexed(3, "0123456789abcdef", STATS, "idx") == (
-        "indexed 3 files at 0123456789ab: 10 symbols, 5 edges -> idx\n"
-    )
-    assert render.indexed(3, None, STATS, "idx") == (
-        "indexed 3 files at no commit: 10 symbols, 5 edges -> idx\n"
+    assert render.indexed(
+        IndexMeta("0123456789abcdef", SNAPSHOTS), STATS, "idx"
+    ) == ("indexed 2 files at 0123456789ab: 10 symbols, 5 edges -> idx\n")
+    assert render.indexed(IndexMeta(None, SNAPSHOTS), STATS, "idx") == (
+        "indexed 2 files at no commit: 10 symbols, 5 edges -> idx\n"
     )

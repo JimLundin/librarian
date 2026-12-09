@@ -1,20 +1,20 @@
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import assert_never, override
+from enum import StrEnum, auto
+from typing import Final, assert_never, final, override
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
-AGENT_ENV = "LIBRARIAN_AGENT"
-DEFAULT_TTL = 15 * 60
-DEFAULT_MAX_PER_AGENT = 200
+AGENT_ENV: Final = "LIBRARIAN_AGENT"
+DEFAULT_TTL: Final = 15 * 60
+DEFAULT_MAX_PER_AGENT: Final = 200
 
 
 class Mode(StrEnum):
-    READ = "read"
-    BODY = "body"
-    SIGNATURE = "signature"
-    ADD = "add"
+    READ = auto()
+    BODY = auto()
+    SIGNATURE = auto()
+    ADD = auto()
 
     @property
     def satisfied_by(self) -> FrozenOrderedSet[Mode]:
@@ -31,7 +31,7 @@ class Mode(StrEnum):
                 assert_never(self)
 
 
-CONFLICTS = FrozenOrderedSet((
+CONFLICTS: Final = FrozenOrderedSet((
     (Mode.READ, Mode.SIGNATURE),
     (Mode.BODY, Mode.BODY),
     (Mode.BODY, Mode.SIGNATURE),
@@ -41,12 +41,14 @@ CONFLICTS = FrozenOrderedSet((
 ))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Request:
     symbol_id: str
     mode: Mode
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Lease:
     id: int
@@ -58,6 +60,7 @@ class Lease:
     expires_at: float
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Conflict:
     symbol_id: str
@@ -72,6 +75,7 @@ class Conflict:
         return f"{self.symbol_id}: you need {self.requested.value}, {self.holder} holds {self.held_mode.value}{why}"
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class ClaimPlan:
     inserts: FrozenList[Request]
@@ -79,6 +83,7 @@ class ClaimPlan:
     error: str | None
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class ClaimResult:
     granted: FrozenList[Lease]
@@ -90,6 +95,7 @@ class ClaimResult:
         return not self.conflicts and self.error is None
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Notice:
     id: int

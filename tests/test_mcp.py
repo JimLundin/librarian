@@ -1,16 +1,17 @@
 import asyncio
 from collections.abc import Mapping
+from typing import Final
 lazy from pathlib import Path
 
 import pytest
 from mcp.types import CallToolResult
 from pydantic import JsonValue, TypeAdapter
 
-from librarian.shell.mcp import build_server
-from tests.support import make_repo
+from librarian.shell.front.mcp import build_server
+from tests.support import librarian_at, make_repo
 
 type Called = Mapping[str, JsonValue]
-CALLED = TypeAdapter[Called](Called)
+CALLED: Final = TypeAdapter[Called](Called)
 
 
 def _structured(raw: object) -> JsonValue:
@@ -31,11 +32,8 @@ def _result(raw: object) -> JsonValue:
             return found
 
 
-def test_every_tool_works_through_the_server(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("LIBRARIAN_AGENT", "a")
-    server = build_server(make_repo(repo))
+def test_every_tool_works_through_the_server(repo: Path) -> None:
+    server = build_server(librarian_at(make_repo(repo)), "a")
 
     async def call(name: str, **arguments: JsonValue) -> JsonValue:
         return _result(await server.call_tool(name, arguments))

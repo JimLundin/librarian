@@ -1,3 +1,5 @@
+from typing import Final
+
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
@@ -12,7 +14,7 @@ from librarian.core.symbols import (
     symbol_id,
 )
 
-UNWRAP_DEPTH = 8
+UNWRAP_DEPTH: Final = 8
 
 
 def _calls(root: Node, spec: LanguageSpec) -> FrozenList[Node]:

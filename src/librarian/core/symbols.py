@@ -1,7 +1,8 @@
 import hashlib
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import StrEnum, auto
 from itertools import chain
+from typing import Final, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,10 +10,10 @@ from tree_sitter import Node
 
 from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
 
-MODULE = ""
-TOPLEVEL = "<toplevel>"
-WHOLE_FILE = "*"
-RUST_TYPE_WRAPPERS = FrozenOrderedSet((
+MODULE: Final = ""
+TOPLEVEL: Final = "<toplevel>"
+WHOLE_FILE: Final = "*"
+RUST_TYPE_WRAPPERS: Final = FrozenOrderedSet((
     "generic_type",
     "scoped_type_identifier",
     "reference_type",
@@ -20,26 +21,28 @@ RUST_TYPE_WRAPPERS = FrozenOrderedSet((
 
 
 class SymbolKind(StrEnum):
-    FUNCTION = "function"
-    CLASS = "class"
-    CONTRACT = "contract"
-    TOPLEVEL = "toplevel"
-    FILE = "file"
+    FUNCTION = auto()
+    CLASS = auto()
+    CONTRACT = auto()
+    TOPLEVEL = auto()
+    FILE = auto()
 
 
-DECLARATIONS = FrozenOrderedSet((
+DECLARATIONS: Final = FrozenOrderedSet((
     SymbolKind.FUNCTION,
     SymbolKind.CLASS,
     SymbolKind.CONTRACT,
 ))
 
 
+@final
 @dataclass(frozen=True, slots=True, order=True)
 class Position:
     line: int
     column: int
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Symbol:
     id: str
@@ -68,6 +71,7 @@ class Symbol:
         )
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Scope:
     path: str
@@ -78,6 +82,7 @@ class Scope:
         return f"{self.prefix}.{name}" if self.prefix else name
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Declaration:
     name: str
@@ -88,12 +93,14 @@ class Declaration:
     name_node: Node | None
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Run:
     lead: FrozenList[Node]
     node: Node
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Found:
     symbols: FrozenList[Symbol]

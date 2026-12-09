@@ -1,13 +1,20 @@
 import sqlite3
 from contextlib import contextmanager
+from pathlib import Path
+from typing import Final
 lazy from collections.abc import Generator, Sequence
-lazy from pathlib import Path
 
 from ordered.types import FrozenList
 lazy from pydantic import TypeAdapter
 
 type Parameters = Sequence[str | int | float | None]
-TIMEOUT = 60
+TIMEOUT: Final = 60
+
+
+def locate(shared: Path, override: str | None) -> Path:
+    path = Path(override) if override else shared / "librarian" / "leases.db"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 @contextmanager

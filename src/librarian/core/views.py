@@ -1,16 +1,17 @@
 import operator
 from typing import NotRequired, TypedDict
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from ordered.types import FrozenList
 
 from librarian.core.edges import Edge, Evidence
 from librarian.core.leases import ClaimResult, Lease, Mode
 from librarian.core.symbols import DECLARATIONS, Symbol
+lazy from librarian.core.graph import Impact
 lazy from librarian.core.wire import Listed
 
 
-class LeaseView(TypedDict):
+class LeaseView(TypedDict, closed=True):
     id: int
     agent: str
     symbol: str
@@ -20,45 +21,45 @@ class LeaseView(TypedDict):
     expires_at: float
 
 
-class ClaimView(TypedDict):
+class ClaimView(TypedDict, closed=True):
     ok: bool
     granted: Listed[LeaseView]
     conflicts: Listed[str]
     error: str | None
 
 
-class Renewed(TypedDict):
+class Renewed(TypedDict, closed=True):
     renewed: int
 
 
-class Released(TypedDict):
+class Released(TypedDict, closed=True):
     released: int
 
 
-class SymbolView(TypedDict):
+class SymbolView(TypedDict, closed=True):
     id: str
     kind: str
     lines: tuple[int, int]
 
 
-class EdgeView(TypedDict):
+class EdgeView(TypedDict, closed=True):
     src: str
     dst: str
     kind: str
     exact: bool
 
 
-class ReadSuggestion(TypedDict):
+class ReadSuggestion(TypedDict, closed=True):
     symbol: str
     mode: str
 
 
-class Hop(TypedDict):
+class Hop(TypedDict, closed=True):
     symbol: str
     hops: int
 
 
-class ImpactView(TypedDict):
+class ImpactView(TypedDict, closed=True):
     affected: NotRequired[Listed[Hop]]
     tests: Listed[str]
 
@@ -111,28 +112,22 @@ def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
     )
 
 
-def suggested_reads(
-    symbols: Sequence[str], dependencies: Sequence[Edge], held: Sequence[str]
-) -> Listed[ReadSuggestion]:
-    skip = FrozenOrderedSet((*held, *symbols))
+def read_suggestions(symbols: Sequence[str]) -> Listed[ReadSuggestion]:
     return FrozenList(
-        ReadSuggestion(symbol=dst, mode=Mode.READ.value)
-        for dst in sorted(FrozenOrderedSet(edge.dst for edge in dependencies))
-        if dst not in skip
+        ReadSuggestion(symbol=symbol, mode=Mode.READ.value)
+        for symbol in symbols
     )
 
 
-def impact_view(
-    reach: Mapping[str, int], tests: Sequence[str], *, tests_only: bool
-) -> ImpactView:
+def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
     if tests_only:
-        return ImpactView(tests=FrozenList(tests))
+        return ImpactView(tests=impact.tests)
     return ImpactView(
         affected=FrozenList(
             Hop(symbol=sid, hops=hops)
             for sid, hops in sorted(
-                reach.items(), key=operator.itemgetter(1, 0)
+                impact.reach.items(), key=operator.itemgetter(1, 0)
             )
         ),
-        tests=FrozenList(tests),
+        tests=impact.tests,
     )

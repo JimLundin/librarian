@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
@@ -9,6 +10,7 @@ lazy from librarian.core.edges import Edge
 lazy from librarian.core.leases import Lease
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Message:
     agent: str

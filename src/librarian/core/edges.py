@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import assert_never
+from enum import StrEnum, auto
+from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,12 +9,12 @@ from librarian.core.symbols import SymbolKind
 
 
 class EdgeKind(StrEnum):
-    CALL = "call"
-    TYPE = "type"
-    MEMBER = "member"
-    IMPORT = "import"
-    IMPLEMENTS = "implements"
-    REF = "ref"
+    CALL = auto()
+    TYPE = auto()
+    MEMBER = auto()
+    IMPORT = auto()
+    IMPLEMENTS = auto()
+    REF = auto()
 
     @property
     def phrase(self) -> str:
@@ -36,22 +36,23 @@ class EdgeKind(StrEnum):
 
 
 class Evidence(StrEnum):
-    SCIP = "scip"
-    NAME = "name"
+    SCIP = auto()
+    NAME = auto()
 
 
-CONTRACT_KINDS = FrozenList(
+CONTRACT_KINDS: Final = FrozenList(
     kind for kind in EdgeKind if kind is not EdgeKind.IMPORT
 )
 
 
-TARGET_KINDS = FrozenOrderedDict[SymbolKind | None, EdgeKind]({
+TARGET_KINDS: Final = FrozenOrderedDict[SymbolKind | None, EdgeKind]({
     SymbolKind.FUNCTION: EdgeKind.CALL,
     SymbolKind.CLASS: EdgeKind.TYPE,
     SymbolKind.CONTRACT: EdgeKind.TYPE,
 })
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Edge:
     src: str

@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import assert_never
+from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
@@ -7,13 +7,14 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.diff import Change, ChangeKind
 from librarian.core.leases import ClaimResult, Conflict, Mode, Request
 
-AUTO_INTENT = "auto-claimed by write hook"
-BLOCKED = (
+AUTO_INTENT: Final = "auto-claimed by write hook"
+BLOCKED: Final = (
     "Librarian blocked this edit: another agent holds part of what you changed."
 )
-OPTIONS = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. Changing a body only conflicts with other body or signature holders; adding new functions never conflicts."
+OPTIONS: Final = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. Changing a body only conflicts with other body or signature holders; adding new functions never conflicts."
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Decision:
     allowed: bool

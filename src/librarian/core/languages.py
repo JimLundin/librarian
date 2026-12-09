@@ -1,8 +1,8 @@
 from dataclasses import dataclass, replace
-from enum import StrEnum
+from enum import StrEnum, auto
 from functools import cache
 from pathlib import PurePosixPath
-from typing import assert_never
+from typing import Final, assert_never, final
 
 import tree_sitter_python
 import tree_sitter_rust
@@ -12,22 +12,23 @@ from tree_sitter import Language, Node, Parser, Tree
 
 
 class Grammar(StrEnum):
-    PYTHON = "python"
-    TYPESCRIPT = "typescript"
-    TSX = "tsx"
-    RUST = "rust"
+    PYTHON = auto()
+    TYPESCRIPT = auto()
+    TSX = auto()
+    RUST = auto()
 
 
 class Naming(StrEnum):
-    NAME_FIELD = "name_field"
-    RUST_IMPL = "rust_impl"
+    NAME_FIELD = auto()
+    RUST_IMPL = auto()
 
 
-NO_TYPES = FrozenOrderedSet[str]()
-NO_FIELDS = FrozenOrderedDict[str, str]()
-IDENTIFIERS = FrozenOrderedSet(("identifier",))
+NO_TYPES: Final = FrozenOrderedSet[str]()
+NO_FIELDS: Final = FrozenOrderedDict[str, str]()
+IDENTIFIERS: Final = FrozenOrderedSet(("identifier",))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class LanguageSpec:
     grammar: Grammar
@@ -50,7 +51,7 @@ class LanguageSpec:
     value_field: str = "value"
 
 
-PYTHON = LanguageSpec(
+PYTHON: Final = LanguageSpec(
     grammar=Grammar.PYTHON,
     extensions=FrozenOrderedSet((".py", ".pyi")),
     function_types=FrozenOrderedSet(("function_definition",)),
@@ -65,7 +66,7 @@ PYTHON = LanguageSpec(
     )),
 )
 
-TYPESCRIPT = LanguageSpec(
+TYPESCRIPT: Final = LanguageSpec(
     grammar=Grammar.TYPESCRIPT,
     extensions=FrozenOrderedSet((".ts", ".mts", ".cts")),
     function_types=FrozenOrderedSet((
@@ -117,13 +118,13 @@ TYPESCRIPT = LanguageSpec(
     import_types=FrozenOrderedSet(("import_statement",)),
 )
 
-TSX = replace(
+TSX: Final = replace(
     TYPESCRIPT,
     grammar=Grammar.TSX,
     extensions=FrozenOrderedSet((".tsx", ".js", ".jsx", ".mjs", ".cjs")),
 )
 
-RUST = LanguageSpec(
+RUST: Final = LanguageSpec(
     grammar=Grammar.RUST,
     extensions=FrozenOrderedSet((".rs",)),
     function_types=FrozenOrderedSet((
@@ -159,7 +160,7 @@ RUST = LanguageSpec(
     naming=Naming.RUST_IMPL,
 )
 
-REGISTRY = FrozenList((PYTHON, TYPESCRIPT, TSX, RUST))
+REGISTRY: Final = FrozenList((PYTHON, TYPESCRIPT, TSX, RUST))
 
 
 def spec_for(path: str) -> LanguageSpec | None:

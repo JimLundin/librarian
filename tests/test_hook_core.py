@@ -1,4 +1,5 @@
 from pathlib import PurePath
+from typing import Final
 
 from ordered.types import FrozenList
 
@@ -16,7 +17,7 @@ from librarian.core.hook import (
     write_request,
 )
 
-TEXT = b"a = 1\nb = 1\n"
+TEXT: Final = b"a = 1\nb = 1\n"
 
 
 def edit(old: str, new: str, *, replace_all: bool = False) -> EditInput:

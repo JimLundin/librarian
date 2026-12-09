@@ -1,16 +1,19 @@
 from dataclasses import dataclass
+from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
+from librarian.core.hook import WRITE, WriteRequest
 from librarian.core.leases import Mode, Request
-from librarian.shell import process
-from librarian.shell.index import index_path, write_meta
+from librarian.shell.effects import process
+from librarian.shell.operations import Librarian
 from tests.scip_fixtures import CALLER, billing_index
-lazy from librarian.shell.graph import GraphStore
+lazy from librarian.core.check import Decision
+lazy from librarian.shell.store.index import IndexFiles
 
-BILLING = '''\
+BILLING: Final = '''\
 import math
 
 RATE = 0.25
@@ -34,6 +37,7 @@ class Invoice:
 '''
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class FakeClock:
     now: float = 1_000_000.0
@@ -43,7 +47,7 @@ class FakeClock:
 
 
 def git(root: Path, *arguments: str) -> None:
-    assert process.run("git", "-C", str(root), *arguments).returncode == 0
+    process.stream("git", *arguments, cwd=root)
 
 
 def entry[K, V](mapping: Mapping[K, V], key: K) -> V:
@@ -56,15 +60,55 @@ def requests(mode: Mode, *symbol_ids: str) -> FrozenList[Request]:
     return FrozenList(Request(sid, mode) for sid in symbol_ids)
 
 
-def dependents(graph: GraphStore, symbol_id: str) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(edge.src for edge in graph.edges_to(symbol_id))
+def dependents(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(edge.src for edge in found.dependents(symbol_id))
 
 
-def dependencies(graph: GraphStore, symbol_id: str) -> FrozenOrderedSet[str]:
-    return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
+def dependencies(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(edge.dst for edge in found.dependencies(symbol_id))
 
 
-TESTS = """\
+def edit(
+    found: Librarian, agent: str, path: str, old: bytes, new: bytes
+) -> Decision:
+    target = found.git.root / path
+    _ = target.write_bytes(old)
+    decision = found.check_write(
+        WriteRequest(
+            WRITE,
+            target,
+            str(found.git.root),
+            agent,
+            {"file_path": str(target), "content": new.decode()},
+        )
+    )
+    assert decision is not None
+    return decision
+
+
+def librarian_at(repo: Path) -> Librarian:
+    found = Librarian.at(repo, {})
+    assert found is not None
+    return found
+
+
+def synced(repo: Path) -> Librarian:
+    found = librarian_at(repo)
+    _ = found.refresh()
+    return found
+
+
+def index_of(repo: Path) -> IndexFiles:
+    return librarian_at(repo).index
+
+
+def write_index(repo: Path, data: bytes) -> None:
+    index = index_of(repo)
+    _ = index.path.write_bytes(data)
+    _ = index.write_meta(repo, None)
+
+
+TESTS: Final = """\
 from billing import Invoice
 
 
@@ -83,6 +127,5 @@ def make_repo(repo: Path, *, with_index: bool = True) -> Path:
     _ = (repo / "tests/test_billing.py").write_text(TESTS)
     git(repo, "add", ".")
     if with_index:
-        _ = index_path(repo).write_bytes(billing_index())
-        _ = write_meta(index_path(repo), repo, None)
+        write_index(repo, billing_index())
     return repo

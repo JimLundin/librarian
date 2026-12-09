@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
@@ -7,12 +8,14 @@ from librarian.core.names import references
 from librarian.core.symbols import Symbol, extract
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class FileStat:
     mtime_ns: int
     size: int
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class StoredFile:
     path: str
@@ -25,6 +28,7 @@ class StoredFile:
         return FileStat(self.mtime_ns, self.size)
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class ReadFile:
     path: str
@@ -33,6 +37,7 @@ class ReadFile:
     data: bytes
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class NameRow:
     src: str
@@ -40,17 +45,25 @@ class NameRow:
     path: str
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class ParsedFile:
     symbols: FrozenList[Symbol]
     names: FrozenList[NameRow]
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class SyncReport:
     files: int
     parsed: int
     removed: int
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Refresh:
+    files: SyncReport
     reindexed: bool
 
 

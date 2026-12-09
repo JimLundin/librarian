@@ -1,16 +1,14 @@
 import json
 import time
 from dataclasses import dataclass, field
+from typing import Final, final
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList
 from pydantic import TypeAdapter
 
-from librarian.core.check import AUTO_INTENT, Decision, decide, needed
-from librarian.core.diff import diff_source
-from librarian.core.edges import CONTRACT_KINDS
 from librarian.core.leases import (
     DEFAULT_MAX_PER_AGENT,
     DEFAULT_TTL,
@@ -20,14 +18,11 @@ from librarian.core.leases import (
     Request,
     plan_claim,
 )
-from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.wire import Listed
-from librarian.shell.database import connect, fetch, one, transaction
-lazy from librarian.core.diff import Change
+from librarian.shell.effects.database import connect, fetch, one, transaction
 lazy from librarian.core.notices import Message
-lazy from librarian.shell.graph import GraphStore
 
-SCHEMA = """
+SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS leases (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     agent       TEXT NOT NULL,
@@ -51,18 +46,19 @@ CREATE TABLE IF NOT EXISTS notices (
 """
 
 type LeaseRows = Listed[Lease]
-LEASES = TypeAdapter[LeaseRows](LeaseRows)
+LEASES: Final = TypeAdapter[LeaseRows](LeaseRows)
 type NoticeRows = Listed[Notice]
-NOTICES = TypeAdapter[NoticeRows](NoticeRows)
+NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Count:
     count: int
 
 
 type CountRows = Listed[Count]
-COUNTS = TypeAdapter[CountRows](CountRows)
+COUNTS: Final = TypeAdapter[CountRows](CountRows)
 
 
 def _purge(db: Connection, now: float) -> None:
@@ -73,6 +69,7 @@ def _ids(values: Sequence[str]) -> str:
     return json.dumps(list(values))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class LeaseStore:
     path: Path
@@ -209,36 +206,3 @@ class LeaseStore:
                 (agent, mark_seen),
             )
             return found
-
-
-def check(store: LeaseStore, agent: str, changes: Sequence[Change]) -> Decision:
-    return decide(changes, store.claim(agent, needed(changes), AUTO_INTENT))
-
-
-def check_write(
-    store: LeaseStore,
-    agent: str,
-    path: str,
-    old: bytes | None,
-    new: bytes | None,
-) -> Decision:
-    return check(store, agent, diff_source(path, old, new))
-
-
-def _notify_one(
-    store: LeaseStore, graph: GraphStore, author: str, change: Change
-) -> int:
-    uses = graph.edges_to(change.symbol_id, CONTRACT_KINDS)
-    holders = FrozenOrderedDict(
-        (sid, store.who_owns(sid)) for sid in subjects(change, uses)
-    )
-    return store.post(messages(author, change, uses, holders))
-
-
-def notify(
-    store: LeaseStore, graph: GraphStore, author: str, changes: Sequence[Change]
-) -> int:
-    return sum(
-        _notify_one(store, graph, author, change)
-        for change in contract_changes(changes)
-    )

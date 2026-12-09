@@ -1,6 +1,6 @@
 from dataclasses import dataclass
-from enum import StrEnum
-from typing import override
+from enum import StrEnum, auto
+from typing import Final, final, override
 lazy from collections.abc import Mapping
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,15 +9,19 @@ from librarian.core.symbols import Symbol, extract
 
 
 class ChangeKind(StrEnum):
-    ADDED = "added"
-    REMOVED = "removed"
-    SIGNATURE = "signature"
-    BODY = "body"
+    ADDED = auto()
+    REMOVED = auto()
+    SIGNATURE = auto()
+    BODY = auto()
 
 
-CONTRACT_CHANGES = FrozenOrderedSet((ChangeKind.SIGNATURE, ChangeKind.REMOVED))
+CONTRACT_CHANGES: Final = FrozenOrderedSet((
+    ChangeKind.SIGNATURE,
+    ChangeKind.REMOVED,
+))
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Change:
     symbol_id: str

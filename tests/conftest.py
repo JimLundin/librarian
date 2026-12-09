@@ -3,7 +3,11 @@ lazy from pathlib import Path
 import pytest
 from hypothesis import settings
 
-from librarian.shell.leases import LeaseStore
+from librarian.shell.effects.git import Git
+from librarian.shell.operations import Librarian
+from librarian.shell.store.graph import GraphStore
+from librarian.shell.store.index import IndexFiles
+from librarian.shell.store.leases import LeaseStore
 from tests.support import BILLING, FakeClock, git
 
 settings.register_profile("fast", max_examples=10)
@@ -24,7 +28,20 @@ def store(tmp_path: Path, clock: FakeClock) -> LeaseStore:
 
 
 @pytest.fixture
-def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
+    git(tmp_path, "init", "-q")
+    found = Git.at(tmp_path)
+    assert found is not None
+    return Librarian(
+        found,
+        store,
+        GraphStore.open(tmp_path / "graph.db"),
+        IndexFiles(tmp_path / "index.scip"),
+    )
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
@@ -33,6 +50,4 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     _ = (root / "billing.py").write_text(BILLING)
     git(root, "add", ".")
     git(root, "commit", "-qm", "init")
-    monkeypatch.delenv("LIBRARIAN_DB", raising=False)
-    monkeypatch.delenv("LIBRARIAN_SCIP", raising=False)
     return root

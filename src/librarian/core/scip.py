@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass
 from enum import IntEnum
 from itertools import chain, islice, starmap
+from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -24,27 +25,27 @@ from librarian.core.symbols import (
 )
 lazy from librarian.core.wire import Listed
 
-DEFINITION = 0x1
-IMPORT_ROLE = 0x2
-INDEX_DOCUMENTS = 2
-DOCUMENT_PATH = 1
-DOCUMENT_OCCURRENCES = 2
-DOCUMENT_SYMBOLS = 3
-OCCURRENCE_RANGE = 1
-OCCURRENCE_SYMBOL = 2
-OCCURRENCE_ROLES = 3
-OCCURRENCE_SINGLE_LINE = 8
-OCCURRENCE_MULTI_LINE = 9
-INFO_SYMBOL = 1
-INFO_RELATIONSHIPS = 4
-RELATIONSHIP_SYMBOL = 1
-RELATIONSHIP_IS_IMPLEMENTATION = 3
-LOCAL = "local "
+DEFINITION: Final = 0x1
+IMPORT_ROLE: Final = 0x2
+INDEX_DOCUMENTS: Final = 2
+DOCUMENT_PATH: Final = 1
+DOCUMENT_OCCURRENCES: Final = 2
+DOCUMENT_SYMBOLS: Final = 3
+OCCURRENCE_RANGE: Final = 1
+OCCURRENCE_SYMBOL: Final = 2
+OCCURRENCE_ROLES: Final = 3
+OCCURRENCE_SINGLE_LINE: Final = 8
+OCCURRENCE_MULTI_LINE: Final = 9
+INFO_SYMBOL: Final = 1
+INFO_RELATIONSHIPS: Final = 4
+RELATIONSHIP_SYMBOL: Final = 1
+RELATIONSHIP_IS_IMPLEMENTATION: Final = 3
+LOCAL: Final = "local "
 
-RUST_TRAIT_IMPL = re.compile(
+RUST_TRAIT_IMPL: Final = re.compile(
     r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$"
 )
-METHOD = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
+METHOD: Final = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
 
 
 class Wire(IntEnum):
@@ -54,22 +55,26 @@ class Wire(IntEnum):
     FIXED32 = 5
 
 
+@final
 class TruncatedVarintError(ValueError):
     def __init__(self) -> None:
         super().__init__("truncated varint")
 
 
+@final
 class UnsupportedWireError(ValueError):
     def __init__(self, wire: int) -> None:
         super().__init__(f"unsupported wire type {wire}")
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Field:
     number: int
     value: int | bytes
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Occurrence:
     symbol: str
@@ -86,12 +91,14 @@ class Occurrence:
         return bool(self.roles & IMPORT_ROLE)
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Implementation:
     implementer: str
     implemented: str
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Document:
     relative_path: str
@@ -99,6 +106,7 @@ class Document:
     implementations: FrozenList[Implementation]
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Snapshot:
     path: str
@@ -107,6 +115,7 @@ class Snapshot:
     imports: Listed[int]
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class IndexMeta:
     commit: str | None
@@ -116,12 +125,14 @@ class IndexMeta:
         return FrozenOrderedDict((snap.path, snap) for snap in self.files)
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Hashes:
     header: str
     body: str
 
 
+@final
 @dataclass(frozen=True, slots=True)
 class Target:
     id: str
@@ -441,6 +452,16 @@ def _reference_edges(
 
 def _kept(edge: Edge) -> bool:
     return edge.src != edge.dst and not edge.dst.startswith(edge.src + ".")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class IndexContents:
+    edges: FrozenList[Edge]
+    meta: IndexMeta
+
+
+NO_CONTENTS: Final = IndexContents(FrozenList(), IndexMeta(None, FrozenList()))
 
 
 def scip_edges(

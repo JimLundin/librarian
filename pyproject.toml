@@ -10,6 +10,7 @@ dependencies = [
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
     "tree-sitter-rust>=0.23",
+    "pygit2>=1.21",
 ]
 
 [project.optional-dependencies]
@@ -45,6 +46,39 @@ type = "layers"
 containers = ["librarian"]
 layers = ["(__main__)", "shell", "core"]
 exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "front ends call operations, never stores or effects"
+type = "forbidden"
+source_modules = ["librarian.shell.front"]
+forbidden_modules = ["librarian.shell.store", "librarian.shell.effects"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "operations serve the front ends and never call them"
+type = "forbidden"
+source_modules = ["librarian.shell.operations", "librarian.shell.store", "librarian.shell.effects"]
+forbidden_modules = ["librarian.shell.front"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "stores and effects never call operations"
+type = "forbidden"
+source_modules = ["librarian.shell.store", "librarian.shell.effects"]
+forbidden_modules = ["librarian.shell.operations"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "effects never call stores"
+type = "forbidden"
+source_modules = ["librarian.shell.effects"]
+forbidden_modules = ["librarian.shell.store"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
+name = "stores stand alone"
+type = "independence"
+modules = ["librarian.shell.store.*"]
 
 [tool.pytest]
 strict = true

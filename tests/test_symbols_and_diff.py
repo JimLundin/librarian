@@ -1,11 +1,13 @@
+from typing import Final
+
 from ordered.types import FrozenOrderedSet
 
 from librarian.core.diff import ChangeKind, diff_source
 from librarian.core.symbols import extract
 from tests.support import BILLING, entry
 
-P = "billing.py"
-SRC = BILLING.encode()
+P: Final = "billing.py"
+SRC: Final = BILLING.encode()
 
 
 def kinds(new: str) -> dict[str, ChangeKind]:

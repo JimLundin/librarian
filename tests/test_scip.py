@@ -1,4 +1,5 @@
 import shutil
+from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
@@ -8,8 +9,6 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.scip import decode_index, index_meta, scip_edges
 from librarian.core.symbols import Position
-from librarian.shell.graph import load_graph
-from librarian.shell.index import build_index, index_path, write_meta
 from tests.scip_fixtures import (
     CALLER,
     IMPL_SRC,
@@ -21,7 +20,17 @@ from tests.scip_fixtures import (
     occ,
     symbol_info,
 )
-from tests.support import BILLING, dependencies, dependents, entry, git
+from tests.support import (
+    BILLING,
+    dependencies,
+    dependents,
+    entry,
+    git,
+    index_of,
+    librarian_at,
+    synced,
+    write_index,
+)
 
 
 def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
@@ -55,14 +64,12 @@ def scip_repo(repo: Path) -> Path:
     _ = (repo / "caller.py").write_text(CALLER)
     git(repo, "add", ".")
     git(repo, "commit", "-qm", "caller")
-    path = index_path(repo)
-    _ = path.write_bytes(billing_index())
-    _ = write_meta(path, repo, None)
+    write_index(repo, billing_index())
     return repo
 
 
 def test_scip_graph_is_exact(scip_repo: Path) -> None:
-    graph = load_graph(scip_repo)
+    graph = synced(scip_repo)
     assert dependents(graph, "billing.py::total") == FrozenOrderedSet((
         "billing.py::Invoice.amount",
         "caller.py::report",
@@ -78,14 +85,14 @@ def test_scip_graph_is_exact(scip_repo: Path) -> None:
 
 def test_names_miss_aliased_calls(repo: Path) -> None:
     _ = (repo / "caller.py").write_text(CALLER)
-    graph = load_graph(repo)
+    graph = synced(repo)
     assert "caller.py::report" not in dependents(graph, "billing.py::total")
 
 
 def test_typed_edges(scip_repo: Path) -> None:
-    graph = load_graph(scip_repo)
+    graph = synced(scip_repo)
     found = FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.edges_to("billing.py::total")
+        (e.src, e.kind) for e in graph.dependents("billing.py::total")
     )
     assert found == FrozenOrderedSet((
         ("billing.py::Invoice.amount", EdgeKind.CALL),
@@ -95,7 +102,7 @@ def test_typed_edges(scip_repo: Path) -> None:
 
 
 def test_fully_fresh_index_is_exact_everywhere(scip_repo: Path) -> None:
-    stats = load_graph(scip_repo).stats()
+    stats = synced(scip_repo).stats()
     assert stats.exact_symbols == stats.symbols
 
 
@@ -105,10 +112,10 @@ def test_edited_file_keeps_exact_edges_for_untouched_symbols(
     _ = (scip_repo / "caller.py").write_text(
         "# moved\n\n" + CALLER + "\n\ndef again():\n    return total(1)\n"
     )
-    graph = load_graph(scip_repo)
-    assert graph.is_exact("caller.py::report")
-    assert not graph.is_exact("caller.py::again")
-    found = {e.src: e.evidence for e in graph.edges_to("billing.py::total")}
+    graph = synced(scip_repo)
+    assert graph.graph.is_exact("caller.py::report")
+    assert not graph.graph.is_exact("caller.py::again")
+    found = {e.src: e.evidence for e in graph.dependents("billing.py::total")}
     assert entry(found, "caller.py::report") == "scip"
     assert entry(found, "caller.py::again") == "name"
 
@@ -117,8 +124,8 @@ def test_edited_body_drops_its_scip_edges(scip_repo: Path) -> None:
     _ = (scip_repo / "caller.py").write_text(
         CALLER.replace("return t(inv.items)", "return 0")
     )
-    graph = load_graph(scip_repo)
-    assert not graph.is_exact("caller.py::report")
+    graph = synced(scip_repo)
+    assert not graph.graph.is_exact("caller.py::report")
     assert "caller.py::report" not in dependents(graph, "billing.py::total")
 
 
@@ -126,7 +133,7 @@ def test_edited_definition_file_still_maps_through_snapshot(
     scip_repo: Path,
 ) -> None:
     _ = (scip_repo / "billing.py").write_text("\n\n" + BILLING)
-    graph = load_graph(scip_repo)
+    graph = synced(scip_repo)
     assert FrozenOrderedSet((
         "billing.py::Invoice.amount",
         "caller.py::report",
@@ -134,10 +141,10 @@ def test_edited_definition_file_still_maps_through_snapshot(
 
 
 def test_no_index_means_names(repo: Path) -> None:
-    graph = load_graph(repo)
+    graph = synced(repo)
     assert graph.stats().scip_edges == 0
     assert FrozenOrderedSet(
-        e.evidence for e in graph.edges_to("billing.py::total")
+        e.evidence for e in graph.dependents("billing.py::total")
     ) == FrozenOrderedSet(("name",))
     assert "billing.py::Invoice.amount" in dependents(
         graph, "billing.py::total"
@@ -208,9 +215,9 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
     shutil.which("scip-python") is None, reason="scip-python not installed"
 )
 def test_real_scip_python_end_to_end(scip_repo: Path) -> None:
-    index_path(scip_repo).unlink()
-    _ = build_index(scip_repo)
-    graph = load_graph(scip_repo)
+    index_of(scip_repo).path.unlink()
+    _ = librarian_at(scip_repo).build_index()
+    graph = synced(scip_repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
     users_of_total = dependents(graph, "billing.py::total")
@@ -236,10 +243,12 @@ def test_real_scip_typescript_end_to_end(repo: Path) -> None:
     _ = (repo / "src/report.ts").write_text(
         'import { total as t } from "./billing";\n\nexport const summary = (): number => {\n  return t([]);\n};\n\nexport function total(x: number): number {\n  return x;\n}\n'
     )
-    _ = build_index(repo, ("scip-typescript index --output {output}",))
-    graph = load_graph(repo)
-    assert not graph.is_exact("billing.py::total")
-    assert graph.is_exact("src/billing.ts::total")
+    _ = librarian_at(repo).build_index((
+        "scip-typescript index --output {output}",
+    ))
+    graph = synced(repo)
+    assert not graph.graph.is_exact("billing.py::total")
+    assert graph.graph.is_exact("src/billing.ts::total")
     assert "src/report.ts::summary" in dependents(
         graph, "src/billing.ts::total"
     )
@@ -265,8 +274,8 @@ def test_polyglot_repo_merges_indexes(repo: Path) -> None:
         'import { total } from "./billing";\n\nexport function report(): number {\n  return total(1);\n}\n'
     )
     git(repo, "add", ".")
-    _ = build_index(repo)
-    graph = load_graph(repo)
+    _ = librarian_at(repo).build_index()
+    graph = synced(repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
     assert dependents(graph, "src/billing.ts::total") == FrozenOrderedSet((
@@ -278,8 +287,8 @@ def test_polyglot_repo_merges_indexes(repo: Path) -> None:
     ))
 
 
-RUST_BILLING = "pub struct Invoice {\n    pub items: Vec<f64>,\n}\n\nimpl Invoice {\n    pub fn amount(&self) -> f64 {\n        total(&self.items)\n    }\n}\n\npub trait Priced {\n    fn price(&self) -> f64;\n}\n\nimpl Priced for Invoice {\n    fn price(&self) -> f64 {\n        self.amount()\n    }\n}\n\npub fn total(items: &[f64]) -> f64 {\n    items.iter().sum()\n}\n"
-RUST_REPORT = "use crate::billing::{total as t, Invoice};\n\npub fn summary(inv: &Invoice) -> f64 {\n    inv.amount() + t(&[])\n}\n\npub fn total(x: f64) -> f64 {\n    x\n}\n"
+RUST_BILLING: Final = "pub struct Invoice {\n    pub items: Vec<f64>,\n}\n\nimpl Invoice {\n    pub fn amount(&self) -> f64 {\n        total(&self.items)\n    }\n}\n\npub trait Priced {\n    fn price(&self) -> f64;\n}\n\nimpl Priced for Invoice {\n    fn price(&self) -> f64 {\n        self.amount()\n    }\n}\n\npub fn total(items: &[f64]) -> f64 {\n    items.iter().sum()\n}\n"
+RUST_REPORT: Final = "use crate::billing::{total as t, Invoice};\n\npub fn summary(inv: &Invoice) -> f64 {\n    inv.amount() + t(&[])\n}\n\npub fn total(x: f64) -> f64 {\n    x\n}\n"
 
 
 @pytest.mark.skipif(
@@ -297,8 +306,8 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
     _ = (repo / "src/billing.rs").write_text(RUST_BILLING)
     _ = (repo / "src/report.rs").write_text(RUST_REPORT)
     git(repo, "add", ".")
-    _ = build_index(repo)
-    graph = load_graph(repo)
+    _ = librarian_at(repo).build_index()
+    graph = synced(repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
     billing = "src/billing.rs::"
@@ -311,7 +320,7 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
         graph, billing + "Priced.price"
     )
     kinds = FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.edges_to(billing + "Invoice")
+        (e.src, e.kind) for e in graph.dependents(billing + "Invoice")
     )
     assert (billing + "Invoice.amount", EdgeKind.MEMBER) in kinds
     assert ("src/report.rs::summary", EdgeKind.TYPE) in kinds
@@ -320,5 +329,5 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
         billing + "Invoice as Priced.price",
         EdgeKind.IMPLEMENTS,
     ) in FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.edges_to(billing + "Priced.price")
+        (e.src, e.kind) for e in graph.dependents(billing + "Priced.price")
     )

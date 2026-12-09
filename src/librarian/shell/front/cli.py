@@ -1,32 +1,31 @@
 import argparse
+import os
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Final
 lazy from collections.abc import Sequence
 
 from pydantic import Field, TypeAdapter
 
 from librarian.core.leases import Mode
-from librarian.shell.git import find_root
-from librarian.shell.graph_commands import (
+from librarian.shell.front.commands import (
+    ClaimCommand,
+    DiffCommand,
+    ExpireCommand,
+    GateCommand,
     GraphCommand,
+    HookCommand,
     ImpactCommand,
     IndexCommand,
-)
-from librarian.shell.lease_commands import (
-    ClaimCommand,
-    ExpireCommand,
+    McpCommand,
     NoticesCommand,
     ReleaseCommand,
     RenewCommand,
     StatusCommand,
-)
-from librarian.shell.source_commands import (
-    DiffCommand,
-    GateCommand,
-    HookCommand,
-    McpCommand,
     SymbolsCommand,
 )
+from librarian.shell.operations import Librarian
+
+NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 type Command = Annotated[
     SymbolsCommand
@@ -45,7 +44,7 @@ type Command = Annotated[
     | McpCommand,
     Field(discriminator="command"),
 ]
-COMMAND = TypeAdapter[Command](Command)
+COMMAND: Final = TypeAdapter[Command](Command)
 
 
 def _agent_option(parser: argparse.ArgumentParser) -> None:
@@ -138,4 +137,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     namespace = build_parser().parse_args(argv)
     command = COMMAND.validate_python(vars(namespace))
-    return command.run(find_root(Path(command.repo)))
+    match Librarian.at(Path(command.repo), os.environ):
+        case None:
+            raise SystemExit(NOT_A_REPOSITORY)
+        case librarian:
+            return command.run(librarian)

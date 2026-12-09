@@ -1,11 +1,12 @@
 from dataclasses import replace
+from typing import Final
 
 from librarian.core.leases import Mode, Request, compatible, covered
 from librarian.core.notices import Message
 from tests.support import FakeClock, requests
-lazy from librarian.shell.leases import LeaseStore
+lazy from librarian.shell.store.leases import LeaseStore
 
-S = "billing.py::total"
+S: Final = "billing.py::total"
 
 
 def test_matrix_is_symmetric() -> None:
