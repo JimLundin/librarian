@@ -152,13 +152,6 @@ class Librarian:
         reach = graph.impact(symbols, depth)
         return Impact(reach, affected_tests(graph.kinds((*symbols, *reach))))
 
-    def import_closure(
-        self, files: Sequence[str], *, tests: bool = False
-    ) -> FrozenList[str]:
-        return import_closure(
-            files, self._current().file_imports(), tests=tests
-        )
-
     def reads_to_claim(
         self, agent: str, symbols: Sequence[str]
     ) -> FrozenList[str]:
@@ -175,8 +168,21 @@ class Librarian:
 
     def key(self, check: str, scope: str, reads: KeyReads) -> str:
         checkout = self.checkout
-        paths = read_paths(checkout.tracked_files(), reads)
+        paths = read_paths(
+            checkout.tracked_files(), reads.globs, self._closure(reads)
+        )
         return content_key(check, scope, checkout.contents(paths), reads.pins)
+
+    def _closure(self, reads: KeyReads) -> FrozenList[str]:
+        match reads.modules:
+            case []:
+                return FrozenList()
+            case modules:
+                return import_closure(
+                    modules,
+                    self._current().file_imports(),
+                    tests=reads.tests_that_reach,
+                )
 
     def _check(self, agent: str, changes: Sequence[Change]) -> Decision:
         return decide(

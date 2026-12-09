@@ -65,13 +65,16 @@ def test_an_untracked_file_never_changes_the_key(librarian: Librarian) -> None:
 
 def test_an_untracked_listed_path_is_not_read() -> None:
     reads = KeyReads(FrozenList(), FrozenList(("gone.py",)), PINS)
-    assert read_paths(FrozenList(("a.py",)), reads) == FrozenList()
+    assert (
+        read_paths(FrozenList(("a.py",)), reads.globs, reads.modules)
+        == FrozenList()
+    )
 
 
 def test_globs_match_tracked_paths_across_directories() -> None:
     tracked = FrozenList(("src/app.py", "src/deep/inner.py", "lib/other.py"))
     reads = KeyReads(FrozenList(("src/**/*.py",)), FrozenList(), PINS)
-    assert read_paths(tracked, reads) == FrozenList((
+    assert read_paths(tracked, reads.globs, reads.modules) == FrozenList((
         "src/app.py",
         "src/deep/inner.py",
     ))
@@ -81,7 +84,9 @@ def test_glob_order_does_not_change_the_reads() -> None:
     tracked = FrozenList(("a.py", "b.md", "c.txt"))
     forward = KeyReads(FrozenList(("*.py", "*.md")), FrozenList(), PINS)
     backward = KeyReads(FrozenList(("*.md", "*.py")), FrozenList(), PINS)
-    assert read_paths(tracked, forward) == read_paths(tracked, backward)
+    assert read_paths(tracked, forward.globs, forward.modules) == read_paths(
+        tracked, backward.globs, backward.modules
+    )
 
 
 def test_file_and_pin_order_do_not_change_the_key() -> None:

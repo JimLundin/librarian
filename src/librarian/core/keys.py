@@ -12,8 +12,9 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 @dataclass(frozen=True, slots=True)
 class KeyReads:
     globs: FrozenList[str]
-    paths: FrozenList[str]
+    modules: FrozenList[str]
     pins: FrozenOrderedDict[str, str]
+    tests_that_reach: bool = False
 
 
 def _matches(path: str, globs: Sequence[str]) -> bool:
@@ -21,12 +22,12 @@ def _matches(path: str, globs: Sequence[str]) -> bool:
     return any(pure.full_match(glob) for glob in globs)
 
 
-def read_paths(tracked: Sequence[str], reads: KeyReads) -> FrozenList[str]:
-    listed = FrozenOrderedSet(reads.paths)
+def read_paths(
+    tracked: Sequence[str], globs: Sequence[str], closure: Sequence[str]
+) -> FrozenList[str]:
+    listed = FrozenOrderedSet(closure)
     return FrozenList(
-        path
-        for path in tracked
-        if path in listed or _matches(path, reads.globs)
+        path for path in tracked if path in listed or _matches(path, globs)
     )
 
 

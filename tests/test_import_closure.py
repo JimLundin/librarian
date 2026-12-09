@@ -135,8 +135,12 @@ def test_the_closure_follows_imports_in_every_language(
 ) -> None:
     found = librarian_at(_repo(tmp_path / "repo", language, indexed=indexed))
     first = _paths(language, "a")
-    assert found.import_closure(first) == _paths(language, "a", "b", "c")
-    assert found.import_closure(first, tests=True) == _paths(
+    _ = found.refresh()
+    imports = found.graph.file_imports()
+    assert import_closure(first, imports, tests=False) == _paths(
+        language, "a", "b", "c"
+    )
+    assert import_closure(first, imports, tests=True) == _paths(
         language, "a", "b", "c", "tests/reach"
     )
 
