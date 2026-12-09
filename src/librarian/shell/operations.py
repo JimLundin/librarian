@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING, Final, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import AUTO_INTENT, Decision, decide, needed
 from librarian.core.diff import Change, diff_source
@@ -15,7 +15,7 @@ from librarian.core.graph import (
     affected_tests,
     reads_to_claim,
 )
-from librarian.core.indexers import Indexer, command_for, configured, wanted
+from librarian.core.indexers import Tool, configured, given, plan
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh
@@ -26,6 +26,7 @@ from librarian.shell.effects.git import Git
 from librarian.shell.store.graph import GraphStore
 from librarian.shell.store.index import IndexFiles
 from librarian.shell.store.leases import LeaseStore
+lazy from librarian.core.indexers import Indexer, IndexPlan
 lazy from librarian.core.scip import IndexMeta
 
 if TYPE_CHECKING:
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
-NO_INDEXER: Final = "no SCIP indexer found; install scip-python, scip-typescript or rust-analyzer"
+NO_INDEXER: Final = "no SCIP indexer available; librarian fetches them with npx (Node) for Python and TypeScript and rustup for Rust"
 
 
 @final
@@ -49,13 +50,6 @@ class Indexed:
     meta: IndexMeta
     stats: GraphStats
     path: Path
-    missing: FrozenList[Indexer]
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class IndexPlan:
-    commands: FrozenList[str]
     missing: FrozenList[Indexer]
 
 
@@ -226,31 +220,16 @@ class Librarian:
 
     def _plan_index(self) -> IndexPlan:
         if self.indexers:
-            return IndexPlan(configured(self.indexers), FrozenList())
-        present = wanted(self.git.tracked_files())
-        installed = FrozenList(
-            indexer for indexer in present if shutil.which(indexer.executable)
-        )
-        has_tsconfig = (self.git.root / "tsconfig.json").exists()
-        return IndexPlan(
-            FrozenList(
-                command_for(indexer, has_tsconfig=has_tsconfig)
-                for indexer in installed
-            ),
-            FrozenList(
-                indexer for indexer in present if indexer not in installed
-            ),
+            return given(configured(self.indexers))
+        return plan(
+            self.git.tracked_files(),
+            FrozenOrderedSet(tool for tool in Tool if shutil.which(tool)),
+            has_tsconfig=(self.git.root / "tsconfig.json").exists(),
         )
 
     def build_index(self, commands: Sequence[str] = ()) -> Indexed:
-        plan = (
-            IndexPlan(FrozenList(commands), FrozenList())
-            if commands
-            else self._plan_index()
-        )
-        if not plan.commands:
+        chosen = given(commands) if commands else self._plan_index()
+        if not chosen.commands:
             raise NoIndexerError
-        meta = self.index.build(
-            self.git.root, plan.commands, self.git.head_commit()
-        )
-        return Indexed(meta, self.stats(), self.index.path, plan.missing)
+        meta = self.index.build(self.git.root, chosen, self.git.head_commit())
+        return Indexed(meta, self.stats(), self.index.path, chosen.missing)

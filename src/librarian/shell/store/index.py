@@ -2,7 +2,6 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
@@ -19,20 +18,28 @@ from librarian.core.scip import (
 )
 from librarian.shell.effects import process
 from librarian.shell.effects.files import read_optional, stat_optional
+lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
+NPM_CACHE: Final = "npm_config_cache"
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class IndexFiles:
     path: Path
+    cache: Path
 
     @classmethod
     def beside(cls, database: Path, override: str | None) -> IndexFiles:
         return cls(
-            Path(override) if override else database.with_name("index.scip")
+            Path(override) if override else database.with_name("index.scip"),
+            database.with_name("indexers"),
         )
+
+    @property
+    def environment(self) -> FrozenOrderedDict[str, str]:
+        return FrozenOrderedDict(((NPM_CACHE, str(self.cache)),))
 
     @property
     def meta_path(self) -> Path:
@@ -77,16 +84,23 @@ class IndexFiles:
                 )
             ),
             cwd=root,
+            environment=self.environment,
         )
         return part
 
+    def _prepare(self, root: Path, command: str) -> None:
+        process.stream(
+            *shlex.split(command), cwd=root, environment=self.environment
+        )
+
     def build(
-        self, root: Path, commands: Sequence[str], commit: str | None
+        self, root: Path, plan: IndexPlan, commit: str | None
     ) -> IndexMeta:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        _ = FrozenList(self._prepare(root, command) for command in plan.setup)
         parts = FrozenList(
             self._run(root, command, number)
-            for number, command in enumerate(commands)
+            for number, command in enumerate(plan.commands)
         )
         staging = self.path.with_suffix(".tmp")
         _ = staging.write_bytes(b"".join(part.read_bytes() for part in parts))

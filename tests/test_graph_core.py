@@ -14,7 +14,15 @@ from librarian.core.graph import (
     start_walk,
     step,
 )
-from librarian.core.indexers import INDEXERS, command_for, configured, wanted
+from librarian.core.indexers import (
+    INDEXERS,
+    IndexPlan,
+    Tool,
+    command_for,
+    configured,
+    plan,
+    wanted,
+)
 from librarian.core.symbols import SymbolKind
 
 PYTHON, TYPESCRIPT, RUST = INDEXERS
@@ -88,6 +96,24 @@ def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
         f"{TYPESCRIPT.command} --infer-tsconfig"
     )
     assert command_for(PYTHON, has_tsconfig=False) == PYTHON.command
+
+
+def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
+    files = ("src/a.py", "app.ts", "Cargo.toml")
+    assert plan(
+        files, FrozenOrderedSet((Tool.RUSTUP,)), has_tsconfig=True
+    ) == IndexPlan(
+        RUST.setup,
+        FrozenList((RUST.command,)),
+        FrozenList((PYTHON, TYPESCRIPT)),
+    )
+    assert plan(
+        files, FrozenOrderedSet((Tool.NPX,)), has_tsconfig=True
+    ) == IndexPlan(
+        FrozenList(),
+        FrozenList((PYTHON.command, TYPESCRIPT.command)),
+        FrozenList((RUST,)),
+    )
 
 
 def test_configured_commands_split_on_the_separator() -> None:

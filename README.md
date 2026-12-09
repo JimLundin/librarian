@@ -8,7 +8,7 @@ Install with `uv tool install .` (add `--with mcp` for the MCP server), then wir
 - Git: run `librarian gate --agent <name>` as the pre-commit hook.
 - Agents: run `librarian mcp` per agent with `LIBRARIAN_AGENT` set.
 
-`librarian index` builds a SCIP index (scip-python, scip-typescript or rust-analyzer) for exact references. Without one, references are matched by name.
+`librarian index` builds a SCIP index for exact references. It fetches scip-python and scip-typescript through npx and rust-analyzer through rustup; without them, references are matched by name.
 
 Run `librarian --help` for the other commands.
 

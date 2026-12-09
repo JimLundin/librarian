@@ -32,6 +32,12 @@ from tests.support import (
     write_index,
 )
 
+SCIP_PYTHON: Final = (
+    "scip-python index . --project-name {project} --output {output} --quiet"
+)
+SCIP_TYPESCRIPT: Final = "scip-typescript index --output {output}"
+RUST_ANALYZER: Final = "rust-analyzer scip . --output {output}"
+
 
 def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
     meta = index_meta(
@@ -216,7 +222,7 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
 )
 def test_real_scip_python_end_to_end(scip_repo: Path) -> None:
     index_of(scip_repo).path.unlink()
-    _ = librarian_at(scip_repo).build_index()
+    _ = librarian_at(scip_repo).build_index((SCIP_PYTHON,))
     graph = synced(scip_repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
@@ -243,9 +249,7 @@ def test_real_scip_typescript_end_to_end(repo: Path) -> None:
     _ = (repo / "src/report.ts").write_text(
         'import { total as t } from "./billing";\n\nexport const summary = (): number => {\n  return t([]);\n};\n\nexport function total(x: number): number {\n  return x;\n}\n'
     )
-    _ = librarian_at(repo).build_index((
-        "scip-typescript index --output {output}",
-    ))
+    _ = librarian_at(repo).build_index((SCIP_TYPESCRIPT,))
     graph = synced(repo)
     assert not graph.graph.is_exact("billing.py::total")
     assert graph.graph.is_exact("src/billing.ts::total")
@@ -274,7 +278,7 @@ def test_polyglot_repo_merges_indexes(repo: Path) -> None:
         'import { total } from "./billing";\n\nexport function report(): number {\n  return total(1);\n}\n'
     )
     git(repo, "add", ".")
-    _ = librarian_at(repo).build_index()
+    _ = librarian_at(repo).build_index((SCIP_PYTHON, SCIP_TYPESCRIPT))
     graph = synced(repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
@@ -306,7 +310,7 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
     _ = (repo / "src/billing.rs").write_text(RUST_BILLING)
     _ = (repo / "src/report.rs").write_text(RUST_REPORT)
     git(repo, "add", ".")
-    _ = librarian_at(repo).build_index()
+    _ = librarian_at(repo).build_index((SCIP_PYTHON, RUST_ANALYZER))
     graph = synced(repo)
     stats = graph.stats()
     assert stats.exact_symbols == stats.symbols
