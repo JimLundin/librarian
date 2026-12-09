@@ -94,12 +94,13 @@ def test_a_lease_view_keeps_its_base_commit() -> None:
 
 def test_a_content_key_hashes_one_canonical_document() -> None:
     data = hashlib.sha256(b"x").hexdigest()
-    document = f'{{"check":"lint","scope":"src","pins":[["ruff","1"]],"files":[["a.py","{data}"]]}}'
+    document = f'{{"check":"lint","scope":"src","pins":[["ruff","1"]],"digests":[["part","d"]],"files":[["a.py","{data}"]]}}'
     expected = hashlib.sha256(document.encode()).hexdigest()
     key = content_key(
         "lint",
         "src",
         FrozenOrderedDict({"a.py": b"x"}),
         FrozenOrderedDict({"ruff": "1"}),
+        FrozenOrderedDict({"part": "d"}),
     )
     assert key == expected
