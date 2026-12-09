@@ -1,5 +1,3 @@
-from typing import Final
-
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
@@ -14,8 +12,6 @@ from librarian.core.symbols import (
     symbol_id,
 )
 
-UNWRAP_DEPTH: Final = 8
-
 
 def _calls(root: Node, spec: LanguageSpec) -> FrozenList[Node]:
     found: list[Node] = []
@@ -28,18 +24,18 @@ def _calls(root: Node, spec: LanguageSpec) -> FrozenList[Node]:
     return FrozenList(found)
 
 
-def _final(node: Node | None, spec: LanguageSpec, depth: int) -> Node | None:
+def _final(node: Node | None, spec: LanguageSpec) -> Node | None:
     match node:
-        case Node(type=kind) if depth and kind in spec.member_fields:
+        case Node(type=kind) if kind in spec.member_fields:
             field = spec.member_fields.get(kind, "")
-            return _final(node.child_by_field_name(field), spec, depth - 1)
+            return _final(node.child_by_field_name(field), spec)
         case _:
             return node
 
 
 def callee_name(call: Node, spec: LanguageSpec) -> str | None:
     field = spec.call_fields.get(call.type, "")
-    callee = _final(call.child_by_field_name(field), spec, UNWRAP_DEPTH)
+    callee = _final(call.child_by_field_name(field), spec)
     if callee is None or callee.type not in spec.identifier_types:
         return None
     return text(callee)
