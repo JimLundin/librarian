@@ -293,3 +293,61 @@ def test_a_package_init_does_not_import_itself() -> None:
             repo_path("src/pkg/sub/__init__.py"), FrozenList()
         )
     ) == FrozenList(("src/pkg/sub/mod.py", "src/pkg/__init__.py"))
+
+
+CONFTEST_TREE: Final = file_tree(
+    FrozenList(
+        repo_path(text)
+        for text in (
+            "src/m.py",
+            "tests/conftest.py",
+            "tests/a/conftest.py",
+            "tests/a/test_x.py",
+            "tests/b/conftest.py",
+        )
+    )
+)
+
+
+def _linked(graph: ImportGraph, text: str) -> FrozenList[str]:
+    return FrozenList(
+        str(path) for path in graph.imports.get(repo_path(text), FrozenList())
+    )
+
+
+def test_a_test_imports_the_conftests_above_it() -> None:
+    graph = import_graph((), CONFTEST_TREE)
+    assert _linked(graph, "tests/a/test_x.py") == FrozenList((
+        "tests/conftest.py",
+        "tests/a/conftest.py",
+    ))
+
+
+def test_a_conftest_imports_the_conftests_above_but_not_itself() -> None:
+    graph = import_graph((), CONFTEST_TREE)
+    assert _linked(graph, "tests/a/conftest.py") == FrozenList((
+        "tests/conftest.py",
+    ))
+    assert _linked(graph, "tests/conftest.py") == FrozenList()
+
+
+def test_a_source_file_imports_no_conftest() -> None:
+    graph = import_graph((), CONFTEST_TREE)
+    assert _linked(graph, "src/m.py") == FrozenList()
+
+
+def test_a_test_reaches_what_its_conftest_imports() -> None:
+    graph = import_graph(
+        (FileImport("tests/conftest.py", "src/m.py::make"),), CONFTEST_TREE
+    )
+    assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in select(
+        OfRole(
+            ImportedBy(
+                Exactly(tracked_file(CONFTEST_TREE, "src/m.py")),
+                within=Under(CONFTEST_TREE.root),
+            ),
+            Role.TEST,
+        ),
+        CONFTEST_TREE,
+        graph,
+    )

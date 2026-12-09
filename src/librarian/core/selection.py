@@ -24,6 +24,7 @@ lazy from librarian.core.graph import FileImport
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
 PACKAGE_INIT: Final = Segment("__init__.py")
+CONFTEST: Final = Segment("conftest.py")
 
 
 @final
@@ -128,13 +129,43 @@ def _with_packages(
     return FrozenList((path, imported) for imported in (target, *inits))
 
 
+def _conftests(file: File, tree: FileTree) -> FrozenList[RepoPath]:
+    match file:
+        case File(
+            path=RepoPath(parts=[*directories, _]),
+            language=Language.PYTHON,
+            role=Role.TEST,
+        ):
+            enclosing = accumulate(directories, RepoPath.child, initial=ROOT)
+            found = (directory.child(CONFTEST) for directory in enclosing)
+            return FrozenList(
+                path
+                for path in found
+                if path != file.path and _tracked(tree, path)
+            )
+        case _:
+            return FrozenList()
+
+
+def _with_conftests(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
+    return FrozenList(
+        (node.path, conftest)
+        for node in tree.nodes.values()
+        if isinstance(node, File)
+        for conftest in _conftests(node, tree)
+    )
+
+
 def import_graph(imports: Sequence[FileImport], tree: FileTree) -> ImportGraph:
     edges = FrozenList(
         FrozenOrderedSet(
-            chain.from_iterable(
-                _with_packages(edge, tree)
-                for use in imports
-                if (edge := _edge(use)) is not None
+            chain(
+                chain.from_iterable(
+                    _with_packages(edge, tree)
+                    for use in imports
+                    if (edge := _edge(use)) is not None
+                ),
+                _with_conftests(tree),
             )
         )
     )
