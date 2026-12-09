@@ -11,6 +11,7 @@ from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
 from librarian.core.graph import Impact, affected_tests, reads_to_claim
 from librarian.core.indexers import configured, given, plan, stale
+from librarian.core.keys import content_key, read_paths
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh, graphed, read_files
@@ -20,6 +21,7 @@ from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import IndexFiles, available
 from librarian.shell.infrastructure.leases import LeaseStore
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.keys import KeyReads
 lazy from librarian.core.scip import IndexMeta
 
 if TYPE_CHECKING:
@@ -158,6 +160,11 @@ class Librarian:
             lease.symbol_id for lease in self.leases.leases_for(agent)
         )
         return reads_to_claim(symbols, uses, held)
+
+    def key(self, check: str, scope: str, reads: KeyReads) -> str:
+        checkout = self.checkout
+        paths = read_paths(checkout.tracked_files(), reads)
+        return content_key(check, scope, checkout.contents(paths), reads.pins)
 
     def _check(self, agent: str, changes: Sequence[Change]) -> Decision:
         return decide(
