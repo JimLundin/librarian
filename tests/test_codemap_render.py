@@ -1,0 +1,135 @@
+from typing import Final
+
+from hypothesis import given
+from hypothesis import strategies as st
+from ordered.types import FrozenList, FrozenOrderedDict
+
+from librarian.core.codemap import (
+    CYTOSCAPE,
+    CYTOSCAPE_INTEGRITY,
+    SCRIPT,
+    STYLE,
+    CodeMap,
+    MapData,
+    MapSymbol,
+    embedded,
+    groups,
+    map_data,
+    page,
+    summary,
+)
+from librarian.core.diff import Change, ChangeKind
+from librarian.core.graph import Impact, NamedTarget
+from librarian.core.symbols import SymbolKind
+
+TOTAL: Final = NamedTarget("a/b.py::total", SymbolKind.FUNCTION)
+NO_IMPACT: Final = Impact(FrozenOrderedDict(), FrozenList())
+
+
+def _plain(base: str | None) -> CodeMap:
+    return CodeMap(
+        base, FrozenList((TOTAL,)), FrozenList(), FrozenList(), NO_IMPACT
+    )
+
+
+def _changed(*changes: Change) -> CodeMap:
+    return CodeMap(
+        "main",
+        FrozenList((TOTAL,)),
+        FrozenList(),
+        FrozenList(changes),
+        NO_IMPACT,
+    )
+
+
+def _key(style: str, label: str) -> str:
+    return f'<span class="key" style="{style}"></span>{label}'
+
+
+def test_the_page_lays_out_the_title_controls_legend_and_data() -> None:
+    codemap = _plain("v1 <rc>")
+    title = "Codebase map: changes since v1 &lt;rc&gt;"
+    legend = "".join((
+        _key("background:#c0392b", "signature changed"),
+        _key("background:#e69500", "body changed"),
+        _key("background:#2e9e4f", "added"),
+        _key("border:2px solid #c0392b", "dependent"),
+        _key("border:2px solid #2e6bd6", "affected test"),
+    ))
+    assert page(codemap) == (
+        '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
+        f"<title>{title}</title>\n<style>{STYLE}</style>\n"
+        f'<script src="{CYTOSCAPE}" integrity="{CYTOSCAPE_INTEGRITY}"'
+        ' crossorigin="anonymous"></script>\n'
+        f"</head>\n<body>\n<header><strong>{title}</strong>\n"
+        '<input id="search" list="symbols" placeholder="Find a symbol">\n'
+        '<datalist id="symbols"></datalist>\n'
+        f"<span>{legend}</span></header>\n"
+        '<main><div id="graph"></div><pre id="info"></pre></main>\n'
+        '<script type="application/json" id="map-data">'
+        f"{embedded(map_data(codemap))}"
+        f"</script>\n<script>{SCRIPT}</script>\n</body>\n</html>\n"
+    )
+
+
+def test_without_a_base_the_page_is_titled_plainly() -> None:
+    assert "<title>Codebase map</title>" in page(_plain(None))
+
+
+def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
+    assert embedded(map_data(_plain("<b>"))) == (
+        '{"base":"\\u003cb>","groups":[{"id":"a","name":"a","parent":null},'
+        '{"id":"a/b.py","name":"b.py","parent":"a"}],"symbols":[{"id":'
+        '"a/b.py::total","name":"total","file":"a/b.py","kind":"function",'
+        '"test":false}],"edges":[],"changes":[],"dependents":[],"tests":[]}'
+    )
+
+
+@given(
+    st.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?\.py", fullmatch=True),
+    st.lists(st.text(min_size=1, max_size=6), min_size=2, max_size=3).map(
+        "::".join
+    ),
+)
+def test_a_symbol_is_named_by_all_text_after_its_path(
+    path: str, qualname: str
+) -> None:
+    symbol = NamedTarget(f"{path}::{qualname}", SymbolKind.CLASS)
+    codemap = CodeMap(
+        None, FrozenList((symbol,)), FrozenList(), FrozenList(), NO_IMPACT
+    )
+    assert map_data(codemap) == MapData(
+        base=None,
+        groups=groups((path,)),
+        symbols=FrozenList((
+            MapSymbol(
+                id=symbol.id,
+                name=qualname,
+                file=path,
+                kind=SymbolKind.CLASS.value,
+                test=False,
+            ),
+        )),
+        edges=FrozenList(),
+        changes=FrozenList(),
+        dependents=FrozenList(),
+        tests=FrozenList(),
+    )
+
+
+def test_the_summary_names_each_kind_of_change() -> None:
+    assert summary(
+        _changed(
+            Change("a/b.py::`odd`", ChangeKind.BODY, "a/b.py::"),
+            Change("a/b.py::new", ChangeKind.ADDED, "a/b.py::"),
+            Change("a/b.py::old", ChangeKind.REMOVED, "a/b.py::"),
+        )
+    ) == (
+        "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"
+        "\n### Changed symbols\n\n"
+        "- `a/b.py::odd`: body changed\n"
+        "- `a/b.py::new`: added\n"
+        "- `a/b.py::old`: removed\n"
+        "\n### Dependents\n\nNone.\n"
+        "\n### Affected tests\n\nNone.\n"
+    )
