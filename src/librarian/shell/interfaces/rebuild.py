@@ -5,10 +5,12 @@ from typing import Final
 lazy from collections.abc import Sequence
 
 from librarian.core.indexers import missing_message
-from librarian.shell.operations import Librarian
+from librarian.shell.application import Librarian
 
 OK: Final = 0
-USAGE: Final = "usage: python -m librarian.shell.front.rebuild <repository>"
+USAGE: Final = (
+    "usage: python -m librarian.shell.interfaces.rebuild <repository>"
+)
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 

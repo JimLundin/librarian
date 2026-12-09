@@ -8,7 +8,7 @@ from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import SymbolKind, extract
 from tests.support import edit, entry
-lazy from librarian.shell.operations import Librarian
+lazy from librarian.shell.application import Librarian
 
 TS: Final = """\
 import { sum } from "./math";

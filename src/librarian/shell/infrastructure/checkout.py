@@ -19,7 +19,10 @@ from pygit2 import (
 )
 
 from librarian.core.sync import FileStat
-from librarian.shell.effects.files import read_optional, stat_optional
+from librarian.shell.infrastructure.shared.files import (
+    read_optional,
+    stat_optional,
+)
 
 STATE_DIR: Final = "librarian"
 DATABASE: Final = "leases.db"
@@ -35,12 +38,12 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
 
 @final
 @dataclass(frozen=True, slots=True)
-class RepositoryStore:
+class Checkout:
     repository: Repository
     root: Path
 
     @classmethod
-    def at(cls, start: Path) -> RepositoryStore | None:
+    def at(cls, start: Path) -> Checkout | None:
         match discover_repository(str(start)):
             case str() as found:
                 repository = Repository(found)

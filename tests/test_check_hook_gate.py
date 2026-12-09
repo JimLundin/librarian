@@ -8,7 +8,7 @@ from ordered.types import FrozenOrderedDict
 
 from librarian.core.leases import Mode
 from librarian.core.writes import ALLOWED, BLOCKED
-from librarian.shell.front import hook
+from librarian.shell.interfaces import hook
 from tests.support import (
     BILLING,
     dependents,
@@ -17,8 +17,8 @@ from tests.support import (
     requests,
     stage,
 )
-lazy from librarian.shell.operations import Librarian
-lazy from librarian.shell.store.leases import LeaseStore
+lazy from librarian.shell.application import Librarian
+lazy from librarian.shell.infrastructure.leases import LeaseStore
 
 P: Final = "billing.py"
 SRC: Final = BILLING.encode()

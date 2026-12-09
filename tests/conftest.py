@@ -3,11 +3,11 @@ lazy from pathlib import Path
 import pytest
 from hypothesis import settings
 
-from librarian.shell.operations import Librarian
-from librarian.shell.store.graph import GraphStore
-from librarian.shell.store.index import IndexFiles
-from librarian.shell.store.leases import LeaseStore
-from librarian.shell.store.repository import RepositoryStore
+from librarian.shell.application import Librarian
+from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.leases import LeaseStore
 from tests.support import BILLING, FakeClock, commit, init, stage
 
 settings.register_profile("fast", max_examples=10)
@@ -30,7 +30,7 @@ def store(tmp_path: Path, clock: FakeClock) -> LeaseStore:
 @pytest.fixture
 def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
     init(tmp_path)
-    found = RepositoryStore.at(tmp_path)
+    found = Checkout.at(tmp_path)
     assert found is not None
     return Librarian(
         found,

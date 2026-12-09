@@ -23,11 +23,14 @@ from librarian.core.scip import (
     indexable,
     scip_edges,
 )
-from librarian.shell.effects.files import read_optional, stat_optional
+from librarian.shell.infrastructure.shared.files import (
+    read_optional,
+    stat_optional,
+)
 lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
-REBUILD: Final = "librarian.shell.front.rebuild"
+REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
 LOG_MODE: Final = 0o644

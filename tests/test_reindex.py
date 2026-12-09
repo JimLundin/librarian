@@ -6,7 +6,7 @@ from ordered.types import FrozenList
 
 from librarian.core.indexers import holder, stale
 from librarian.core.scip import IndexMeta
-from librarian.shell.store.index import IndexFiles
+from librarian.shell.infrastructure.index import IndexFiles
 
 BUILT: Final = IndexMeta("abc", FrozenList())
 UNUSED_PID: Final = 2**22 + 1

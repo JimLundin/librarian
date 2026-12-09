@@ -6,9 +6,9 @@ from ordered.types import FrozenOrderedSet
 from librarian.core.graph import is_test
 from librarian.core.leases import Mode
 from librarian.core.sync import Refresh, SyncReport
-from librarian.shell.effects.database import connect
-from librarian.shell.store.graph import SCHEMA_VERSION, schema_version
-from librarian.shell.store.leases import LeaseStore
+from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
+from librarian.shell.infrastructure.leases import LeaseStore
+from librarian.shell.infrastructure.shared.database import connect
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import (
     dependents,

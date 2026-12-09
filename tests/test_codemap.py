@@ -136,7 +136,7 @@ def test_the_map_marks_committed_changes_and_their_tests(repo: Path) -> None:
     _ = make_repo(repo)
     commit(repo, "callers")
     found = librarian_at(repo)
-    base = found.repository.head_commit()
+    base = found.checkout.head_commit()
     assert base is not None
     _ = (repo / "billing.py").write_text(SIGNATURE_TOTAL)
     stage(repo, "billing.py")

@@ -48,44 +48,44 @@ layers = ["(__main__)", "shell", "core"]
 exhaustive = true
 
 [[tool.importlinter.contracts]]
-name = "front ends call operations, never stores or effects"
+name = "interfaces reach infrastructure only through the application"
 type = "forbidden"
-source_modules = ["librarian.shell.front"]
-forbidden_modules = ["librarian.shell.store", "librarian.shell.effects"]
+source_modules = ["librarian.shell.interfaces"]
+forbidden_modules = ["librarian.shell.infrastructure"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "operations serve the front ends and never call them"
+name = "nothing below the interfaces imports them"
 type = "forbidden"
-source_modules = ["librarian.shell.operations", "librarian.shell.store", "librarian.shell.effects"]
-forbidden_modules = ["librarian.shell.front"]
+source_modules = ["librarian.shell.application", "librarian.shell.infrastructure"]
+forbidden_modules = ["librarian.shell.interfaces"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "operations reach the effects only through stores"
+name = "infrastructure never calls the application"
 type = "forbidden"
-source_modules = ["librarian.shell.operations"]
-forbidden_modules = ["librarian.shell.effects"]
+source_modules = ["librarian.shell.infrastructure"]
+forbidden_modules = ["librarian.shell.application"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "stores and effects never call operations"
+name = "the application reaches shared infrastructure only through stores"
 type = "forbidden"
-source_modules = ["librarian.shell.store", "librarian.shell.effects"]
-forbidden_modules = ["librarian.shell.operations"]
+source_modules = ["librarian.shell.application"]
+forbidden_modules = ["librarian.shell.infrastructure.shared"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
-name = "effects never call stores"
+name = "shared infrastructure has no domain vocabulary"
 type = "forbidden"
-source_modules = ["librarian.shell.effects"]
-forbidden_modules = ["librarian.shell.store"]
-allow_indirect_imports = true
+source_modules = ["librarian.shell.infrastructure.shared"]
+forbidden_modules = ["librarian.core"]
 
 [[tool.importlinter.contracts]]
 name = "stores stand alone"
 type = "independence"
-modules = ["librarian.shell.store.*"]
+modules = ["librarian.shell.infrastructure.*"]
+ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**"]
 
 [tool.pytest]
 strict = true

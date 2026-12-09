@@ -9,10 +9,10 @@ from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
 from librarian.core.writes import WRITE, WriteRequest
-from librarian.shell.operations import INDEXER_ENV, Librarian
+from librarian.shell.application import INDEXER_ENV, Librarian
 from tests.scip_fixtures import CALLER, billing_index
 lazy from librarian.core.check import Decision
-lazy from librarian.shell.store.index import IndexFiles
+lazy from librarian.shell.infrastructure.index import IndexFiles
 
 SETTLE_SECONDS: Final = 30.0
 SETTLE_POLL: Final = 0.05
@@ -98,13 +98,13 @@ def named(found: Librarian, *paths: str) -> FrozenOrderedSet[str]:
 def edit(
     found: Librarian, agent: str, path: str, old: bytes, new: bytes
 ) -> Decision:
-    target = found.repository.root / path
+    target = found.checkout.root / path
     _ = target.write_bytes(old)
     decision = found.check_write(
         WriteRequest(
             WRITE,
             target,
-            str(found.repository.root),
+            str(found.checkout.root),
             agent,
             {"file_path": str(target), "content": new.decode()},
         )
@@ -141,7 +141,7 @@ def write_index(repo: Path, data: bytes) -> None:
     found = librarian_at(repo)
     index = found.index
     _ = index.path.write_bytes(data)
-    _ = index.write_meta(None, found.repository.contents(index.indexed_paths()))
+    _ = index.write_meta(None, found.checkout.contents(index.indexed_paths()))
 
 
 TESTS: Final = """\

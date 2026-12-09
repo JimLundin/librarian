@@ -8,7 +8,7 @@ import pytest
 from mcp.types import CallToolResult
 from pydantic import JsonValue, TypeAdapter
 
-from librarian.shell.front.mcp import build_server
+from librarian.shell.interfaces.mcp import build_server
 from tests.support import librarian_at, make_repo
 
 type Called = Mapping[str, JsonValue]

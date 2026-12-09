@@ -19,9 +19,14 @@ from librarian.core.leases import (
     plan_claim,
 )
 from librarian.core.wire import Listed
-from librarian.shell.effects.database import connect, fetch, one, transaction
+from librarian.shell.infrastructure.shared.database import (
+    connect,
+    fetch,
+    one,
+    transaction,
+)
 lazy from librarian.core.notices import Message
-lazy from librarian.shell.effects.database import Parameters
+lazy from librarian.shell.infrastructure.shared.database import Parameters
 
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS leases (

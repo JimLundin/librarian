@@ -36,7 +36,7 @@ from librarian.core.sync import (
     touched,
 )
 from librarian.core.wire import Listed
-from librarian.shell.effects.database import (
+from librarian.shell.infrastructure.shared.database import (
     connect,
     fetch,
     first,

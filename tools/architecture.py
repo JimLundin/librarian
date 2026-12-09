@@ -13,16 +13,21 @@ END: Final = "<!-- architecture:end -->"
 PACKAGE: Final = "librarian"
 CORE: Final = "core"
 TIERS: Final = (
-    ("front", "shell.front"),
-    ("operations", "shell.operations"),
-    ("store", "shell.store"),
-    ("effects", "shell.effects"),
+    ("interfaces", "shell.interfaces"),
+    ("application", "shell.application"),
+    ("infrastructure", "shell.infrastructure"),
+    ("shared", "shell.infrastructure.shared"),
 )
 
 
 def _node(module: str) -> str:
     name = module.removeprefix(f"{PACKAGE}.")
     return CORE if name.startswith(f"{CORE}.") else name.replace(".", "_")
+
+
+def _parent(module: str) -> str:
+    parent, _, _ = module.rpartition(".")
+    return parent
 
 
 def _label(module: str) -> str:
@@ -45,7 +50,7 @@ def diagram() -> str:
             *(
                 f"    {_node(module)}[{_label(module)}]"
                 for module in modules
-                if module.startswith(f"{PACKAGE}.{prefix}")
+                if f"{PACKAGE}.{prefix}" in {module, _parent(module)}
             ),
             "  end",
         )

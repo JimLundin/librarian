@@ -15,10 +15,10 @@ from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.writes import WriteRequest, new_content
-from librarian.shell.store.graph import GraphStore
-from librarian.shell.store.index import IndexFiles, available
-from librarian.shell.store.leases import LeaseStore
-from librarian.shell.store.repository import RepositoryStore
+from librarian.shell.infrastructure.checkout import Checkout
+from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.index import IndexFiles, available
+from librarian.shell.infrastructure.leases import LeaseStore
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.scip import IndexMeta
 
@@ -34,7 +34,7 @@ TSCONFIG: Final = "tsconfig.json"
 @final
 @dataclass(frozen=True, slots=True)
 class Librarian:
-    repository: RepositoryStore
+    checkout: Checkout
     leases: LeaseStore
     graph: GraphStore
     index: IndexFiles
@@ -44,13 +44,13 @@ class Librarian:
     def at(
         cls, start: Path, environment: Mapping[str, str]
     ) -> Librarian | None:
-        match RepositoryStore.at(start):
+        match Checkout.at(start):
             case None:
                 return None
-            case repository:
-                path = repository.database(environment.get(DB_ENV))
+            case checkout:
+                path = checkout.database(environment.get(DB_ENV))
                 return cls(
-                    repository,
+                    checkout,
                     LeaseStore(path),
                     GraphStore.open(path),
                     IndexFiles.beside(path, environment.get(INDEX_ENV)),
@@ -58,7 +58,7 @@ class Librarian:
                 )
 
     def relative(self, path: PurePath) -> str:
-        return self.repository.relative(path) or str(path)
+        return self.checkout.relative(path) or str(path)
 
     def _rebuild(self) -> bool:
         match self.indexers:
@@ -66,7 +66,7 @@ class Librarian:
                 pinned = FrozenOrderedDict[str, str]()
             case indexers:
                 pinned = FrozenOrderedDict[str, str](((INDEXER_ENV, indexers),))
-        return self.index.rebuild(self.repository.root, pinned)
+        return self.index.rebuild(self.checkout.root, pinned)
 
     def _first_index(self) -> None:
         if self.index.built() is None and self._plan_index().commands:
@@ -78,12 +78,12 @@ class Librarian:
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
             self.graph.load_index(stamp, self.index.contents())
-        repository = self.repository
-        present = repository.stats(
-            graphed(repository.tracked_files(untracked=True))
+        checkout = self.checkout
+        present = checkout.stats(
+            graphed(checkout.tracked_files(untracked=True))
         )
         stale = self.graph.stale(present)
-        read = read_files(stale, repository.contents(FrozenList(stale)))
+        read = read_files(stale, checkout.contents(FrozenList(stale)))
         return Refresh(self.graph.store(present, read), reindexed)
 
     def _current(self) -> GraphStore:
@@ -91,7 +91,7 @@ class Librarian:
         return self.graph
 
     def symbols(self, path: str) -> FrozenList[Symbol]:
-        match self.repository.read(path):
+        match self.checkout.read(path):
             case None:
                 return FrozenList()
             case data:
@@ -100,15 +100,15 @@ class Librarian:
     def diff(self, path: str, revision: str = "HEAD") -> FrozenList[Change]:
         return diff_source(
             path,
-            self.repository.read_revision(path, revision),
-            self.repository.read(path),
+            self.checkout.read_revision(path, revision),
+            self.checkout.read(path),
         )
 
     def claim(
         self, agent: str, requests: Sequence[Request], intent: str
     ) -> ClaimResult:
         return self.leases.claim(
-            agent, requests, intent, self.repository.head_commit()
+            agent, requests, intent, self.checkout.head_commit()
         )
 
     def renew(self, agent: str) -> int:
@@ -165,7 +165,7 @@ class Librarian:
         )
 
     def _check_edit(self, request: WriteRequest, path: str) -> Decision | None:
-        current = self.repository.read(path)
+        current = self.checkout.read(path)
         match new_content(request.tool, request.tool_input, current):
             case None:
                 return None
@@ -175,7 +175,7 @@ class Librarian:
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
-        match self.repository.relative(request.target):
+        match self.checkout.relative(request.target):
             case None:
                 return None
             case path:
@@ -187,13 +187,13 @@ class Librarian:
             for path in paths
             for change in diff_source(
                 path,
-                self.repository.read_revision(path),
-                self.repository.read_staged(path),
+                self.checkout.read_revision(path),
+                self.checkout.read_staged(path),
             )
         )
 
     def gate(self, agent: str, *, notify: bool) -> Decision:
-        paths = self.repository.staged_paths()
+        paths = self.checkout.staged_paths()
         changes = self._staged_changes(paths)
         decision = self._check(agent, changes)
         _ = self._notify(agent, changes if decision.allowed and notify else ())
@@ -202,7 +202,7 @@ class Librarian:
 
     def _reindex(self, staged: Sequence[str]) -> bool:
         return (
-            stale(self.index.built(), self.repository.head_commit(), staged)
+            stale(self.index.built(), self.checkout.head_commit(), staged)
             and self._rebuild()
         )
 
@@ -222,15 +222,15 @@ class Librarian:
         if self.indexers is not None:
             return given(configured(self.indexers))
         return plan(
-            self.repository.tracked_files(),
+            self.checkout.tracked_files(),
             available(),
-            has_tsconfig=self.repository.has(TSCONFIG),
+            has_tsconfig=self.checkout.has(TSCONFIG),
         )
 
     def _record_index(self) -> IndexMeta:
         return self.index.write_meta(
-            self.repository.head_commit(),
-            self.repository.contents(self.index.indexed_paths()),
+            self.checkout.head_commit(),
+            self.checkout.contents(self.index.indexed_paths()),
         )
 
     def _index_now(self) -> None:
@@ -238,14 +238,14 @@ class Librarian:
             _ = self.build_index()
 
     def _committed_changes(self, base: str) -> FrozenList[Change]:
-        repository = self.repository
+        checkout = self.checkout
         return FrozenList(
             change
-            for path in graphed(repository.changed_paths(base))
+            for path in graphed(checkout.changed_paths(base))
             for change in diff_source(
                 path,
-                repository.read_revision(path, base),
-                repository.read_revision(path),
+                checkout.read_revision(path, base),
+                checkout.read_revision(path),
             )
         )
 
@@ -254,7 +254,7 @@ class Librarian:
             case None:
                 return FrozenList()
             case _:
-                return self._committed_changes(self.repository.merge_base(base))
+                return self._committed_changes(self.checkout.merge_base(base))
 
     def codemap(self, base: str | None = None) -> CodeMap:
         self._index_now()
@@ -270,5 +270,5 @@ class Librarian:
 
     def build_index(self) -> IndexPlan:
         chosen = self._plan_index()
-        _ = self.index.build(self.repository.root, chosen, self._record_index)
+        _ = self.index.build(self.checkout.root, chosen, self._record_index)
         return chosen

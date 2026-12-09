@@ -11,9 +11,9 @@ from pydantic import Field, TypeAdapter
 from librarian.core.codemap import page, summary
 from librarian.core.leases import AGENT_ENV, agent_name
 from librarian.core.writes import report
-from librarian.shell.front import hook
-from librarian.shell.front.mcp import build_server
-from librarian.shell.operations import Librarian
+from librarian.shell.application import Librarian
+from librarian.shell.interfaces import hook
+from librarian.shell.interfaces.mcp import build_server
 
 NO_AGENT: Final = "error: pass --agent or set LIBRARIAN_AGENT"
 OK: Final = 0

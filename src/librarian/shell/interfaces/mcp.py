@@ -25,7 +25,7 @@ from librarian.core.views import (
 )
 lazy from librarian.core.edges import EdgeKind
 lazy from librarian.core.wire import Listed
-lazy from librarian.shell.operations import Librarian
+lazy from librarian.shell.application import Librarian
 
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 

@@ -16,7 +16,7 @@ from librarian.core.writes import (
     report,
     write_request,
 )
-from librarian.shell.operations import Librarian
+from librarian.shell.application import Librarian
 lazy from librarian.core.check import Decision
 
 PAYLOAD: Final = TypeAdapter(Payload)
