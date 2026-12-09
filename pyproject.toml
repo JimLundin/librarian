@@ -34,7 +34,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-ordered = { git = "https://github.com/lundin-labs/standards", subdirectory = "python/ordered", rev = "c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0" }
+ordered = { git = "https://github.com/orchestra-dev/standards", subdirectory = "python/ordered", rev = "5f75dc61868c88ae1698d8adcbb17562ff349013" }
 
 [tool.importlinter]
 root_package = "librarian"

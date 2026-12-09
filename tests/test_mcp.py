@@ -41,12 +41,11 @@ def test_every_tool_works_through_the_server(
         return _result(await server.call_tool(name, arguments))
 
     async def scenario() -> None:
-        claimed = await call(
+        match claimed := await call(
             "claim",
             items=[{"symbol": "billing.py::total", "mode": "body"}],
             intent="fsum",
-        )
-        match claimed:
+        ):
             case {"ok": True, "granted": [{"agent": "a", "mode": "body"}]}:
                 pass
             case _:

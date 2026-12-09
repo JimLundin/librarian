@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import assert_never
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -30,6 +31,8 @@ class EdgeKind(StrEnum):
                 return "implements it"
             case EdgeKind.REF:
                 return "refers to it"
+            case _:
+                assert_never(self)
 
 
 class Evidence(StrEnum):

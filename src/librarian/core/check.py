@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from typing import assert_never
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
@@ -32,6 +33,8 @@ def required(change: Change) -> FrozenList[Request]:
                 Request(change.parent, Mode.ADD),
                 Request(change.symbol_id, Mode.SIGNATURE),
             ))
+        case _:
+            assert_never(change.kind)
 
 
 def needed(changes: Sequence[Change]) -> FrozenList[Request]:

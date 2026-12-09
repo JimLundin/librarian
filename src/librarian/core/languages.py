@@ -2,6 +2,7 @@ from dataclasses import dataclass, replace
 from enum import StrEnum
 from functools import cache
 from pathlib import PurePosixPath
+from typing import assert_never
 
 import tree_sitter_python
 import tree_sitter_rust
@@ -177,6 +178,8 @@ def _parser(grammar: Grammar) -> Parser:
             language = tree_sitter_typescript.language_tsx()
         case Grammar.RUST:
             language = tree_sitter_rust.language()
+        case _:
+            assert_never(grammar)
     return Parser(Language(language))
 
 

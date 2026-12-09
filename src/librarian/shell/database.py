@@ -39,11 +39,9 @@ def fetch[T](
     parameters: Parameters = (),
 ) -> FrozenList[T]:
     cursor = db.execute(sql, parameters)
-    columns = FrozenList(name for name, *_ in cursor.description)
-    rows: list[Sequence[object]] = cursor.fetchall()
-    return adapter.validate_python(
-        FrozenList(dict(zip(columns, row, strict=True)) for row in rows)
-    )
+    fetched: list[Sequence[object]] = cursor.fetchall()
+    rows = (sqlite3.Row(cursor, tuple(row)) for row in fetched)
+    return adapter.validate_python(FrozenList(map(dict, rows)))
 
 
 def one[T](

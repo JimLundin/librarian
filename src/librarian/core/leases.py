@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import override
+from typing import assert_never, override
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
@@ -27,6 +27,8 @@ class Mode(StrEnum):
                 return FrozenOrderedSet((Mode.SIGNATURE,))
             case Mode.ADD:
                 return FrozenOrderedSet((Mode.ADD, Mode.SIGNATURE))
+            case _:
+                assert_never(self)
 
 
 CONFLICTS = FrozenOrderedSet((
@@ -143,12 +145,11 @@ def plan_claim(
         for request in FrozenOrderedSet(requests)
         if not covered(agent, request, leases)
     )
-    found = FrozenList(
+    if found := FrozenList(
         conflict
         for request in uncovered
         for conflict in conflicts(agent, request, leases)
-    )
-    if found:
+    ):
         return ClaimPlan(FrozenList(), found, None)
     if held + len(uncovered) > cap:
         error = f"lease cap reached: {held} held + {len(uncovered)} requested > {cap}"

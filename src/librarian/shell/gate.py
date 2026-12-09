@@ -34,8 +34,7 @@ def staged_changes(root: Path) -> FrozenList[Change]:
 def _notify(
     root: Path, store: LeaseStore, agent: str, changes: Sequence[Change]
 ) -> None:
-    contract = contract_changes(changes)
-    if contract:
+    if contract := contract_changes(changes):
         _ = notify(store, load_graph(root), agent, contract)
 
 

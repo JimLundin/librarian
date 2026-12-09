@@ -427,7 +427,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
-    { name = "ordered", git = "https://github.com/lundin-labs/standards?subdirectory=python%2Fordered&rev=c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0" },
+    { name = "ordered", git = "https://github.com/orchestra-dev/standards?subdirectory=python%2Fordered&rev=5f75dc61868c88ae1698d8adcbb17562ff349013" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -581,7 +581,7 @@ wheels = [
 [[package]]
 name = "ordered"
 version = "0.1.0"
-source = { git = "https://github.com/lundin-labs/standards?subdirectory=python%2Fordered&rev=c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0#c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0" }
+source = { git = "https://github.com/orchestra-dev/standards?subdirectory=python%2Fordered&rev=5f75dc61868c88ae1698d8adcbb17562ff349013#5f75dc61868c88ae1698d8adcbb17562ff349013" }
 
 [[package]]
 name = "packaging"
