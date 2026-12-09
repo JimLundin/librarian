@@ -1,0 +1,212 @@
+from typing import Final
+lazy from collections.abc import Sequence
+
+from hypothesis import given
+from hypothesis import strategies as st
+from ordered.types import FrozenList
+
+from librarian.core.graph import FileImport
+from librarian.core.selection import (
+    Exactly,
+    ImportedBy,
+    ImportGraph,
+    Imports,
+    Minus,
+    OfLanguage,
+    OfRole,
+    Selection,
+    Under,
+    Union,
+    import_graph,
+    select,
+)
+from librarian.core.tree import (
+    Directory,
+    File,
+    FileTree,
+    Language,
+    Role,
+    file_tree,
+)
+from tests.support import repo_path, tracked_directory, tracked_file
+
+TRACKED: Final = FrozenList((
+    "README.md",
+    "lib/d.py",
+    "src/a.py",
+    "src/b.py",
+    "src/c.py",
+    "src/e.py",
+    "src/x.rs",
+    "tests/helpers.py",
+    "tests/test_a.py",
+    "tests/test_helpers.py",
+    "tests/test_other.py",
+))
+IMPORTS: Final = FrozenList((
+    FileImport("src/a.py", "src/b.py::f"),
+    FileImport("src/b.py", "src/c.py::g"),
+    FileImport("src/c.py", "lib/d.py::h"),
+    FileImport("lib/d.py", "src/e.py::k"),
+    FileImport("tests/test_a.py", "src/a.py::run"),
+    FileImport("tests/helpers.py", "src/b.py::f"),
+    FileImport("tests/test_helpers.py", "tests/helpers.py::make"),
+    FileImport("tests/test_other.py", "lib/d.py::h"),
+))
+TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
+GRAPH: Final = import_graph(IMPORTS)
+ROOT_DIRECTORY: Final = TREE.root
+SOURCE: Final = tracked_directory(TREE, "src")
+
+
+def _file(text: str) -> File:
+    return tracked_file(TREE, text)
+
+
+def _exactly(text: str) -> Exactly:
+    return Exactly(_file(text))
+
+
+def _files(*texts: str) -> FrozenList[File]:
+    return FrozenList(_file(text) for text in texts)
+
+
+def _selected(
+    selection: Selection, tree: FileTree = TREE, graph: ImportGraph = GRAPH
+) -> FrozenList[File]:
+    return FrozenList(select(selection, tree, graph))
+
+
+def test_under_selects_every_file_below_the_directory() -> None:
+    assert _selected(Under(SOURCE)) == _files(
+        "src/a.py", "src/b.py", "src/c.py", "src/e.py", "src/x.rs"
+    )
+
+
+def test_exactly_selects_the_one_file() -> None:
+    assert _selected(_exactly("src/b.py")) == _files("src/b.py")
+
+
+def test_of_language_keeps_the_files_in_that_language() -> None:
+    assert _selected(
+        OfLanguage(Under(ROOT_DIRECTORY), Language.RUST)
+    ) == _files("src/x.rs")
+
+
+def test_of_role_keeps_the_files_in_that_role() -> None:
+    assert _selected(OfRole(Under(ROOT_DIRECTORY), Role.DOC)) == _files(
+        "README.md"
+    )
+
+
+def test_imports_follows_imports_transitively() -> None:
+    assert _selected(
+        Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY))
+    ) == _files("lib/d.py", "src/b.py", "src/c.py", "src/e.py")
+
+
+def test_imports_stays_inside_within() -> None:
+    assert _selected(Imports(_exactly("src/a.py"), Under(SOURCE))) == _files(
+        "src/b.py", "src/c.py"
+    )
+
+
+def test_imported_by_follows_importers_transitively() -> None:
+    assert _selected(
+        ImportedBy(_exactly("src/b.py"), Under(ROOT_DIRECTORY))
+    ) == _files(
+        "src/a.py",
+        "tests/helpers.py",
+        "tests/test_a.py",
+        "tests/test_helpers.py",
+    )
+
+
+def test_tests_that_reach_a_file_are_its_test_importers() -> None:
+    assert _selected(
+        OfRole(
+            ImportedBy(_exactly("src/c.py"), Under(ROOT_DIRECTORY)), Role.TEST
+        )
+    ) == _files("tests/helpers.py", "tests/test_a.py", "tests/test_helpers.py")
+
+
+def test_union_selects_the_files_of_every_part() -> None:
+    assert _selected(
+        Union(FrozenList((_exactly("src/b.py"), _exactly("README.md"))))
+    ) == _files("README.md", "src/b.py")
+
+
+def test_minus_drops_the_files_of_without() -> None:
+    assert _selected(
+        Minus(Under(SOURCE), OfLanguage(Under(SOURCE), Language.PYTHON))
+    ) == _files("src/x.rs")
+
+
+def test_an_import_cycle_ends_the_walk() -> None:
+    graph = import_graph((
+        FileImport("src/a.py", "src/b.py::f"),
+        FileImport("src/b.py", "src/a.py::<toplevel>"),
+    ))
+    assert _selected(
+        Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY)), graph=graph
+    ) == _files("src/a.py", "src/b.py")
+
+
+def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
+    kept = FileImport("src/a.py", "src/b.py::f")
+    assert import_graph((
+        FileImport("src/a.py", "../outside.py::f"),
+        FileImport("src//b.py", "src/c.py::g"),
+        kept,
+    )) == import_graph((kept,))
+
+
+def test_a_file_outside_the_tree_is_not_selected() -> None:
+    tree = file_tree(FrozenList((repo_path("src/b.py"),)))
+    assert _selected(_exactly("src/a.py"), tree=tree) == FrozenList()
+
+
+def _nodes(tree: FileTree) -> tuple[Sequence[Directory], Sequence[File]]:
+    nodes = FrozenList(tree.nodes.values())
+    return (
+        FrozenList(node for node in nodes if isinstance(node, Directory)),
+        FrozenList(node for node in nodes if isinstance(node, File)),
+    )
+
+
+def _leaves() -> st.SearchStrategy[Selection]:
+    directories, files = _nodes(TREE)
+    return st.one_of(
+        st.builds(Under, st.sampled_from(directories)),
+        st.builds(Exactly, st.sampled_from(files)),
+    )
+
+
+def _branches(
+    parts: st.SearchStrategy[Selection],
+) -> st.SearchStrategy[Selection]:
+    return st.one_of(
+        st.builds(OfLanguage, parts, st.sampled_from(Language)),
+        st.builds(OfRole, parts, st.sampled_from(Role)),
+        st.builds(Imports, parts, parts),
+        st.builds(ImportedBy, parts, parts),
+        st.builds(Union, st.lists(parts, max_size=3).map(FrozenList)),
+        st.builds(Minus, parts, parts),
+    )
+
+
+SELECTIONS: Final = st.recursive(_leaves(), _branches, max_leaves=6)
+
+
+@given(SELECTIONS)
+def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
+    assert _selected(Minus(selection, selection)) == FrozenList()
+
+
+@given(SELECTIONS, SELECTIONS)
+def test_union_does_not_depend_on_the_order_of_its_parts(
+    first: Selection, second: Selection
+) -> None:
+    assert _selected(Union(FrozenList((first, second)))) == _selected(
+        Union(FrozenList((second, first)))
+    )

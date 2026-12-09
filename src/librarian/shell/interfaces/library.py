@@ -1,49 +1,36 @@
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import final
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict
-
-from librarian.core.keys import KeyReads
+from librarian.core.tree import InvalidPath
 from librarian.shell.application import Librarian
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Reads:
-    files: FrozenList[str]
-    modules: FrozenList[str]
-    tests_that_reach: bool
-    pins: FrozenOrderedDict[str, str]
-    digests: FrozenOrderedDict[str, str] = field(
-        default_factory=FrozenOrderedDict[str, str]
-    )
+lazy from librarian.core.keys import Reads
+lazy from librarian.core.tree import FileTree
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Keys:
     librarian: Librarian
+    tree: FileTree
 
     @classmethod
-    def at(cls, repo: Path) -> Keys | None:
+    def at(cls, repo: Path) -> Keys | InvalidPath | None:
         match Librarian.at(repo, os.environ):
             case None:
                 return None
             case librarian:
                 _ = librarian.refresh()
-                return cls(librarian)
+                return cls._opened(librarian)
+
+    @classmethod
+    def _opened(cls, librarian: Librarian) -> Keys | InvalidPath:
+        match librarian.checkout.tree():
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                return cls(librarian, tree)
 
     def key(self, check: str, scope: str, reads: Reads) -> str:
-        return self.librarian.key(
-            check,
-            scope,
-            KeyReads(
-                reads.files,
-                reads.modules,
-                reads.pins,
-                tests_that_reach=reads.tests_that_reach,
-                digests=reads.digests,
-            ),
-        )
+        return self.librarian.key(check, scope, reads, self.tree)

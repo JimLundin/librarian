@@ -1,10 +1,13 @@
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, final
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.keys import KeyReads, content_key, read_paths
-from tests.support import stage
+from librarian.core.keys import Reads, content_key
+from librarian.core.selection import Exactly, OfLanguage, Under, Union
+from librarian.core.tree import FileTree, InvalidPath, Language
+from tests.support import stage, tracked_directory, tracked_file
 lazy from librarian.shell.application import Librarian
 
 CHECK: Final = "lint"
@@ -18,9 +21,6 @@ DIGESTS: Final = FrozenOrderedDict[str, str]((
     ("config", "3c4d"),
 ))
 FILES: Final = FrozenOrderedDict[str, bytes]((("a.py", b"a"), ("b.py", b"b")))
-READS: Final = KeyReads(
-    FrozenList(("src/**/*.py",)), FrozenList(("lib/helper.py",)), PINS
-)
 
 
 def _write(root: Path, path: str, text: str) -> None:
@@ -29,68 +29,71 @@ def _write(root: Path, path: str, text: str) -> None:
     _ = target.write_text(text, encoding="utf-8")
 
 
-def _tracked(found: Librarian) -> Librarian:
+@final
+@dataclass(frozen=True, slots=True)
+class Keyed:
+    librarian: Librarian
+    tree: FileTree
+
+    def key(self) -> str:
+        tree = self.tree
+        reads = Reads(
+            Union(
+                FrozenList((
+                    OfLanguage(
+                        Under(tracked_directory(tree, "src")), Language.PYTHON
+                    ),
+                    Exactly(tracked_file(tree, "lib/helper.py")),
+                ))
+            ),
+            PINS,
+        )
+        return self.librarian.key(CHECK, SCOPE, reads, tree)
+
+    def write(self, path: str, text: str) -> None:
+        _write(self.librarian.checkout.root, path, text)
+
+
+def _tracked(found: Librarian) -> Keyed:
     root = found.checkout.root
     _write(root, "src/app.py", "app")
     _write(root, "src/deep/inner.py", "inner")
     _write(root, "lib/helper.py", "helper")
     _write(root, "lib/other.py", "other")
     stage(root)
-    return found
+    tree = found.checkout.tree()
+    assert not isinstance(tree, InvalidPath)
+    return Keyed(found, tree)
 
 
-def test_changing_a_globbed_file_changes_the_key(librarian: Librarian) -> None:
+def test_changing_a_selected_nested_file_changes_the_key(
+    librarian: Librarian,
+) -> None:
     found = _tracked(librarian)
-    before = found.key(CHECK, SCOPE, READS)
-    _write(found.checkout.root, "src/deep/inner.py", "changed")
-    assert found.key(CHECK, SCOPE, READS) != before
+    before = found.key()
+    found.write("src/deep/inner.py", "changed")
+    assert found.key() != before
 
 
 def test_changing_a_listed_file_changes_the_key(librarian: Librarian) -> None:
     found = _tracked(librarian)
-    before = found.key(CHECK, SCOPE, READS)
-    _write(found.checkout.root, "lib/helper.py", "changed")
-    assert found.key(CHECK, SCOPE, READS) != before
+    before = found.key()
+    found.write("lib/helper.py", "changed")
+    assert found.key() != before
 
 
 def test_changing_an_unread_file_keeps_the_key(librarian: Librarian) -> None:
     found = _tracked(librarian)
-    before = found.key(CHECK, SCOPE, READS)
-    _write(found.checkout.root, "lib/other.py", "changed")
-    assert found.key(CHECK, SCOPE, READS) == before
+    before = found.key()
+    found.write("lib/other.py", "changed")
+    assert found.key() == before
 
 
 def test_an_untracked_file_never_changes_the_key(librarian: Librarian) -> None:
     found = _tracked(librarian)
-    before = found.key(CHECK, SCOPE, READS)
-    _write(found.checkout.root, "src/new.py", "untracked")
-    assert found.key(CHECK, SCOPE, READS) == before
-
-
-def test_an_untracked_listed_path_is_not_read() -> None:
-    reads = KeyReads(FrozenList(), FrozenList(("gone.py",)), PINS)
-    assert (
-        read_paths(FrozenList(("a.py",)), reads.globs, reads.modules)
-        == FrozenList()
-    )
-
-
-def test_globs_match_tracked_paths_across_directories() -> None:
-    tracked = FrozenList(("src/app.py", "src/deep/inner.py", "lib/other.py"))
-    reads = KeyReads(FrozenList(("src/**/*.py",)), FrozenList(), PINS)
-    assert read_paths(tracked, reads.globs, reads.modules) == FrozenList((
-        "src/app.py",
-        "src/deep/inner.py",
-    ))
-
-
-def test_glob_order_does_not_change_the_reads() -> None:
-    tracked = FrozenList(("a.py", "b.md", "c.txt"))
-    forward = KeyReads(FrozenList(("*.py", "*.md")), FrozenList(), PINS)
-    backward = KeyReads(FrozenList(("*.md", "*.py")), FrozenList(), PINS)
-    assert read_paths(tracked, forward.globs, forward.modules) == read_paths(
-        tracked, backward.globs, backward.modules
-    )
+    before = found.key()
+    found.write("src/new.py", "untracked")
+    assert found.key() == before
 
 
 def test_file_pin_and_digest_order_do_not_change_the_key() -> None:

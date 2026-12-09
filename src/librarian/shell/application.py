@@ -9,15 +9,11 @@ from librarian.core.check import AUTO_INTENT, Decision, decide, needed
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
-from librarian.core.graph import (
-    Impact,
-    affected_tests,
-    import_closure,
-    reads_to_claim,
-)
+from librarian.core.graph import Impact, affected_tests, reads_to_claim
 from librarian.core.indexers import configured, given, plan, stale
-from librarian.core.keys import content_key, read_paths
+from librarian.core.keys import content_key
 from librarian.core.notices import contract_changes, messages, subjects
+from librarian.core.selection import import_graph, select
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.writes import WriteRequest, new_content
@@ -26,8 +22,9 @@ from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import IndexFiles, available
 from librarian.shell.infrastructure.leases import LeaseStore
 lazy from librarian.core.indexers import IndexPlan
-lazy from librarian.core.keys import KeyReads
+lazy from librarian.core.keys import Reads
 lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.tree import FileTree
 
 if TYPE_CHECKING:
     from librarian.core.leases import ClaimResult, Lease, Notice, Request
@@ -167,25 +164,19 @@ class Librarian:
         )
         return reads_to_claim(symbols, uses, held)
 
-    def key(self, check: str, scope: str, reads: KeyReads) -> str:
-        checkout = self.checkout
-        paths = read_paths(
-            checkout.tracked_files(), reads.globs, self._closure(reads)
+    def key(self, check: str, scope: str, reads: Reads, tree: FileTree) -> str:
+        files = select(
+            reads.selection, tree, import_graph(self.graph.file_imports())
         )
         return content_key(
-            check, scope, checkout.contents(paths), reads.pins, reads.digests
+            check,
+            scope,
+            self.checkout.contents(
+                FrozenList(str(file.path) for file in files)
+            ),
+            reads.pins,
+            reads.digests,
         )
-
-    def _closure(self, reads: KeyReads) -> FrozenList[str]:
-        match reads.modules:
-            case []:
-                return FrozenList()
-            case modules:
-                return import_closure(
-                    modules,
-                    self.graph.file_imports(),
-                    tests=reads.tests_that_reach,
-                )
 
     def _check(self, agent: str, changes: Sequence[Change]) -> Decision:
         return decide(

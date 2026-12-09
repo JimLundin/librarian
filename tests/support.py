@@ -8,10 +8,12 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
+from librarian.core.tree import Directory, File, RepoPath, parse_path
 from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from tests.scip_fixtures import CALLER, billing_index
 lazy from librarian.core.check import Decision
+lazy from librarian.core.tree import FileTree
 lazy from librarian.shell.infrastructure.index import IndexFiles
 
 SETTLE_SECONDS: Final = 30.0
@@ -165,3 +167,21 @@ def make_repo(repo: Path, *, with_index: bool = True) -> Path:
     if with_index:
         write_index(repo, billing_index())
     return repo
+
+
+def repo_path(text: str) -> RepoPath:
+    parsed = parse_path(text)
+    assert isinstance(parsed, RepoPath)
+    return parsed
+
+
+def tracked_file(tree: FileTree, text: str) -> File:
+    found = tree.file(repo_path(text))
+    assert isinstance(found, File)
+    return found
+
+
+def tracked_directory(tree: FileTree, text: str) -> Directory:
+    found = tree.directory(repo_path(text))
+    assert isinstance(found, Directory)
+    return found

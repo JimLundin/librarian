@@ -120,10 +120,6 @@ class File:
     language: Language
     role: Role
 
-    @override
-    def __str__(self) -> str:
-        return f"{self.path} ({self.language} {self.role})"
-
 
 @final
 @dataclass(frozen=True, slots=True)

@@ -11,6 +11,7 @@ from librarian.core.tree import (
     ROOT,
     Directory,
     Fault,
+    File,
     FileTree,
     InvalidPath,
     InvalidSegment,
@@ -115,7 +116,8 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
 def test_the_classifier_assigns_each_role(
     text: str, language: Language, role: Role
 ) -> None:
-    assert str(classify(_path(text))) == f"{text} ({language} {role})"
+    path = _path(text)
+    assert classify(path) == File(path, language, role)
 
 
 def test_directory_finds_a_tracked_directory() -> None:
