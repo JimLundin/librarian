@@ -426,7 +426,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.2" },
+    { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "ordered", git = "https://github.com/lundin-labs/standards?subdirectory=python%2Fordered&rev=c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
@@ -441,7 +441,7 @@ dev = [
     { name = "coverage" },
     { name = "hypothesis" },
     { name = "import-linter" },
-    { name = "mcp", specifier = ">=1.2" },
+    { name = "mcp", specifier = ">=2.3" },
     { name = "mutmut", marker = "sys_platform != 'win32'" },
     { name = "pytest" },
     { name = "ruff" },

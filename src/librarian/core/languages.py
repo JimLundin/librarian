@@ -1,0 +1,188 @@
+from dataclasses import dataclass, replace
+from enum import StrEnum
+from functools import cache
+from pathlib import PurePosixPath
+
+import tree_sitter_python
+import tree_sitter_rust
+import tree_sitter_typescript
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from tree_sitter import Language, Node, Parser, Tree
+
+
+class Grammar(StrEnum):
+    PYTHON = "python"
+    TYPESCRIPT = "typescript"
+    TSX = "tsx"
+    RUST = "rust"
+
+
+class Naming(StrEnum):
+    NAME_FIELD = "name_field"
+    RUST_IMPL = "rust_impl"
+
+
+NO_TYPES = FrozenOrderedSet[str]()
+NO_FIELDS = FrozenOrderedDict[str, str]()
+IDENTIFIERS = FrozenOrderedSet(("identifier",))
+
+
+@dataclass(frozen=True, slots=True)
+class LanguageSpec:
+    grammar: Grammar
+    extensions: FrozenOrderedSet[str]
+    function_types: FrozenOrderedSet[str]
+    class_types: FrozenOrderedSet[str]
+    contract_types: FrozenOrderedSet[str] = NO_TYPES
+    wrapper_fields: FrozenOrderedDict[str, str] = NO_FIELDS
+    leading_types: FrozenOrderedSet[str] = NO_TYPES
+    var_decl_types: FrozenOrderedSet[str] = NO_TYPES
+    declarator_types: FrozenOrderedSet[str] = NO_TYPES
+    fn_value_types: FrozenOrderedSet[str] = NO_TYPES
+    call_fields: FrozenOrderedDict[str, str] = NO_FIELDS
+    member_fields: FrozenOrderedDict[str, str] = NO_FIELDS
+    identifier_types: FrozenOrderedSet[str] = IDENTIFIERS
+    import_types: FrozenOrderedSet[str] = NO_TYPES
+    naming: Naming = Naming.NAME_FIELD
+    body_field: str = "body"
+    name_field: str = "name"
+    value_field: str = "value"
+
+
+PYTHON = LanguageSpec(
+    grammar=Grammar.PYTHON,
+    extensions=FrozenOrderedSet((".py", ".pyi")),
+    function_types=FrozenOrderedSet(("function_definition",)),
+    class_types=FrozenOrderedSet(("class_definition",)),
+    wrapper_fields=FrozenOrderedDict({"decorated_definition": "definition"}),
+    call_fields=FrozenOrderedDict({"call": "function"}),
+    member_fields=FrozenOrderedDict({"attribute": "attribute"}),
+    import_types=FrozenOrderedSet((
+        "import_statement",
+        "import_from_statement",
+        "future_import_statement",
+    )),
+)
+
+TYPESCRIPT = LanguageSpec(
+    grammar=Grammar.TYPESCRIPT,
+    extensions=FrozenOrderedSet((".ts", ".mts", ".cts")),
+    function_types=FrozenOrderedSet((
+        "function_declaration",
+        "generator_function_declaration",
+        "function_signature",
+        "method_definition",
+        "abstract_method_signature",
+    )),
+    class_types=FrozenOrderedSet((
+        "class_declaration",
+        "abstract_class_declaration",
+        "internal_module",
+    )),
+    contract_types=FrozenOrderedSet((
+        "interface_declaration",
+        "type_alias_declaration",
+        "enum_declaration",
+    )),
+    wrapper_fields=FrozenOrderedDict({
+        "export_statement": "declaration",
+        "expression_statement": "",
+    }),
+    leading_types=FrozenOrderedSet(("decorator",)),
+    var_decl_types=FrozenOrderedSet((
+        "lexical_declaration",
+        "variable_declaration",
+    )),
+    declarator_types=FrozenOrderedSet((
+        "variable_declarator",
+        "public_field_definition",
+    )),
+    fn_value_types=FrozenOrderedSet((
+        "arrow_function",
+        "function_expression",
+        "function",
+        "generator_function",
+    )),
+    call_fields=FrozenOrderedDict({
+        "call_expression": "function",
+        "new_expression": "constructor",
+    }),
+    member_fields=FrozenOrderedDict({"member_expression": "property"}),
+    identifier_types=FrozenOrderedSet((
+        "identifier",
+        "property_identifier",
+        "type_identifier",
+    )),
+    import_types=FrozenOrderedSet(("import_statement",)),
+)
+
+TSX = replace(
+    TYPESCRIPT,
+    grammar=Grammar.TSX,
+    extensions=FrozenOrderedSet((".tsx", ".js", ".jsx", ".mjs", ".cjs")),
+)
+
+RUST = LanguageSpec(
+    grammar=Grammar.RUST,
+    extensions=FrozenOrderedSet((".rs",)),
+    function_types=FrozenOrderedSet((
+        "function_item",
+        "function_signature_item",
+    )),
+    class_types=FrozenOrderedSet(("impl_item", "trait_item", "mod_item")),
+    contract_types=FrozenOrderedSet((
+        "struct_item",
+        "enum_item",
+        "union_item",
+        "type_item",
+    )),
+    leading_types=FrozenOrderedSet(("attribute_item",)),
+    call_fields=FrozenOrderedDict({
+        "call_expression": "function",
+        "struct_expression": "name",
+    }),
+    member_fields=FrozenOrderedDict({
+        "field_expression": "field",
+        "scoped_identifier": "name",
+        "generic_function": "function",
+    }),
+    identifier_types=FrozenOrderedSet((
+        "identifier",
+        "field_identifier",
+        "type_identifier",
+    )),
+    import_types=FrozenOrderedSet((
+        "use_declaration",
+        "extern_crate_declaration",
+    )),
+    naming=Naming.RUST_IMPL,
+)
+
+REGISTRY = FrozenList((PYTHON, TYPESCRIPT, TSX, RUST))
+
+
+def spec_for(path: str) -> LanguageSpec | None:
+    suffix = PurePosixPath(path).suffix
+    return next((spec for spec in REGISTRY if suffix in spec.extensions), None)
+
+
+@cache
+def _parser(grammar: Grammar) -> Parser:
+    match grammar:
+        case Grammar.PYTHON:
+            language = tree_sitter_python.language()
+        case Grammar.TYPESCRIPT:
+            language = tree_sitter_typescript.language_typescript()
+        case Grammar.TSX:
+            language = tree_sitter_typescript.language_tsx()
+        case Grammar.RUST:
+            language = tree_sitter_rust.language()
+    return Parser(Language(language))
+
+
+def parse(spec: LanguageSpec, source: bytes) -> Tree:
+    return _parser(spec.grammar).parse(source)
+
+
+def text(node: Node) -> str:
+    return (node.text or b"").decode()

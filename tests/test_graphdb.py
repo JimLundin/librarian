@@ -1,129 +1,95 @@
-"""The persistent graph store: incremental sync, exactness, impact, tests, migration."""
-
 import sqlite3
-import subprocess
-from pathlib import Path
+lazy from pathlib import Path
 
-from librarian.graph import index_path
-from librarian.graphdb import SCHEMA_VERSION, GraphStore, is_test
-from librarian.leases import LeaseStore, Mode
-from librarian.repo import db_path
-from librarian.scip import write_meta
+from ordered.types import FrozenOrderedSet
 
-from conftest import BILLING
-from test_scip import CALLER, billing_index
-
-TESTS = """\
-from billing import Invoice
-
-
-def test_amount():
-    assert Invoice().amount() == 0
-
-
-def helper():
-    return 1
-"""
+from librarian.core.graph import is_test
+from librarian.core.leases import Mode
+from librarian.core.sync import SyncReport
+from librarian.shell.database import connect
+from librarian.shell.git import db_path
+from librarian.shell.graph import (
+    SCHEMA_VERSION,
+    GraphStore,
+    load_graph,
+    schema_version,
+)
+from librarian.shell.index import index_path, write_meta
+from librarian.shell.leases import LeaseStore
+from tests.scip_fixtures import CALLER, billing_index
+from tests.support import dependents, entry, make_repo, requests
 
 
-def _git_add(root: Path) -> None:
-    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+def test_sync_is_incremental(repo: Path) -> None:
+    graph = GraphStore.open(make_repo(repo))
+    first = graph.sync()
+    assert (first.parsed, first.reindexed) == (3, True)
+    assert graph.sync() == SyncReport(
+        files=3, parsed=0, removed=0, reindexed=False
+    )
+    _ = (repo / "caller.py").write_text(
+        CALLER + "\n\ndef more():\n    return 1\n"
+    )
+    assert graph.sync().parsed == 1
+    (repo / "caller.py").unlink()
+    assert graph.sync().removed == 1
+    assert graph.kind_of("caller.py::report") is None
 
 
-def make_repo(repo: Path, with_index: bool = True) -> Path:
-    (repo / "caller.py").write_text(CALLER)
-    (repo / "tests").mkdir()
-    (repo / "tests/test_billing.py").write_text(TESTS)
-    _git_add(repo)
-    if with_index:
-        index_path(repo).write_bytes(billing_index())
-        write_meta(index_path(repo), repo, None)
-    return repo
+def test_touch_without_change_does_not_reparse(repo: Path) -> None:
+    graph = GraphStore.open(make_repo(repo))
+    _ = graph.sync()
+    _ = (repo / "caller.py").write_text(CALLER)
+    assert graph.sync().parsed == 0
 
 
-def test_sync_is_incremental(repo):
-    make_repo(repo)
-    with GraphStore(repo) as g:
-        first = g.sync()
-        assert first["parsed"] == 3 and first["reindexed"]
-        assert g.sync() == {
-            "files": 3,
-            "parsed": 0,
-            "removed": 0,
-            "reindexed": False,
-        }
-        (repo / "caller.py").write_text(
-            CALLER + "\n\ndef more():\n    return 1\n"
-        )
-        assert g.sync()["parsed"] == 1
-        (repo / "caller.py").unlink()
-        assert g.sync()["removed"] == 1
-        assert g.symbol("caller.py::report") is None
-
-
-def test_touch_without_change_does_not_reparse(repo):
-    make_repo(repo)
-    with GraphStore(repo) as g:
-        g.sync()
-        (repo / "caller.py").write_text(CALLER)  # same content, new mtime
-        assert g.sync()["parsed"] == 0
-
-
-def test_untracked_files_are_included(repo):
-    make_repo(repo)
-    (repo / "new.py").write_text(
+def test_untracked_files_are_included(repo: Path) -> None:
+    _ = make_repo(repo)
+    _ = (repo / "new.py").write_text(
         "from billing import total\n\n\ndef fresh():\n    return total([])\n"
     )
-    with GraphStore(repo) as g:
-        g.sync()
-        assert "new.py::fresh" in g.dependents("billing.py::total")
+    assert "new.py::fresh" in dependents(load_graph(repo), "billing.py::total")
 
 
-def test_new_index_reloads_edges(repo):
-    make_repo(repo, with_index=False)
-    with GraphStore(repo) as g:
-        g.sync()
-        assert g.stats()["scip_edges"] == 0
-        index_path(repo).write_bytes(billing_index())
-        write_meta(index_path(repo), repo, None)
-        assert g.sync()["reindexed"]
-        assert g.stats()["scip_edges"] > 0 and g.is_exact("caller.py::report")
+def test_new_index_reloads_edges(repo: Path) -> None:
+    graph = load_graph(make_repo(repo, with_index=False))
+    assert graph.stats().scip_edges == 0
+    _ = index_path(repo).write_bytes(billing_index())
+    _ = write_meta(index_path(repo), repo, None)
+    assert graph.sync().reindexed
+    assert graph.stats().scip_edges > 0
+    assert graph.is_exact("caller.py::report")
 
 
-def test_reverting_an_edit_restores_exactness(repo):
-    make_repo(repo)
-    with GraphStore(repo) as g:
-        g.sync()
-        (repo / "caller.py").write_text(
-            CALLER.replace("return t(inv.items)", "return 0")
-        )
-        g.sync()
-        assert not g.is_exact("caller.py::report")
-        (repo / "caller.py").write_text(CALLER)
-        g.sync()
-        assert g.is_exact("caller.py::report")
-        assert "caller.py::report" in g.dependents("billing.py::total")
+def test_reverting_an_edit_restores_exactness(repo: Path) -> None:
+    graph = load_graph(make_repo(repo))
+    _ = (repo / "caller.py").write_text(
+        CALLER.replace("return t(inv.items)", "return 0")
+    )
+    _ = graph.sync()
+    assert not graph.is_exact("caller.py::report")
+    _ = (repo / "caller.py").write_text(CALLER)
+    _ = graph.sync()
+    assert graph.is_exact("caller.py::report")
+    assert "caller.py::report" in dependents(graph, "billing.py::total")
 
 
-def test_impact_is_transitive_and_finds_tests(repo):
-    make_repo(repo)
-    with GraphStore(repo) as g:
-        g.sync()
-        reach = g.impact(["billing.py::total"])
-        assert reach["billing.py::Invoice.amount"] == 1
-        assert reach["billing.py::Invoice.vat"] == 2  # vat -> amount -> total
-        assert reach["tests/test_billing.py::test_amount"] == 2
-        assert g.impact(["billing.py::total"], depth=1).keys() == {
-            "billing.py::Invoice.amount",
-            "caller.py::report",
-        }  # the import edge from caller.py's toplevel is not followed
-        assert g.affected_tests(["billing.py::total"]) == [
-            "tests/test_billing.py::test_amount"
-        ]
-        assert g.affected_tests(["billing.py::Invoice.vat"]) == []
+def test_impact_is_transitive_and_finds_tests(repo: Path) -> None:
+    graph = load_graph(make_repo(repo))
+    reach = graph.impact(["billing.py::total"])
+    assert entry(reach, "billing.py::Invoice.amount") == 1
+    assert entry(reach, "billing.py::Invoice.vat") == 2
+    assert entry(reach, "tests/test_billing.py::test_amount") == 2
+    assert FrozenOrderedSet(
+        graph.impact(["billing.py::total"], depth=1)
+    ) == FrozenOrderedSet(("billing.py::Invoice.amount", "caller.py::report"))
+    assert graph.affected_tests(["billing.py::total"]) == (
+        "tests/test_billing.py::test_amount",
+    )
+    assert not graph.affected_tests(["billing.py::Invoice.vat"])
 
 
-def test_is_test():
+def test_is_test() -> None:
     assert is_test("tests/test_billing.py::helper")
     assert is_test("src/app.test.ts::renders")
     assert is_test("src/billing.rs::tests.total_sums")
@@ -132,40 +98,33 @@ def test_is_test():
     assert not is_test("src/contest.py::run")
 
 
-def test_graph_lives_next_to_leases_and_queries_with_sql(repo):
-    make_repo(repo)
-    with GraphStore(repo) as g:
-        g.sync()
+def test_graph_lives_next_to_leases_and_queries_with_sql(repo: Path) -> None:
+    _ = load_graph(make_repo(repo))
     leases = LeaseStore(db_path(repo))
-    leases.claim("b", [("billing.py::Invoice.amount", Mode.BODY)])
-    leases.close()
+    _ = leases.claim("b", requests(Mode.BODY, "billing.py::Invoice.amount"))
     db = sqlite3.connect(db_path(repo))
-    # Which agents hold leases on callers of total? One query across both tables.
     rows = db.execute(
-        "SELECT l.agent, e.src FROM graph_edges e JOIN leases l ON l.symbol_id = e.src "
-        "WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
+        "SELECT l.agent, e.src FROM graph_edges e JOIN leases l ON l.symbol_id = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
     ).fetchall()
+    db.close()
     assert rows == [("b", "billing.py::Invoice.amount")]
 
 
-def test_old_graph_schema_is_rebuilt_without_touching_leases(repo):
+def test_old_graph_schema_is_rebuilt_without_touching_leases(
+    repo: Path,
+) -> None:
     path = db_path(repo)
     leases = LeaseStore(path)
-    leases.claim("a", [("billing.py::total", Mode.BODY)])
-    leases.close()
+    _ = leases.claim("a", requests(Mode.BODY, "billing.py::total"))
     db = sqlite3.connect(path)
-    db.execute(
+    _ = db.execute(
         "CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT)"
-    )  # v1 shape
+    )
     db.commit()
     db.close()
-    with GraphStore(repo) as g:
-        g.sync()
-        assert g.symbol("billing.py::total") is not None
-        assert (
-            g._db.execute(
-                "SELECT value FROM graph_meta WHERE key='schema'"
-            ).fetchone()[0]
-            == SCHEMA_VERSION
-        )
-    assert LeaseStore(path).who_owns("billing.py::total")[0].agent == "a"
+    graph = load_graph(repo)
+    assert graph.kind_of("billing.py::total") is not None
+    with connect(path) as db:
+        assert schema_version(db) == SCHEMA_VERSION
+    (lease,) = leases.who_owns("billing.py::total")
+    assert lease.agent == "a"

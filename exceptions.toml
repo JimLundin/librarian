@@ -1,0 +1,49 @@
+[[exception]]
+path = "src/librarian/core/languages.py"
+rule = "PUR001:tree_sitter_python"
+reason = "third-party-shape: the Python grammar is compiled grammar data like tree_sitter_rust and tree_sitter_typescript, which the standard already lists as pure"
+
+[[exception]]
+path = "src/librarian/core/wire.py"
+rule = "PUR001:pydantic_core"
+reason = "third-party-shape: pydantic_core holds the schema builders pydantic calls to decode a FrozenList, and is as pure as pydantic, which the standard lists"
+
+[[exception]]
+path = "src/librarian/core/hook.py"
+rule = "unused"
+names = ["ToolInput.content", "ToolInput.edits"]
+reason = "external-caller: Claude Code sends these fields in the PreToolUse payload, and the hook reads them by key"
+
+[[exception]]
+path = "src/librarian/core/leases.py"
+rule = "unused"
+names = ["Lease.expires_at"]
+reason = "external-caller: MCP clients read a lease's expiry from the who_owns and my_leases results"
+
+[[exception]]
+path = "src/librarian/core/views.py"
+rule = "unused"
+names = ["Renewed.renewed", "Released.released", "ImpactView.affected"]
+reason = "external-caller: MCP clients read these keys from the tool results"
+
+[[exception]]
+path = "src/librarian/shell/cli.py"
+rule = "unused"
+names = ["main"]
+reason = "external-caller: the librarian console script in pyproject.toml calls it"
+
+[[exception]]
+path = "src/librarian/shell/database.py"
+rule = "unused"
+names = ["connect.row_factory"]
+reason = "third-party-shape: sqlite3 reads row_factory from the connection to build each row"
+
+[[exception]]
+path = "src/librarian/shell/process.py"
+rule = "suspicious-subprocess-import"
+reason = "shell-effect: the process helper's job is to run the program and argument list its caller supplies, and it holds no other logic"
+
+[[exception]]
+path = "src/librarian/shell/process.py"
+rule = "subprocess-without-shell-equals-true"
+reason = "shell-effect: the process helper's job is to run the program and argument list its caller supplies, and it holds no other logic"

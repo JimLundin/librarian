@@ -1,72 +1,76 @@
-from librarian.leases import Mode, compatible
+from dataclasses import replace
+
+from librarian.core.leases import Mode, Request, compatible, covered
+from librarian.core.notices import Message
+from tests.support import FakeClock, requests
+lazy from librarian.shell.leases import LeaseStore
 
 S = "billing.py::total"
 
 
-def test_matrix_is_symmetric():
-    for a in Mode:
-        for b in Mode:
-            assert compatible(a, b) == compatible(b, a)
+def test_matrix_is_symmetric() -> None:
+    assert all(compatible(a, b) == compatible(b, a) for a in Mode for b in Mode)
 
 
-def test_body_vs_body_conflicts_but_read_does_not(store):
-    assert store.claim("a", [(S, Mode.BODY)], intent="fsum").ok
-    blocked = store.claim("b", [(S, Mode.BODY)])
-    assert not blocked.ok and blocked.conflicts[0].holder == "a"
-    assert blocked.conflicts[0].intent == "fsum"
-    assert store.claim("b", [(S, Mode.READ)]).ok
+def test_body_vs_body_conflicts_but_read_does_not(store: LeaseStore) -> None:
+    assert store.claim("a", requests(Mode.BODY, S), intent="fsum").ok
+    blocked = store.claim("b", requests(Mode.BODY, S))
+    assert not blocked.ok
+    (conflict,) = blocked.conflicts
+    assert (conflict.holder, conflict.intent) == ("a", "fsum")
+    assert store.claim("b", requests(Mode.READ, S)).ok
 
 
-def test_signature_conflicts_with_readers(store):
-    assert store.claim("reader", [(S, Mode.READ)]).ok
-    assert not store.claim("writer", [(S, Mode.SIGNATURE)]).ok
+def test_signature_conflicts_with_readers(store: LeaseStore) -> None:
+    assert store.claim("reader", requests(Mode.READ, S)).ok
+    assert not store.claim("writer", requests(Mode.SIGNATURE, S)).ok
 
 
-def test_add_is_compatible_with_everything(store):
+def test_add_is_compatible_with_everything(store: LeaseStore) -> None:
     scope = "billing.py::"
-    assert store.claim("a", [(scope, Mode.SIGNATURE)]).ok
-    assert store.claim("b", [(scope, Mode.ADD)]).ok
+    assert store.claim("a", requests(Mode.SIGNATURE, scope)).ok
+    assert store.claim("b", requests(Mode.ADD, scope)).ok
 
 
-def test_claim_is_all_or_nothing(store):
-    assert store.claim("a", [("x::f", Mode.BODY)]).ok
-    result = store.claim("b", [("x::g", Mode.BODY), ("x::f", Mode.BODY)])
-    assert not result.ok and not result.granted
-    assert store.who_owns("x::g") == []
+def test_claim_is_all_or_nothing(store: LeaseStore) -> None:
+    assert store.claim("a", requests(Mode.BODY, "x::f")).ok
+    result = store.claim("b", requests(Mode.BODY, "x::g", "x::f"))
+    assert not result.ok
+    assert not result.granted
+    assert not store.who_owns("x::g")
 
 
-def test_stronger_lease_covers_weaker(store):
-    assert store.claim("a", [(S, Mode.SIGNATURE)]).ok
-    assert store.holds("a", S, Mode.BODY)
-    assert store.claim("a", [(S, Mode.BODY)]).granted == []  # already covered
+def test_stronger_lease_covers_weaker(store: LeaseStore) -> None:
+    assert store.claim("a", requests(Mode.SIGNATURE, S)).ok
+    assert covered("a", Request(S, Mode.BODY), store.who_owns(S))
+    assert not store.claim("a", requests(Mode.BODY, S)).granted
 
 
-def test_leases_expire_and_renew(store, clock):
-    store.claim("a", [(S, Mode.BODY)])
-    clock.t += 500
-    assert store.renew("a") == 1
-    clock.t += 500
-    assert store.who_owns(S)  # renewed, still alive
-    clock.t += 700
-    assert store.who_owns(S) == []
-    assert store.claim("b", [(S, Mode.BODY)]).ok
+def test_leases_expire_and_renew(store: LeaseStore, clock: FakeClock) -> None:
+    _ = store.claim("a", requests(Mode.BODY, S))
+    renewing = replace(store, clock=FakeClock(clock.now + 500))
+    assert renewing.renew("a") == 1
+    assert replace(store, clock=FakeClock(clock.now + 1000)).who_owns(S)
+    later = replace(store, clock=FakeClock(clock.now + 1700))
+    assert not later.who_owns(S)
+    assert later.claim("b", requests(Mode.BODY, S)).ok
 
 
-def test_cap(store):
-    store.max_per_agent = 2
-    assert not store.claim(
-        "a", [("x::1", Mode.BODY), ("x::2", Mode.BODY), ("x::3", Mode.BODY)]
-    ).ok
+def test_cap(store: LeaseStore) -> None:
+    capped = replace(store, max_per_agent=2)
+    assert not capped.claim("a", requests(Mode.BODY, "x::1", "x::2", "x::3")).ok
 
 
-def test_release(store):
-    store.claim("a", [("x::1", Mode.BODY), ("x::2", Mode.BODY)])
-    assert store.release("a", symbol_ids=["x::1"]) == 1
+def test_release(store: LeaseStore) -> None:
+    _ = store.claim("a", requests(Mode.BODY, "x::1", "x::2"))
+    assert store.release("a", ("x::1",)) == 1
     assert store.release("a") == 1
-    assert store.active() == []
+    assert not store.active()
 
 
-def test_notices(store):
-    store.post_notice("b", S, "a changed total")
-    assert [n.message for n in store.notices("b")] == ["a changed total"]
-    assert store.notices("b") == []
+def test_notices(store: LeaseStore) -> None:
+    assert store.post((Message("b", S, "a changed total"),)) == 1
+    assert [notice.message for notice in store.notices("b")] == [
+        "a changed total"
+    ]
+    assert not store.notices("b")

@@ -1,0 +1,156 @@
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import override
+lazy from collections.abc import Sequence
+
+from ordered.types import FrozenList, FrozenOrderedSet
+
+AGENT_ENV = "LIBRARIAN_AGENT"
+DEFAULT_TTL = 15 * 60
+DEFAULT_MAX_PER_AGENT = 200
+
+
+class Mode(StrEnum):
+    READ = "read"
+    BODY = "body"
+    SIGNATURE = "signature"
+    ADD = "add"
+
+    @property
+    def satisfied_by(self) -> FrozenOrderedSet[Mode]:
+        match self:
+            case Mode.READ:
+                return FrozenOrderedSet((Mode.READ, Mode.BODY, Mode.SIGNATURE))
+            case Mode.BODY:
+                return FrozenOrderedSet((Mode.BODY, Mode.SIGNATURE))
+            case Mode.SIGNATURE:
+                return FrozenOrderedSet((Mode.SIGNATURE,))
+            case Mode.ADD:
+                return FrozenOrderedSet((Mode.ADD, Mode.SIGNATURE))
+
+
+CONFLICTS = FrozenOrderedSet((
+    (Mode.READ, Mode.SIGNATURE),
+    (Mode.BODY, Mode.BODY),
+    (Mode.BODY, Mode.SIGNATURE),
+    (Mode.SIGNATURE, Mode.READ),
+    (Mode.SIGNATURE, Mode.BODY),
+    (Mode.SIGNATURE, Mode.SIGNATURE),
+))
+
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    symbol_id: str
+    mode: Mode
+
+
+@dataclass(frozen=True, slots=True)
+class Lease:
+    id: int
+    agent: str
+    symbol_id: str
+    mode: Mode
+    intent: str
+    base_commit: str | None
+    expires_at: float
+
+
+@dataclass(frozen=True, slots=True)
+class Conflict:
+    symbol_id: str
+    requested: Mode
+    holder: str
+    held_mode: Mode
+    intent: str
+
+    @override
+    def __str__(self) -> str:
+        why = f" (intent: {self.intent!r})" if self.intent else ""
+        return f"{self.symbol_id}: you need {self.requested.value}, {self.holder} holds {self.held_mode.value}{why}"
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimPlan:
+    inserts: FrozenList[Request]
+    conflicts: FrozenList[Conflict]
+    error: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ClaimResult:
+    granted: FrozenList[Lease]
+    conflicts: FrozenList[Conflict]
+    error: str | None
+
+    @property
+    def ok(self) -> bool:
+        return not self.conflicts and self.error is None
+
+
+@dataclass(frozen=True, slots=True)
+class Notice:
+    id: int
+    agent: str
+    symbol_id: str
+    message: str
+
+
+def agent_name(explicit: str | None, environment: str | None) -> str | None:
+    return explicit or environment or None
+
+
+def compatible(held: Mode, requested: Mode) -> bool:
+    return (held, requested) not in CONFLICTS
+
+
+def covered(agent: str, request: Request, leases: Sequence[Lease]) -> bool:
+    return any(
+        lease.agent == agent
+        and lease.symbol_id == request.symbol_id
+        and lease.mode in request.mode.satisfied_by
+        for lease in leases
+    )
+
+
+def conflicts(
+    agent: str, request: Request, leases: Sequence[Lease]
+) -> FrozenList[Conflict]:
+    return FrozenList(
+        Conflict(
+            request.symbol_id,
+            request.mode,
+            lease.agent,
+            lease.mode,
+            lease.intent,
+        )
+        for lease in leases
+        if lease.symbol_id == request.symbol_id
+        and lease.agent != agent
+        and not compatible(lease.mode, request.mode)
+    )
+
+
+def plan_claim(
+    agent: str,
+    requests: Sequence[Request],
+    leases: Sequence[Lease],
+    held: int,
+    cap: int,
+) -> ClaimPlan:
+    uncovered = FrozenList(
+        request
+        for request in FrozenOrderedSet(requests)
+        if not covered(agent, request, leases)
+    )
+    found = FrozenList(
+        conflict
+        for request in uncovered
+        for conflict in conflicts(agent, request, leases)
+    )
+    if found:
+        return ClaimPlan(FrozenList(), found, None)
+    if held + len(uncovered) > cap:
+        error = f"lease cap reached: {held} held + {len(uncovered)} requested > {cap}"
+        return ClaimPlan(FrozenList(), FrozenList(), error)
+    return ClaimPlan(uncovered, FrozenList(), None)
