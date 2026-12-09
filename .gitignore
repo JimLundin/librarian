@@ -8,3 +8,4 @@ dist/
 .librarian/
 mutants/
 .coverage
+.claude/

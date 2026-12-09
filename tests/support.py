@@ -5,8 +5,8 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.hook import WRITE, WriteRequest
 from librarian.core.leases import Mode, Request
+from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.effects import process
 from librarian.shell.operations import Librarian
 from tests.scip_fixtures import CALLER, billing_index

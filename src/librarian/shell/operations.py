@@ -15,11 +15,11 @@ from librarian.core.graph import (
     affected_tests,
     reads_to_claim,
 )
-from librarian.core.hook import WriteRequest, new_content
 from librarian.core.indexers import Indexer, command_for, configured, wanted
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh
+from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.effects.database import locate
 from librarian.shell.effects.files import read_optional, relpath
 from librarian.shell.effects.git import Git

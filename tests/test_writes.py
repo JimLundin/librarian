@@ -4,7 +4,7 @@ from typing import Final
 from ordered.types import FrozenList
 
 from librarian.core.check import Decision
-from librarian.core.hook import (
+from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
     UNKNOWN_AGENT,

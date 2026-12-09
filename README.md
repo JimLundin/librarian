@@ -22,7 +22,6 @@ flowchart TD
   __main__([__main__])
   subgraph front
     shell_front_cli[cli]
-    shell_front_commands[commands]
     shell_front_hook[hook]
     shell_front_mcp[mcp]
   end
@@ -45,12 +44,9 @@ flowchart TD
   shell_effects_files --> core
   shell_effects_git --> shell_effects_files
   shell_front_cli --> core
-  shell_front_cli --> shell_front_commands
+  shell_front_cli --> shell_front_hook
+  shell_front_cli --> shell_front_mcp
   shell_front_cli --> shell_operations
-  shell_front_commands --> core
-  shell_front_commands --> shell_front_hook
-  shell_front_commands --> shell_front_mcp
-  shell_front_commands --> shell_operations
   shell_front_hook --> core
   shell_front_hook --> shell_operations
   shell_front_mcp --> core

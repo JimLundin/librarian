@@ -6,8 +6,8 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenOrderedDict
 
-from librarian.core.hook import ALLOWED, BLOCKED
 from librarian.core.leases import Mode
+from librarian.core.writes import ALLOWED, BLOCKED
 from librarian.shell.front import hook
 from tests.support import BILLING, dependents, edit, git, librarian_at, requests
 lazy from librarian.shell.operations import Librarian
