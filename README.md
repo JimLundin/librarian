@@ -55,6 +55,7 @@ flowchart TD
   shell_operations --> shell_effects_database
   shell_operations --> shell_effects_files
   shell_operations --> shell_effects_git
+  shell_operations --> shell_effects_process
   shell_operations --> shell_store_graph
   shell_operations --> shell_store_index
   shell_operations --> shell_store_leases

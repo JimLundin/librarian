@@ -1,12 +1,15 @@
+import os
 import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
+lazy from collections.abc import Callable
 
 from ordered.types import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
 
 from librarian.core.graph import NO_INDEX
+from librarian.core.indexers import holder
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -45,6 +48,14 @@ class IndexFiles:
     def meta_path(self) -> Path:
         return self.path.with_name(f"{self.path.name}.json")
 
+    @property
+    def lock_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.lock")
+
+    @property
+    def log_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.log")
+
     def stamp(self) -> str:
         found = stat_optional(self.meta_path)
         if found is None or not self.path.exists():
@@ -56,6 +67,42 @@ class IndexFiles:
         return (
             META.validate_json(data) if data is not None else NO_CONTENTS.meta
         )
+
+    def built(self) -> IndexMeta | None:
+        return None if self.stamp() == NO_INDEX else self.meta()
+
+    def _take(self) -> bool:
+        try:
+            with self.lock_path.open("x") as lock:
+                _ = lock.write(str(os.getpid()))
+        except FileExistsError:
+            return False
+        return True
+
+    def _held(self) -> bool:
+        match holder(read_optional(self.lock_path)):
+            case None:
+                return False
+            case pid:
+                return process.alive(pid)
+
+    def _retake(self) -> bool:
+        self.lock_path.unlink(missing_ok=True)
+        return self._take()
+
+    def _lock(self) -> bool:
+        return self._take() or (not self._held() and self._retake())
+
+    def start(self, spawn: Callable[[], int]) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        locked = self._lock()
+        if locked:
+            _ = self.lock_path.write_text(str(spawn()))
+        return locked
+
+    def _unlock(self) -> None:
+        if holder(read_optional(self.lock_path)) == os.getpid():
+            self.lock_path.unlink(missing_ok=True)
 
     def contents(self) -> IndexContents:
         data = read_optional(self.path)
@@ -94,7 +141,15 @@ class IndexFiles:
         )
 
     def build(
-        self, root: Path, plan: IndexPlan, commit: str | None
+        self, root: Path, plan: IndexPlan, head: Callable[[], str | None]
+    ) -> IndexMeta:
+        try:
+            return self._build(root, plan, head)
+        finally:
+            self._unlock()
+
+    def _build(
+        self, root: Path, plan: IndexPlan, head: Callable[[], str | None]
     ) -> IndexMeta:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _ = FrozenList(self._prepare(root, command) for command in plan.setup)
@@ -106,4 +161,4 @@ class IndexFiles:
         _ = staging.write_bytes(b"".join(part.read_bytes() for part in parts))
         _ = FrozenList(part.unlink() for part in parts)
         _ = staging.replace(self.path)
-        return self.write_meta(root, commit)
+        return self.write_meta(root, head())

@@ -6,6 +6,8 @@ lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
+lazy from librarian.core.scip import IndexMeta
+
 SEPARATOR: Final = ";;"
 INFER_TSCONFIG: Final = " --infer-tsconfig"
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
@@ -120,3 +122,22 @@ def configured(value: str) -> FrozenList[str]:
     return FrozenList(
         command.strip() for command in value.split(SEPARATOR) if command.strip()
     )
+
+
+def indexed(path: str) -> bool:
+    return any(indexer.matches(path) for indexer in INDEXERS)
+
+
+def stale(
+    built: IndexMeta | None, head: str | None, staged: Sequence[str]
+) -> bool:
+    match built:
+        case None:
+            return False
+        case meta:
+            return meta.commit != head or any(map(indexed, staged))
+
+
+def holder(lock: bytes | None) -> int | None:
+    text = (lock or b"").strip()
+    return int(text) if text.isdigit() and int(text) > 0 else None

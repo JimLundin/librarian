@@ -1,5 +1,7 @@
 import shutil
+import sys
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Final, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
@@ -15,11 +17,12 @@ from librarian.core.graph import (
     affected_tests,
     reads_to_claim,
 )
-from librarian.core.indexers import Tool, configured, given, plan
+from librarian.core.indexers import Tool, configured, given, plan, stale
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
 from librarian.core.sync import Refresh
 from librarian.core.writes import WriteRequest, new_content
+from librarian.shell.effects import process
 from librarian.shell.effects.database import locate
 from librarian.shell.effects.files import read_optional, relpath
 from librarian.shell.effects.git import Git
@@ -191,20 +194,39 @@ class Librarian:
             case path:
                 return self._check_edit(request, path)
 
-    def _staged_changes(self) -> FrozenList[Change]:
+    def _staged_changes(self, paths: Sequence[str]) -> FrozenList[Change]:
         return FrozenList(
             change
-            for path in self.git.staged_paths()
+            for path in paths
             for change in diff_source(
                 path, self.git.read_revision(path), self.git.read_staged(path)
             )
         )
 
     def gate(self, agent: str, *, notify: bool) -> Decision:
-        changes = self._staged_changes()
+        paths = self.git.staged_paths()
+        changes = self._staged_changes(paths)
         decision = self._check(agent, changes)
         _ = self._notify(agent, changes if decision.allowed and notify else ())
+        _ = self._reindex(paths)
         return decision
+
+    def _reindex(self, staged: Sequence[str]) -> bool:
+        root = self.git.root
+        return stale(
+            self.index.built(), self.git.head_commit(), staged
+        ) and self.index.start(
+            partial(
+                process.detach,
+                sys.executable,
+                "-m",
+                "librarian",
+                "--repo",
+                str(root),
+                "index",
+                log=self.index.log_path,
+            )
+        )
 
     def _notify_one(self, author: str, change: Change) -> int:
         uses = self.graph.edges_to(change.symbol_id, CONTRACT_KINDS)
@@ -231,5 +253,5 @@ class Librarian:
         chosen = given(commands) if commands else self._plan_index()
         if not chosen.commands:
             raise NoIndexerError
-        meta = self.index.build(self.git.root, chosen, self.git.head_commit())
+        meta = self.index.build(self.git.root, chosen, self.git.head_commit)
         return Indexed(meta, self.stats(), self.index.path, chosen.missing)
