@@ -2,7 +2,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from enum import IntEnum
-from itertools import chain, islice, starmap
+from itertools import chain, starmap
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
@@ -143,7 +143,7 @@ class Target:
 
 def _varint(buf: bytes, start: int) -> tuple[int, int]:
     result = 0
-    for offset, byte in enumerate(islice(buf, start, None)):
+    for offset, byte in enumerate(memoryview(buf)[start:]):
         result |= (byte & 0x7F) << (7 * offset)
         if not byte & 0x80:
             return result, start + offset + 1

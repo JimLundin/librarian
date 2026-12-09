@@ -1,3 +1,5 @@
+from timeit import repeat
+
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -17,7 +19,15 @@ from librarian.core.scip import (
     occurrence,
 )
 from librarian.core.symbols import Position
-from tests.scip_fixtures import field_bytes, field_int, tag, varint
+from tests.scip_fixtures import (
+    doc,
+    field_bytes,
+    field_int,
+    index,
+    occ,
+    tag,
+    varint,
+)
 
 
 @given(st.integers(min_value=0, max_value=(1 << 64) - 1))
@@ -254,3 +264,22 @@ def test_indexable_keeps_documents_in_known_languages() -> None:
         for path in ("a.py", "notes.txt", "b.rs")
     )
     assert indexable(documents) == FrozenList(("a.py", "b.rs"))
+
+
+def _many_documents(count: int) -> bytes:
+    return index(
+        *(
+            doc(f"m{number}.py", occ("py . s m/f().", (number, 0, 1)))
+            for number in range(count)
+        )
+    )
+
+
+def _decode_seconds(data: bytes) -> float:
+    return min(repeat(lambda: decode_index(data), number=1, repeat=3))
+
+
+def test_decoding_time_grows_linearly_with_index_size() -> None:
+    small = _decode_seconds(_many_documents(1000))
+    large = _decode_seconds(_many_documents(8000))
+    assert large < 16 * small
