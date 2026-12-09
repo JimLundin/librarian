@@ -18,6 +18,7 @@ from librarian.core.selection import (
     Under,
     Union,
     import_graph,
+    package_inits,
     select,
 )
 from librarian.core.tree import (
@@ -54,7 +55,7 @@ IMPORTS: Final = FrozenList((
     FileImport("tests/test_other.py", "lib/d.py::h"),
 ))
 TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
-GRAPH: Final = import_graph(IMPORTS)
+GRAPH: Final = import_graph(IMPORTS, TREE)
 ROOT_DIRECTORY: Final = TREE.root
 SOURCE: Final = tracked_directory(TREE, "src")
 
@@ -143,10 +144,13 @@ def test_minus_drops_the_files_of_without() -> None:
 
 
 def test_an_import_cycle_ends_the_walk() -> None:
-    graph = import_graph((
-        FileImport("src/a.py", "src/b.py::f"),
-        FileImport("src/b.py", "src/a.py::<toplevel>"),
-    ))
+    graph = import_graph(
+        (
+            FileImport("src/a.py", "src/b.py::f"),
+            FileImport("src/b.py", "src/a.py::<toplevel>"),
+        ),
+        TREE,
+    )
     assert _selected(
         Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY)), graph=graph
     ) == _files("src/a.py", "src/b.py")
@@ -154,11 +158,14 @@ def test_an_import_cycle_ends_the_walk() -> None:
 
 def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
     kept = FileImport("src/a.py", "src/b.py::f")
-    assert import_graph((
-        FileImport("src/a.py", "../outside.py::f"),
-        FileImport("src//b.py", "src/c.py::g"),
-        kept,
-    )) == import_graph((kept,))
+    assert import_graph(
+        (
+            FileImport("src/a.py", "../outside.py::f"),
+            FileImport("src//b.py", "src/c.py::g"),
+            kept,
+        ),
+        TREE,
+    ) == import_graph((kept,), TREE)
 
 
 def test_a_file_outside_the_tree_is_not_selected() -> None:
@@ -210,3 +217,79 @@ def test_union_does_not_depend_on_the_order_of_its_parts(
     assert _selected(Union(FrozenList((first, second)))) == _selected(
         Union(FrozenList((second, first)))
     )
+
+
+PACKAGE_TREE: Final = file_tree(
+    FrozenList(
+        repo_path(text)
+        for text in (
+            "src/pkg/__init__.py",
+            "src/pkg/sub/__init__.py",
+            "src/pkg/sub/mod.py",
+            "src/pkg/plain/mod.py",
+            "src/pkg/plain/inner/__init__.py",
+            "src/pkg/plain/inner/mod.py",
+            "src/pkg/sub/mod.rs",
+            "tests/t.py",
+        )
+    )
+)
+
+
+def _inits(text: str) -> FrozenList[str]:
+    return FrozenList(
+        str(path) for path in package_inits(repo_path(text), PACKAGE_TREE)
+    )
+
+
+def test_a_python_module_brings_its_enclosing_package_inits() -> None:
+    assert _inits("src/pkg/sub/mod.py") == FrozenList((
+        "src/pkg/sub/__init__.py",
+        "src/pkg/__init__.py",
+    ))
+
+
+def test_the_package_inits_stop_at_the_first_directory_without_one() -> None:
+    assert _inits("src/pkg/plain/inner/mod.py") == FrozenList((
+        "src/pkg/plain/inner/__init__.py",
+    ))
+    assert _inits("src/pkg/plain/mod.py") == FrozenList()
+
+
+def test_only_python_modules_bring_package_inits() -> None:
+    assert _inits("src/pkg/sub/mod.rs") == FrozenList()
+    assert _inits("top.py") == FrozenList()
+
+
+def test_an_import_links_the_imported_module_and_its_packages() -> None:
+    graph = import_graph(
+        (FileImport("tests/t.py", "src/pkg/sub/mod.py::run"),), PACKAGE_TREE
+    )
+    assert _selected(
+        Imports(
+            Exactly(tracked_file(PACKAGE_TREE, "tests/t.py")),
+            Under(PACKAGE_TREE.root),
+        ),
+        tree=PACKAGE_TREE,
+        graph=graph,
+    ) == FrozenList(
+        tracked_file(PACKAGE_TREE, text)
+        for text in (
+            "src/pkg/__init__.py",
+            "src/pkg/sub/__init__.py",
+            "src/pkg/sub/mod.py",
+        )
+    )
+
+
+def test_a_package_init_does_not_import_itself() -> None:
+    graph = import_graph(
+        (FileImport("src/pkg/sub/__init__.py", "src/pkg/sub/mod.py::run"),),
+        PACKAGE_TREE,
+    )
+    assert FrozenList(
+        str(path)
+        for path in graph.imports.get(
+            repo_path("src/pkg/sub/__init__.py"), FrozenList()
+        )
+    ) == FrozenList(("src/pkg/sub/mod.py", "src/pkg/__init__.py"))

@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from itertools import accumulate, chain, islice, takewhile
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
@@ -8,17 +9,21 @@ lazy from ordered.types import OrderedSet
 from librarian.core.grouping import group
 from librarian.core.symbols import path_of
 from librarian.core.tree import (
+    ROOT,
     Directory,
     File,
     FileTree,
     Language,
     RepoPath,
     Role,
+    Segment,
+    language_of,
     parse_path,
 )
 lazy from librarian.core.graph import FileImport
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
+PACKAGE_INIT: Final = Segment("__init__.py")
 
 
 @final
@@ -94,9 +99,44 @@ def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
             return None
 
 
-def import_graph(imports: Sequence[FileImport]) -> ImportGraph:
+def _tracked(tree: FileTree, path: RepoPath) -> bool:
+    return isinstance(tree.file(path), File)
+
+
+def package_inits(target: RepoPath, tree: FileTree) -> FrozenList[RepoPath]:
+    match target.parts:
+        case [*directories, _] if language_of(target) is Language.PYTHON:
+            enclosing = islice(
+                accumulate(directories, RepoPath.child, initial=ROOT), 1, None
+            )
+            inits = (directory.child(PACKAGE_INIT) for directory in enclosing)
+            return FrozenList(
+                takewhile(
+                    lambda path: _tracked(tree, path),
+                    reversed(FrozenList(inits)),
+                )
+            )
+        case _:
+            return FrozenList()
+
+
+def _with_packages(
+    edge: tuple[RepoPath, RepoPath], tree: FileTree
+) -> FrozenList[tuple[RepoPath, RepoPath]]:
+    path, target = edge
+    inits = (init for init in package_inits(target, tree) if init != path)
+    return FrozenList((path, imported) for imported in (target, *inits))
+
+
+def import_graph(imports: Sequence[FileImport], tree: FileTree) -> ImportGraph:
     edges = FrozenList(
-        edge for use in imports if (edge := _edge(use)) is not None
+        FrozenOrderedSet(
+            chain.from_iterable(
+                _with_packages(edge, tree)
+                for use in imports
+                if (edge := _edge(use)) is not None
+            )
+        )
     )
     return ImportGraph(
         group(edges),

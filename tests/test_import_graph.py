@@ -152,7 +152,7 @@ def _selected(found: Librarian, selection: Selection) -> FrozenList[File]:
     assert isinstance(tree, FileTree)
     _ = found.refresh()
     return FrozenList(
-        select(selection, tree, import_graph(found.graph.file_imports()))
+        select(selection, tree, import_graph(found.graph.file_imports(), tree))
     )
 
 

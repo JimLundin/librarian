@@ -79,7 +79,7 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
     ))
 
 
-def test_an_empty_range_definition_is_a_plain_reference_to_the_module() -> None:
+def test_an_empty_range_definition_is_an_import_of_the_module() -> None:
     data = index(
         document(
             "a.py",
@@ -88,7 +88,18 @@ def test_an_empty_range_definition_is_a_plain_reference_to_the_module() -> None:
         )
     )
     assert edges(data, {"a.py": SOURCE}) == FrozenList((
-        Edge("a.py::f", "a.py::<toplevel>", EdgeKind.REF, "a.py"),
+        Edge("a.py::f", "a.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
+    ))
+
+
+def test_a_reference_to_a_module_is_an_import_off_the_import_lines() -> None:
+    module = "py `b`/__init__:"
+    data = index(
+        document("b.py", occurrence(module, (0, 0, 0), DEFINITION)),
+        document("a.py", occurrence(module, (4, 11, 13))),
+    )
+    assert edges(data, {"a.py": SOURCE, "b.py": BASE_SOURCE}) == FrozenList((
+        Edge("a.py::f", "b.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
     ))
 
 

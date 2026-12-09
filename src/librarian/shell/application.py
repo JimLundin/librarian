@@ -170,7 +170,7 @@ class Librarian:
             case tree:
                 return KeySession(
                     tree,
-                    import_graph(self.graph.file_imports()),
+                    import_graph(self.graph.file_imports(), tree),
                     self.checkout.digests(tree),
                 )
 

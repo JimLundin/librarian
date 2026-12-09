@@ -3,11 +3,19 @@ from typing import Final
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenOrderedSet
+from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import EdgeKind
+from librarian.core.selection import (
+    Exactly,
+    Imports,
+    Under,
+    import_graph,
+    select,
+)
+from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
-from tests.support import commit, init, stage
+from tests.support import commit, init, stage, tracked_file
 
 ROOT: Final = '[tool.uv.workspace]\nmembers = ["packages/*"]\n'
 BUILD: Final = (
@@ -79,4 +87,66 @@ def test_python_index_links_imports_between_workspace_packages(
     imports = found.graph.edges_to(f"{ALPHA_INIT}::total", (EdgeKind.IMPORT,))
     assert f"{BETA_INIT}::<toplevel>" in FrozenOrderedSet(
         edge.src for edge in imports
+    )
+
+
+PACKAGE: Final = f'[project]\nname = "pkg"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n\n{BUILD}'
+PACKAGE_LOCK: Final = """\
+version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[[package]]
+name = "pkg"
+version = "0.1.0"
+source = { editable = "." }
+"""
+PACKAGE_FILES: Final = FrozenOrderedDict((
+    ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
+    ("src/pkg/sub/__init__.py", "NAME = 'sub'\n"),
+    ("src/pkg/sub/mod.py", "def run() -> int:\n    return 1\n"),
+    ("src/pkg/other.py", "def idle() -> int:\n    return 0\n"),
+    (
+        "tests/t.py",
+        "def test_run() -> None:\n    from pkg.sub import mod\n\n    assert mod.run() == 1\n",
+    ),
+))
+
+
+def _package(root: Path) -> None:
+    init(root)
+    _write(root, ".gitignore", ".venv/\n")
+    _write(root, "pyproject.toml", PACKAGE)
+    _write(root, "uv.lock", PACKAGE_LOCK)
+    for path, text in PACKAGE_FILES.items():
+        _write(root, path, text)
+    stage(root)
+    commit(root, "init")
+
+
+@pytest.mark.skipif(
+    which("npx") is None or which("uv") is None, reason="needs npx and uv"
+)
+def test_a_module_imported_from_its_package_links_it_and_its_packages(
+    tmp_path: Path,
+) -> None:
+    root = tmp_path / "package"
+    _package(root)
+    found = Librarian.at(root, {})
+    assert found is not None
+    _ = found.build_index()
+    _ = found.refresh()
+    tree = found.checkout.tree()
+    assert isinstance(tree, FileTree)
+    selected = select(
+        Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root)),
+        tree,
+        import_graph(found.graph.file_imports(), tree),
+    )
+    assert FrozenOrderedSet(str(file.path) for file in selected) == (
+        FrozenOrderedSet((
+            "src/pkg/__init__.py",
+            "src/pkg/sub/__init__.py",
+            "src/pkg/sub/mod.py",
+        ))
     )

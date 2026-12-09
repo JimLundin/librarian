@@ -41,6 +41,7 @@ INFO_RELATIONSHIPS: Final = 4
 RELATIONSHIP_SYMBOL: Final = 1
 RELATIONSHIP_IS_IMPLEMENTATION: Final = 3
 LOCAL: Final = "local "
+MODULE_SUFFIXES: Final = ("/", "/__init__:")
 
 RUST_TRAIT_IMPL: Final = re.compile(
     r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$"
@@ -89,6 +90,10 @@ class Occurrence:
     @property
     def is_import(self) -> bool:
         return bool(self.roles & IMPORT_ROLE)
+
+    @property
+    def names_module(self) -> bool:
+        return self.symbol.endswith(MODULE_SUFFIXES)
 
 
 @final
@@ -433,7 +438,7 @@ def _implementation_edges(
 def _reference_kind(
     found: Occurrence, target: Target, imports: Sequence[int]
 ) -> EdgeKind:
-    if found.is_import or found.start.line in imports:
+    if found.is_import or found.names_module or found.start.line in imports:
         return EdgeKind.IMPORT
     if not target.own:
         return EdgeKind.MEMBER
