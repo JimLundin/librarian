@@ -108,8 +108,31 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
     reach = FrozenOrderedDict({"a.py": FrozenOrderedSet(("b.py",))})
     assert file_imports(scip, names, reach) == FrozenList((
         FileImport("a.py", "a.py::own"),
+        FileImport("a.py", "b.py"),
         FileImport("a.py", "b.py::run"),
         FileImport("c.py", "b.py::run"),
+    ))
+
+
+ALIASED: Final = """\
+from pkg import a as alias
+from pkg.sub.c import run
+
+
+def test_alias() -> None:
+    from pkg import b as other
+"""
+
+
+def test_aliased_module_imports_link_their_module_files() -> None:
+    path = "pkg/tests/test_a.py"
+    reach = importable(imported_paths(path, ALIASED.encode()), FILES)
+    assert file_imports((), (), reach) == FrozenList((
+        FileImport(path, "pkg/src/pkg/__init__.py"),
+        FileImport(path, "pkg/src/pkg/a.py"),
+        FileImport(path, "pkg/src/pkg/b.py"),
+        FileImport(path, "pkg/src/pkg/sub/__init__.py"),
+        FileImport(path, "pkg/src/pkg/sub/c.py"),
     ))
 
 

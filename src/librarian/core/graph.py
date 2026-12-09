@@ -175,4 +175,10 @@ def file_imports(
         if path_of(use.target) == use.path
         or path_of(use.target) in reach.get(use.path, FrozenOrderedSet[str]())
     )
-    return FrozenList(sorted(FrozenOrderedSet((*scip, *imported))))
+    resolved = (
+        FileImport(path, target)
+        for path, targets in reach.items()
+        for target in targets
+        if target != path
+    )
+    return FrozenList(sorted(FrozenOrderedSet((*scip, *imported, *resolved))))

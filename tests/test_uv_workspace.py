@@ -1,5 +1,6 @@
 from shutil import which
 from typing import Final
+lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 import pytest
@@ -101,7 +102,7 @@ name = "pkg"
 version = "0.1.0"
 source = { editable = "." }
 """
-PACKAGE_FILES: Final = FrozenOrderedDict((
+PACKAGE_FILES: Final = FrozenOrderedDict[str, str]((
     ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
     ("src/pkg/sub/__init__.py", "NAME = 'sub'\n"),
     ("src/pkg/sub/mod.py", "def run() -> int:\n    return 1\n"),
@@ -113,12 +114,12 @@ PACKAGE_FILES: Final = FrozenOrderedDict((
 ))
 
 
-def _package(root: Path) -> None:
+def _package(root: Path, files: Mapping[str, str]) -> None:
     init(root)
     _write(root, ".gitignore", ".venv/\n")
     _write(root, "pyproject.toml", PACKAGE)
     _write(root, "uv.lock", PACKAGE_LOCK)
-    for path, text in PACKAGE_FILES.items():
+    for path, text in files.items():
         _write(root, path, text)
     stage(root)
     commit(root, "init")
@@ -131,7 +132,7 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "package"
-    _package(root)
+    _package(root, PACKAGE_FILES)
     found = Librarian.at(root, {})
     assert found is not None
     _ = found.build_index()
@@ -149,4 +150,37 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
             "src/pkg/sub/__init__.py",
             "src/pkg/sub/mod.py",
         ))
+    )
+
+
+ALIASED_FILES: Final = FrozenOrderedDict[str, str]((
+    ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
+    ("src/pkg/mod.py", "def run() -> int:\n    return 1\n"),
+    ("src/pkg/other.py", "def idle() -> int:\n    return 0\n"),
+    (
+        "tests/t.py",
+        "from pkg import mod as alias\n\n\ndef test_run() -> None:\n    from pkg import mod as inner\n\n    assert alias.run() == inner.run()\n",
+    ),
+))
+
+
+@pytest.mark.skipif(
+    which("npx") is None or which("uv") is None, reason="needs npx and uv"
+)
+def test_a_module_imported_under_an_alias_links_it(tmp_path: Path) -> None:
+    root = tmp_path / "aliased"
+    _package(root, ALIASED_FILES)
+    found = Librarian.at(root, {})
+    assert found is not None
+    _ = found.build_index()
+    _ = found.refresh()
+    tree = found.checkout.tree()
+    assert isinstance(tree, FileTree)
+    selected = select(
+        Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root)),
+        tree,
+        import_graph(found.graph.file_imports(), tree),
+    )
+    assert "src/pkg/mod.py" in FrozenOrderedSet(
+        str(file.path) for file in selected
     )

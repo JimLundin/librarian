@@ -301,11 +301,22 @@ def imported_paths(path: str, source: bytes) -> FrozenList[ImportedPath]:
         case _:
             assert_never(spec.grammar)
     found = chain.from_iterable(
-        extract(path, child)
-        for child in parse(spec, source).root_node.children
-        if child.type in spec.import_types
+        extract(path, node)
+        for node in _import_nodes(
+            parse(spec, source).root_node, spec.import_types
+        )
     )
     return FrozenList(FrozenOrderedSet(found))
+
+
+def _import_nodes(node: Node, types: OrderedSet[str]) -> FrozenList[Node]:
+    if node.type in types:
+        return FrozenList((node,))
+    return FrozenList(
+        chain.from_iterable(
+            _import_nodes(child, types) for child in node.named_children
+        )
+    )
 
 
 def _source_roots(
