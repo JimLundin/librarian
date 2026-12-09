@@ -2,11 +2,9 @@ from typing import Final
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
-from librarian.core import render
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.graph import GraphStats, Impact, reads_to_claim
+from librarian.core.graph import Impact, reads_to_claim
 from librarian.core.leases import ClaimResult, Conflict, Lease, Mode
-from librarian.core.scip import IndexMeta, Snapshot
 from librarian.core.symbols import Position, Symbol, SymbolKind
 from librarian.core.views import (
     Hop,
@@ -22,17 +20,9 @@ from librarian.core.views import (
 LEASE: Final = Lease(7, "ann", "a.py::f", Mode.BODY, "fix", None, 0.0)
 CONFLICT: Final = Conflict("a.py::g", Mode.BODY, "bob", Mode.SIGNATURE, "")
 REFUSED: Final = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
-GRANTED: Final = ClaimResult(FrozenList((LEASE,)), FrozenList(), None)
 REACH: Final = FrozenOrderedDict({"b.py::g": 2, "a.py::f": 1, "a.py::e": 2})
 TESTS: Final = FrozenList(("tests/t.py::test_f",))
 IMPACT: Final = Impact(REACH, TESTS)
-SNAPSHOTS: Final = FrozenList((
-    Snapshot("a.py", "h", FrozenList(), FrozenList()),
-    Snapshot("b.py", "h", FrozenList(), FrozenList()),
-))
-STATS: Final = GraphStats(
-    files=3, symbols=10, exact_symbols=4, scip_edges=5, named_files=1
-)
 CALL: Final = Edge("a.py::f", "b.py::g", EdgeKind.CALL, "a.py")
 NAMED: Final = Edge("a.py::f", "b.py::h", EdgeKind.REF, "a.py", Evidence.NAME)
 
@@ -108,49 +98,3 @@ def test_impact_lists_hops_nearest_first_and_its_tests() -> None:
         "tests": TESTS,
     }
     assert impact_view(IMPACT, tests_only=True) == {"tests": TESTS}
-
-
-def test_render_symbol_and_claim() -> None:
-    assert render.symbol(symbol(SymbolKind.FUNCTION)) == (
-        "function      2-4     a.py::f  hdr=h body=b"
-    )
-    assert render.claim(GRANTED) == "granted  body      a.py::f  (lease 7)\n"
-    assert render.claim(REFUSED) == f"conflict {CONFLICT}\nerror    capped\n"
-
-
-def test_render_status() -> None:
-    assert render.status(()) == "no active leases\n"
-    assert (
-        render.status((LEASE,)) == "ann              body      a.py::f  fix\n"
-    )
-
-
-def test_render_graph_lines() -> None:
-    assert render.graph_header(STATS) == (
-        "# graph: 3 files, SCIP, 4/10 symbols exact, 1 files by name\n"
-    )
-    names_only = GraphStats(
-        files=1, symbols=2, exact_symbols=0, scip_edges=0, named_files=1
-    )
-    assert render.graph_header(names_only) == (
-        "# graph: 1 files, names only (run `librarian index` for exact edges)\n"
-    )
-    assert render.edge("b.py::g", CALL, dependencies=False) == (
-        "b.py::g <- a.py::f  [call]"
-    )
-    assert render.edge("a.py::f", NAMED, dependencies=True) == (
-        "a.py::f -> b.py::h  [ref]  ~name"
-    )
-
-
-def test_render_impact_and_index() -> None:
-    assert render.impact(IMPACT) == (
-        "1  a.py::f\n2  a.py::e\n2  b.py::g\n# 3 affected, 1 tests\n"
-        "test  tests/t.py::test_f\n"
-    )
-    assert render.indexed(
-        IndexMeta("0123456789abcdef", SNAPSHOTS), STATS, "idx"
-    ) == ("indexed 2 files at 0123456789ab: 10 symbols, 5 edges -> idx\n")
-    assert render.indexed(IndexMeta(None, SNAPSHOTS), STATS, "idx") == (
-        "indexed 2 files at no commit: 10 symbols, 5 edges -> idx\n"
-    )

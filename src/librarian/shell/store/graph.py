@@ -10,7 +10,6 @@ from pydantic import TypeAdapter
 
 from librarian.core.edges import CONTRACT_KINDS, Edge, of_kinds
 from librarian.core.graph import (
-    GraphStats,
     NamedTarget,
     NameUse,
     affected_tests,
@@ -129,8 +128,6 @@ type MetaValueRows = Listed[MetaValue]
 META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows)
 type ExactnessRows = Listed[Exactness]
 EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
-type GraphStatsRows = Listed[GraphStats]
-STATS: Final = TypeAdapter[GraphStatsRows](GraphStatsRows)
 
 
 def _paths(paths: Iterable[str]) -> str:
@@ -408,11 +405,3 @@ class GraphStore:
     ) -> FrozenList[str]:
         reach = (*symbol_ids, *self.impact(symbol_ids, depth))
         return affected_tests(self.kinds(reach))
-
-    def stats(self) -> GraphStats:
-        with connect(self.path) as db:
-            return one(
-                db,
-                STATS,
-                "SELECT (SELECT COUNT(*) FROM graph_files) AS files, (SELECT COUNT(*) FROM graph_symbols) AS symbols, (SELECT COUNT(*) FROM graph_symbols WHERE exact = 1) AS exact_symbols, (SELECT COUNT(*) FROM graph_edges) AS scip_edges, (SELECT COUNT(DISTINCT path) FROM graph_symbols WHERE exact = 0) AS named_files",
-            )

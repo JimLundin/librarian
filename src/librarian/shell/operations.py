@@ -8,12 +8,7 @@ from ordered.types import FrozenList, FrozenOrderedDict
 from librarian.core.check import AUTO_INTENT, Decision, decide, needed
 from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
-from librarian.core.graph import (
-    GraphStats,
-    Impact,
-    affected_tests,
-    reads_to_claim,
-)
+from librarian.core.graph import Impact, affected_tests, reads_to_claim
 from librarian.core.indexers import configured, given, plan, stale
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
@@ -23,7 +18,7 @@ from librarian.shell.store.graph import GraphStore
 from librarian.shell.store.index import IndexFiles, available
 from librarian.shell.store.leases import LeaseStore
 from librarian.shell.store.repository import RepositoryStore
-lazy from librarian.core.indexers import Indexer, IndexPlan
+lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.scip import IndexMeta
 
 if TYPE_CHECKING:
@@ -33,22 +28,6 @@ DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 TSCONFIG: Final = "tsconfig.json"
-NO_INDEXER: Final = "no SCIP indexer available; librarian fetches them with npx (Node) for Python and TypeScript and rustup for Rust"
-
-
-@final
-class NoIndexerError(RuntimeError):
-    def __init__(self) -> None:
-        super().__init__(NO_INDEXER)
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Indexed:
-    meta: IndexMeta
-    stats: GraphStats
-    path: Path
-    missing: FrozenList[Indexer]
 
 
 @final
@@ -80,7 +59,20 @@ class Librarian:
     def relative(self, path: PurePath) -> str:
         return self.repository.relative(path) or str(path)
 
+    def _rebuild(self) -> bool:
+        return self.index.rebuild(
+            self.repository.root,
+            FrozenOrderedDict(
+                () if self.indexers is None else ((INDEXER_ENV, self.indexers),)
+            ),
+        )
+
+    def _first_index(self) -> None:
+        if self.index.built() is None and self._plan_index().commands:
+            _ = self._rebuild()
+
     def refresh(self) -> Refresh:
+        self._first_index()
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
@@ -96,9 +88,6 @@ class Librarian:
     def _current(self) -> GraphStore:
         _ = self.refresh()
         return self.graph
-
-    def stats(self) -> GraphStats:
-        return self._current().stats()
 
     def symbols(self, path: str) -> FrozenList[Symbol]:
         match self.repository.read(path):
@@ -137,9 +126,6 @@ class Librarian:
         self, agent: str, *, mark_seen: bool = True
     ) -> FrozenList[Notice]:
         return self.leases.notices(agent, mark_seen=mark_seen)
-
-    def expire(self) -> int:
-        return self.leases.expire()
 
     def dependents(
         self, symbol: str, kinds: Sequence[EdgeKind] | None = None
@@ -214,9 +200,10 @@ class Librarian:
         return decision
 
     def _reindex(self, staged: Sequence[str]) -> bool:
-        return stale(
-            self.index.built(), self.repository.head_commit(), staged
-        ) and self.index.rebuild(self.repository.root)
+        return (
+            stale(self.index.built(), self.repository.head_commit(), staged)
+            and self._rebuild()
+        )
 
     def _notify_one(self, author: str, change: Change) -> int:
         uses = self.graph.edges_to(change.symbol_id, CONTRACT_KINDS)
@@ -231,7 +218,7 @@ class Librarian:
         return sum(self._notify_one(author, change) for change in contract)
 
     def _plan_index(self) -> IndexPlan:
-        if self.indexers:
+        if self.indexers is not None:
             return given(configured(self.indexers))
         return plan(
             self.repository.tracked_files(),
@@ -245,11 +232,7 @@ class Librarian:
             self.repository.contents(self.index.indexed_paths()),
         )
 
-    def build_index(self, commands: Sequence[str] = ()) -> Indexed:
-        chosen = given(commands) if commands else self._plan_index()
-        if not chosen.commands:
-            raise NoIndexerError
-        meta = self.index.build(
-            self.repository.root, chosen, self._record_index
-        )
-        return Indexed(meta, self.stats(), self.index.path, chosen.missing)
+    def build_index(self) -> IndexPlan:
+        chosen = self._plan_index()
+        _ = self.index.build(self.repository.root, chosen, self._record_index)
+        return chosen

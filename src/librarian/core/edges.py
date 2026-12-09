@@ -66,14 +66,6 @@ def kind_for_target(target: SymbolKind | None) -> EdgeKind:
     return TARGET_KINDS.get(target, EdgeKind.REF)
 
 
-def parse_kinds(value: str | None) -> FrozenList[EdgeKind] | None:
-    return (
-        FrozenList(EdgeKind(kind) for kind in value.split(","))
-        if value is not None
-        else None
-    )
-
-
 def of_kinds(
     edges: Sequence[Edge], kinds: Sequence[EdgeKind] | None
 ) -> FrozenList[Edge]:

@@ -16,6 +16,7 @@ from tests.support import (
     librarian_at,
     make_repo,
     requests,
+    settled,
     synced,
     write_index,
 )
@@ -54,10 +55,23 @@ def test_untracked_files_are_included(repo: Path) -> None:
 
 def test_new_index_reloads_edges(repo: Path) -> None:
     graph = synced(make_repo(repo, with_index=False))
-    assert graph.stats().scip_edges == 0
+    assert not graph.graph.is_exact("caller.py::report")
     write_index(repo, billing_index())
     assert graph.refresh().reindexed
-    assert graph.stats().scip_edges > 0
+    assert graph.graph.is_exact("caller.py::report")
+
+
+def test_first_refresh_builds_a_missing_index_in_the_background(
+    repo: Path, tmp_path: Path
+) -> None:
+    built = tmp_path / "built.scip"
+    _ = built.write_bytes(billing_index())
+    graph = librarian_at(
+        make_repo(repo, with_index=False), f"cp {built} {{output}}"
+    )
+    _ = graph.refresh()
+    assert settled(graph.index)
+    _ = graph.refresh()
     assert graph.graph.is_exact("caller.py::report")
 
 

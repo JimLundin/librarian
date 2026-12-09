@@ -7,6 +7,7 @@ import pytest
 from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
+from librarian.core.indexers import SEPARATOR
 from librarian.core.scip import (
     SymbolHashes,
     decode_index,
@@ -33,7 +34,7 @@ from tests.support import (
     dependents,
     entry,
     index_of,
-    librarian_at,
+    named,
     stage,
     synced,
     write_index,
@@ -115,8 +116,7 @@ def test_typed_edges(scip_repo: Path) -> None:
 
 
 def test_fully_fresh_index_is_exact_everywhere(scip_repo: Path) -> None:
-    stats = synced(scip_repo).stats()
-    assert stats.exact_symbols == stats.symbols
+    assert not named(synced(scip_repo), "billing.py", "caller.py")
 
 
 LATE: Final = """\
@@ -138,7 +138,7 @@ def test_a_current_index_serves_indexed_files_without_names(
         edge.evidence is Evidence.SCIP
         for edge in graph.dependents("billing.py::total")
     )
-    assert graph.stats().named_files == 0
+    assert not named(graph, "billing.py", "caller.py")
 
 
 def test_a_caller_added_after_the_build_is_served_by_names(
@@ -153,7 +153,9 @@ def test_a_caller_added_after_the_build_is_served_by_names(
     assert dependents(graph, "caller.py::total") == FrozenOrderedSet((
         "late.py::late",
     ))
-    assert graph.stats().named_files == 1
+    assert named(graph, "billing.py", "caller.py", "late.py") == (
+        FrozenOrderedSet(("late.py",))
+    )
 
 
 def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
@@ -181,7 +183,9 @@ def test_an_edited_file_serves_names_only_from_its_changed_symbols(
     graph = synced(scip_repo)
     found = {e.src: e.evidence for e in graph.dependents("caller.py::total")}
     assert found == {"billing.py::Invoice.vat": Evidence.NAME}
-    assert graph.stats().named_files == 1
+    assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet((
+        "billing.py",
+    ))
 
 
 def test_edited_file_keeps_exact_edges_for_untouched_symbols(
@@ -220,7 +224,6 @@ def test_edited_definition_file_still_maps_through_snapshot(
 
 def test_no_index_means_names(repo: Path) -> None:
     graph = synced(repo)
-    assert graph.stats().scip_edges == 0
     assert FrozenOrderedSet(
         e.evidence for e in graph.dependents("billing.py::total")
     ) == FrozenOrderedSet(("name",))
@@ -294,10 +297,8 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
 )
 def test_real_scip_python_end_to_end(scip_repo: Path) -> None:
     index_of(scip_repo).path.unlink()
-    _ = librarian_at(scip_repo).build_index((SCIP_PYTHON,))
-    graph = synced(scip_repo)
-    stats = graph.stats()
-    assert stats.exact_symbols == stats.symbols
+    graph = synced(scip_repo, SCIP_PYTHON)
+    assert not named(graph, "billing.py", "caller.py")
     users_of_total = dependents(graph, "billing.py::total")
     assert (
         FrozenOrderedSet(("billing.py::Invoice.amount", "caller.py::report"))
@@ -321,8 +322,7 @@ def test_real_scip_typescript_end_to_end(repo: Path) -> None:
     _ = (repo / "src/report.ts").write_text(
         'import { total as t } from "./billing";\n\nexport const summary = (): number => {\n  return t([]);\n};\n\nexport function total(x: number): number {\n  return x;\n}\n'
     )
-    _ = librarian_at(repo).build_index((SCIP_TYPESCRIPT,))
-    graph = synced(repo)
+    graph = synced(repo, SCIP_TYPESCRIPT)
     assert not graph.graph.is_exact("billing.py::total")
     assert graph.graph.is_exact("src/billing.ts::total")
     assert "src/report.ts::summary" in dependents(
@@ -350,10 +350,8 @@ def test_polyglot_repo_merges_indexes(repo: Path) -> None:
         'import { total } from "./billing";\n\nexport function report(): number {\n  return total(1);\n}\n'
     )
     stage(repo)
-    _ = librarian_at(repo).build_index((SCIP_PYTHON, SCIP_TYPESCRIPT))
-    graph = synced(repo)
-    stats = graph.stats()
-    assert stats.exact_symbols == stats.symbols
+    graph = synced(repo, SEPARATOR.join((SCIP_PYTHON, SCIP_TYPESCRIPT)))
+    assert not named(graph, "billing.py", "src/billing.ts", "src/report.ts")
     assert dependents(graph, "src/billing.ts::total") == FrozenOrderedSet((
         "src/report.ts::report",
         "src/report.ts::<toplevel>",
@@ -382,10 +380,10 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
     _ = (repo / "src/billing.rs").write_text(RUST_BILLING)
     _ = (repo / "src/report.rs").write_text(RUST_REPORT)
     stage(repo)
-    _ = librarian_at(repo).build_index((SCIP_PYTHON, RUST_ANALYZER))
-    graph = synced(repo)
-    stats = graph.stats()
-    assert stats.exact_symbols == stats.symbols
+    graph = synced(repo, SEPARATOR.join((SCIP_PYTHON, RUST_ANALYZER)))
+    assert not named(
+        graph, "billing.py", "src/lib.rs", "src/billing.rs", "src/report.rs"
+    )
     billing = "src/billing.rs::"
     assert FrozenOrderedSet((
         billing + "Invoice.amount",

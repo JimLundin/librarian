@@ -57,6 +57,14 @@ def test_leases_expire_and_renew(store: LeaseStore, clock: FakeClock) -> None:
     assert later.claim("b", requests(Mode.BODY, S)).ok
 
 
+def test_an_expired_lease_is_gone_once_seen_late(
+    store: LeaseStore, clock: FakeClock
+) -> None:
+    _ = store.claim("a", requests(Mode.BODY, S))
+    assert not replace(store, clock=FakeClock(clock.now + 700)).active()
+    assert not store.who_owns(S)
+
+
 def test_cap(store: LeaseStore) -> None:
     capped = replace(store, max_per_agent=2)
     assert not capped.claim("a", requests(Mode.BODY, "x::1", "x::2", "x::3")).ok

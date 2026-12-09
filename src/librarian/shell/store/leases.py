@@ -21,6 +21,7 @@ from librarian.core.leases import (
 from librarian.core.wire import Listed
 from librarian.shell.effects.database import connect, fetch, one, transaction
 lazy from librarian.core.notices import Message
+lazy from librarian.shell.effects.database import Parameters
 
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS leases (
@@ -146,38 +147,28 @@ class LeaseStore:
                 (agent, _ids(symbol_ids)),
             ).rowcount
 
+    def _live(self, sql: str, parameters: Parameters) -> FrozenList[Lease]:
+        with transaction(self.path) as db:
+            _purge(db, self.clock())
+            return fetch(db, LEASES, sql, parameters)
+
     def who_owns(self, symbol_id: str) -> FrozenList[Lease]:
-        with connect(self.path) as db:
-            return fetch(
-                db,
-                LEASES,
-                "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE symbol_id = ? AND expires_at > ? ORDER BY id",
-                (symbol_id, self.clock()),
-            )
+        return self._live(
+            "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE symbol_id = ? ORDER BY id",
+            (symbol_id,),
+        )
 
     def leases_for(self, agent: str) -> FrozenList[Lease]:
-        with connect(self.path) as db:
-            return fetch(
-                db,
-                LEASES,
-                "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE agent = ? AND expires_at > ? ORDER BY symbol_id",
-                (agent, self.clock()),
-            )
+        return self._live(
+            "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE agent = ? ORDER BY symbol_id",
+            (agent,),
+        )
 
     def active(self) -> FrozenList[Lease]:
-        with connect(self.path) as db:
-            return fetch(
-                db,
-                LEASES,
-                "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE expires_at > ? ORDER BY symbol_id, agent",
-                (self.clock(),),
-            )
-
-    def expire(self) -> int:
-        with transaction(self.path) as db:
-            return db.execute(
-                "DELETE FROM leases WHERE expires_at <= ?", (self.clock(),)
-            ).rowcount
+        return self._live(
+            "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases ORDER BY symbol_id, agent",
+            (),
+        )
 
     def post(self, found: Sequence[Message]) -> int:
         now = self.clock()

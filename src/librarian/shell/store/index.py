@@ -27,6 +27,7 @@ from librarian.shell.effects.files import read_optional, stat_optional
 lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
+REBUILD: Final = "librarian.shell.front.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
 LOG_MODE: Final = 0o644
@@ -38,11 +39,13 @@ def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
     )
 
 
-def _detach(executable: str, *arguments: str, log: Path) -> int:
+def _detach(
+    executable: str, *arguments: str, log: Path, environment: Mapping[str, str]
+) -> int:
     return os.posix_spawn(
         executable,
         (executable, *arguments),
-        os.environ,
+        {**os.environ, **environment},
         file_actions=(
             (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
             (os.POSIX_SPAWN_OPEN, 1, str(log), LOG_FLAGS, LOG_MODE),
@@ -137,17 +140,16 @@ class IndexFiles:
             _ = self.lock_path.write_text(str(spawn()))
         return locked
 
-    def rebuild(self, root: Path) -> bool:
+    def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
         return self.start(
             partial(
                 _detach,
                 sys.executable,
                 "-m",
-                "librarian",
-                "--repo",
+                REBUILD,
                 str(root),
-                "index",
                 log=self.log_path,
+                environment=environment,
             )
         )
 
@@ -191,12 +193,17 @@ class IndexFiles:
 
     def build(
         self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
-    ) -> IndexMeta:
+    ) -> IndexMeta | None:
         try:
-            self._build(root, plan)
-            return record()
+            return self._built(root, plan, record) if plan.commands else None
         finally:
             self._unlock()
+
+    def _built(
+        self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
+    ) -> IndexMeta:
+        self._build(root, plan)
+        return record()
 
     def _build(self, root: Path, plan: IndexPlan) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

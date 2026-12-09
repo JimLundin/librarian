@@ -1,12 +1,6 @@
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.edges import (
-    Edge,
-    EdgeKind,
-    Evidence,
-    kind_for_target,
-    parse_kinds,
-)
+from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
 from librarian.core.graph import (
     NamedTarget,
     edges_from_names,
@@ -33,14 +27,6 @@ def test_a_target_kind_names_the_edge_kind() -> None:
     assert kind_for_target(SymbolKind.CLASS) is EdgeKind.TYPE
     assert kind_for_target(SymbolKind.TOPLEVEL) is EdgeKind.REF
     assert kind_for_target(None) is EdgeKind.REF
-
-
-def test_kinds_parse_from_a_comma_list() -> None:
-    assert parse_kinds("call,type") == FrozenList((
-        EdgeKind.CALL,
-        EdgeKind.TYPE,
-    ))
-    assert parse_kinds(None) is None
 
 
 def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:

@@ -1,3 +1,4 @@
+import time
 from dataclasses import dataclass
 from typing import Final, final
 lazy from collections.abc import Mapping
@@ -8,11 +9,13 @@ from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
 from librarian.core.writes import WRITE, WriteRequest
-from librarian.shell.operations import Librarian
+from librarian.shell.operations import INDEXER_ENV, Librarian
 from tests.scip_fixtures import CALLER, billing_index
 lazy from librarian.core.check import Decision
 lazy from librarian.shell.store.index import IndexFiles
 
+SETTLE_SECONDS: Final = 30.0
+SETTLE_POLL: Final = 0.05
 BILLING: Final = '''\
 import math
 
@@ -83,6 +86,15 @@ def dependencies(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(edge.dst for edge in found.dependencies(symbol_id))
 
 
+def named(found: Librarian, *paths: str) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        path
+        for path in paths
+        for symbol in found.symbols(path)
+        if not found.graph.is_exact(symbol.id)
+    )
+
+
 def edit(
     found: Librarian, agent: str, path: str, old: bytes, new: bytes
 ) -> Decision:
@@ -101,16 +113,24 @@ def edit(
     return decision
 
 
-def librarian_at(repo: Path) -> Librarian:
-    found = Librarian.at(repo, {})
+def librarian_at(repo: Path, indexers: str = "") -> Librarian:
+    found = Librarian.at(repo, {INDEXER_ENV: indexers})
     assert found is not None
     return found
 
 
-def synced(repo: Path) -> Librarian:
-    found = librarian_at(repo)
+def synced(repo: Path, indexers: str = "") -> Librarian:
+    found = librarian_at(repo, indexers)
+    _ = found.build_index() if indexers else None
     _ = found.refresh()
     return found
+
+
+def settled(index: IndexFiles) -> bool:
+    deadline = time.monotonic() + SETTLE_SECONDS
+    while index.lock_path.exists() and time.monotonic() < deadline:
+        time.sleep(SETTLE_POLL)
+    return not index.lock_path.exists()
 
 
 def index_of(repo: Path) -> IndexFiles:

@@ -53,16 +53,6 @@ class Impact:
     tests: FrozenList[str]
 
 
-@final
-@dataclass(frozen=True, slots=True)
-class GraphStats:
-    files: int
-    symbols: int
-    exact_symbols: int
-    scip_edges: int
-    named_files: int
-
-
 def edges_to(
     symbol_id: str,
     scip: Sequence[Edge],
