@@ -375,6 +375,53 @@ def test_a_package_init_does_not_import_itself() -> None:
     ) == FrozenList(("src/pkg/sub/mod.py", "src/pkg/__init__.py"))
 
 
+OWN_PACKAGE_TREE: Final = file_tree(
+    FrozenList(
+        repo_path(text)
+        for text in (
+            "tests/__init__.py",
+            "tests/test_x.py",
+            "tests/unit/__init__.py",
+            "tests/unit/test_y.py",
+        )
+    )
+)
+
+
+def _own_packages(text: str) -> FrozenList[str]:
+    return FrozenList(
+        str(file.path)
+        for file in _selected(
+            Imports(
+                Exactly(tracked_file(OWN_PACKAGE_TREE, text)),
+                Under(OWN_PACKAGE_TREE.root),
+            ),
+            tree=OWN_PACKAGE_TREE,
+            graph=import_graph((), OWN_PACKAGE_TREE),
+        )
+    )
+
+
+def test_a_module_imports_its_own_package_init() -> None:
+    assert _own_packages("tests/test_x.py") == FrozenList((
+        "tests/__init__.py",
+    ))
+
+
+def test_a_nested_module_imports_every_enclosing_package_init() -> None:
+    assert _own_packages("tests/unit/test_y.py") == FrozenList((
+        "tests/__init__.py",
+        "tests/unit/__init__.py",
+    ))
+
+
+def test_a_package_init_imports_only_the_packages_above_it() -> None:
+    assert _own_packages("tests/unit/__init__.py") == FrozenList((
+        "tests/__init__.py",
+    ))
+    assert _own_packages("tests/__init__.py") == FrozenList()
+
+
 CONFTEST_TREE: Final = file_tree(
     FrozenList(
         repo_path(text)

@@ -190,6 +190,16 @@ def _with_conftests(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
     )
 
 
+def _with_own_packages(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
+    return FrozenList(
+        (node.path, init)
+        for node in tree.nodes.values()
+        if isinstance(node, File)
+        for init in package_inits(node.path, tree)
+        if init != node.path
+    )
+
+
 def import_graph(imports: Sequence[FileImport], tree: FileTree) -> ImportGraph:
     edges = FrozenList(
         FrozenOrderedSet(
@@ -200,6 +210,7 @@ def import_graph(imports: Sequence[FileImport], tree: FileTree) -> ImportGraph:
                     if (edge := _edge(use)) is not None
                 ),
                 _with_conftests(tree),
+                _with_own_packages(tree),
             )
         )
     )
