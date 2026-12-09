@@ -1,0 +1,193 @@
+from typing import Final
+lazy from collections.abc import Mapping
+
+from ordered.types import FrozenList
+
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.scip import decode_index, index_meta, scip_edges
+from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
+
+SOURCE: Final = b"import os\n\n\ndef f(x):\n    return ff(x)\n\n\ndef ff(y):\n    return y\n\n\nclass C:\n    def m(self):\n        return f(1)\n"
+BASE_SOURCE: Final = b"def base():\n    return 0\n"
+F: Final = "py a/f()."
+FF: Final = "py a/ff()."
+CLS: Final = "py a/C#"
+METHOD: Final = "py a/C#m()."
+PARAMETER: Final = "py a/ff().(y)"
+MODULE_NAME: Final = "py a/os."
+BASE: Final = "py b/base()."
+DEFINITION: Final = 1
+IMPORT: Final = 2
+
+
+def occurrence(symbol: str, at: tuple[int, int, int], roles: int = 0) -> bytes:
+    line, start, end = at
+    return (
+        field_bytes(
+            8, field_int(1, line) + field_int(2, start) + field_int(3, end)
+        )
+        + field_bytes(2, symbol.encode())
+        + field_int(3, roles)
+    )
+
+
+def document(path: str, *occurrences: bytes, infos: bytes = b"") -> bytes:
+    return field_bytes(
+        2,
+        field_bytes(1, path.encode())
+        + b"".join(field_bytes(2, found) for found in occurrences)
+        + infos,
+    )
+
+
+def edges(data: bytes, sources: Mapping[str, bytes]) -> FrozenList[Edge]:
+    return scip_edges(decode_index(data), index_meta("abc", sources))
+
+
+def test_references_become_typed_edges_from_their_innermost_owner() -> None:
+    data = index(
+        document(
+            "a.py",
+            occurrence(F, (3, 4, 5), DEFINITION),
+            occurrence(FF, (7, 4, 6), DEFINITION),
+            occurrence(CLS, (11, 6, 7), DEFINITION),
+            occurrence(METHOD, (12, 8, 9), DEFINITION),
+            occurrence(PARAMETER, (7, 7, 8), DEFINITION),
+            occurrence(MODULE_NAME, (0, 7, 9), DEFINITION),
+            occurrence(FF, (4, 11, 13)),
+            occurrence(FF, (4, 11, 13)),
+            occurrence(PARAMETER, (4, 14, 15)),
+            occurrence(F, (13, 15, 16)),
+            occurrence(F, (4, 4, 5)),
+            occurrence(CLS, (12, 4, 5)),
+            occurrence(METHOD, (11, 0, 1)),
+            occurrence(MODULE_NAME, (13, 8, 14)),
+            occurrence(CLS, (0, 0, 1)),
+            occurrence(FF, (13, 8, 10), IMPORT),
+            occurrence(CLS, (20, 0, 1)),
+        )
+    )
+    assert edges(data, {"a.py": SOURCE}) == FrozenList((
+        Edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py"),
+        Edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py"),
+        Edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
+        Edge("a.py::C.m", "a.py::C", EdgeKind.TYPE, "a.py"),
+        Edge("a.py::C.m", "a.py::<toplevel>", EdgeKind.MEMBER, "a.py"),
+        Edge("a.py::<toplevel>", "a.py::C", EdgeKind.IMPORT, "a.py"),
+        Edge("a.py::C.m", "a.py::ff", EdgeKind.IMPORT, "a.py"),
+        Edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
+    ))
+
+
+def test_an_empty_range_definition_is_a_plain_reference_to_the_module() -> None:
+    data = index(
+        document(
+            "a.py",
+            occurrence("py a/", (0, 0, 0), DEFINITION),
+            occurrence("py a/", (4, 11, 13)),
+        )
+    )
+    assert edges(data, {"a.py": SOURCE}) == FrozenList((
+        Edge("a.py::f", "a.py::<toplevel>", EdgeKind.REF, "a.py"),
+    ))
+
+
+def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
+    meta = index_meta("abc", {"a.py": SOURCE, "b.py": BASE_SOURCE})
+    assert meta.commit == "abc"
+    assert list(meta.snapshots()) == ["a.py", "b.py"]
+
+
+def test_local_and_unnamed_definitions_are_not_targets() -> None:
+    data = index(
+        document(
+            "a.py",
+            occurrence("local 0", (3, 4, 5), DEFINITION),
+            occurrence("", (7, 4, 6), DEFINITION),
+            occurrence("local 0", (13, 15, 16)),
+            occurrence("", (13, 8, 10)),
+        )
+    )
+    assert not edges(data, {"a.py": SOURCE})
+
+
+def test_only_indexed_snapshots_in_known_languages_give_edges() -> None:
+    data = index(
+        document("a.py", occurrence(F, (3, 4, 5), DEFINITION)),
+        document("b.py", occurrence(BASE, (0, 4, 8), DEFINITION)),
+        document("notes.txt", occurrence(CLS, (0, 0, 1), DEFINITION)),
+        document("c.py", occurrence(F, (0, 0, 1))),
+        document(
+            "a.py", occurrence(BASE, (4, 11, 13)), occurrence(CLS, (4, 11, 13))
+        ),
+        document("notes.txt", occurrence(F, (0, 0, 1))),
+    )
+    sources = {"a.py": SOURCE, "notes.txt": b"f\n"}
+    assert not edges(data, sources)
+
+
+def test_declared_implementations_link_defined_symbols() -> None:
+    infos = b"".join(
+        field_bytes(3, symbol_info(implementer, implemented))
+        for implementer, implemented in (
+            (METHOD, BASE),
+            (METHOD, "py b/missing()."),
+            ("py a/missing().", BASE),
+        )
+    )
+    data = index(
+        document("b.py", occurrence(BASE, (0, 4, 8), DEFINITION)),
+        document(
+            "c.py",
+            occurrence(CLS, (11, 6, 7), DEFINITION),
+            occurrence(METHOD, (12, 8, 9), DEFINITION),
+            infos=infos,
+        ),
+    )
+    sources = {"b.py": BASE_SOURCE, "c.py": SOURCE}
+    assert edges(data, sources) == FrozenList((
+        Edge("c.py::C.m", "b.py::base", EdgeKind.IMPLEMENTS, "c.py"),
+    ))
+
+
+def test_an_implementation_flag_of_zero_is_no_implementation() -> None:
+    relationship = field_bytes(1, BASE.encode()) + field_int(3, 0)
+    info = field_bytes(1, METHOD.encode()) + field_bytes(4, relationship)
+    data = index(
+        document(
+            "a.py",
+            occurrence(BASE, (3, 4, 5), DEFINITION),
+            occurrence(METHOD, (12, 8, 9), DEFINITION),
+            infos=field_bytes(3, info),
+        )
+    )
+    assert not edges(data, {"a.py": SOURCE})
+
+
+RUST: Final = b"pub trait Priced {\n    fn price(&self) -> f64;\n    fn cost(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
+CRATE: Final = "rust-analyzer cargo shop 0.1.0 "
+
+
+def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:
+    data = index(
+        document(
+            "lib.rs",
+            occurrence(CRATE + "Priced#", (0, 10, 16), DEFINITION),
+            occurrence(CRATE + "Priced#price().", (1, 7, 12), DEFINITION),
+            occurrence(CRATE + "Priced#cost().", (2, 7, 11), DEFINITION),
+            occurrence(
+                CRATE + "impl#[Item][Priced]price().", (6, 7, 12), DEFINITION
+            ),
+            occurrence(
+                CRATE + "impl#[Item][Other]cost().", (6, 7, 12), DEFINITION
+            ),
+        )
+    )
+    assert edges(data, {"lib.rs": RUST}) == FrozenList((
+        Edge(
+            "lib.rs::Item as Priced.price",
+            "lib.rs::Priced.price",
+            EdgeKind.IMPLEMENTS,
+            "lib.rs",
+        ),
+    ))
