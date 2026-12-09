@@ -56,7 +56,8 @@ def diagram() -> str:
             for module in modules
             if _node(module) != CORE
             for imported in graph.find_modules_directly_imported_by(module)
-            if imported in modules and _node(imported) != _node(module)
+            if imported in modules
+            and _node(imported) not in {_node(module), CORE}
         )
     )
     return "\n".join((
@@ -64,7 +65,6 @@ def diagram() -> str:
         "flowchart TD",
         f"  {_node(f'{PACKAGE}.__main__')}([__main__])",
         *tiers,
-        f"  {CORE}[[{CORE}]]",
         *edges,
         "```",
     ))
