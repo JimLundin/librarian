@@ -60,12 +60,12 @@ class Librarian:
         return self.repository.relative(path) or str(path)
 
     def _rebuild(self) -> bool:
-        return self.index.rebuild(
-            self.repository.root,
-            FrozenOrderedDict(
-                () if self.indexers is None else ((INDEXER_ENV, self.indexers),)
-            ),
-        )
+        match self.indexers:
+            case None:
+                pinned = FrozenOrderedDict[str, str]()
+            case indexers:
+                pinned = FrozenOrderedDict[str, str](((INDEXER_ENV, indexers),))
+        return self.index.rebuild(self.repository.root, pinned)
 
     def _first_index(self) -> None:
         if self.index.built() is None and self._plan_index().commands:
