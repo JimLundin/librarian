@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, final
+from typing import Final, NewType, final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -21,6 +21,9 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.graph import FileImport
+
+Suffix = NewType("Suffix", str)
+Prefix = NewType("Prefix", str)
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
 PACKAGE_INIT: Final = Segment("__init__.py")
@@ -55,6 +58,27 @@ class OfRole:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Named:
+    of: Selection
+    name: Segment
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Suffixed:
+    of: Selection
+    suffix: Suffix
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Prefixed:
+    of: Selection
+    prefix: Prefix
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Imports:
     of: Selection
     within: Selection
@@ -81,7 +105,17 @@ class Minus:
 
 
 type Selection = (
-    Under | Exactly | OfLanguage | OfRole | Imports | ImportedBy | Union | Minus
+    Under
+    | Exactly
+    | OfLanguage
+    | OfRole
+    | Named
+    | Suffixed
+    | Prefixed
+    | Imports
+    | ImportedBy
+    | Union
+    | Minus
 )
 
 
@@ -219,12 +253,28 @@ def _leaf(selection: Under | Exactly) -> FrozenOrderedSet[File]:
             return FrozenOrderedSet((selection.file,))
 
 
-def _kept(selection: OfLanguage | OfRole, file: File) -> bool:
+def _named(selection: Named | Suffixed | Prefixed, name: Segment) -> bool:
     match selection:
-        case OfLanguage(language=language):
-            return file.language is language
+        case Named(name=wanted):
+            return name == wanted
+        case Suffixed(suffix=suffix):
+            return name.endswith(suffix)
         case _:
-            return file.role is selection.role
+            return name.startswith(selection.prefix)
+
+
+def _kept(
+    selection: OfLanguage | OfRole | Named | Suffixed | Prefixed, file: File
+) -> bool:
+    match (selection, file.path.parts):
+        case (OfLanguage(language=language), _):
+            return file.language is language
+        case (OfRole(role=role), _):
+            return file.role is role
+        case (Named() | Suffixed() | Prefixed() as named, [*_, name]):
+            return _named(named, name)
+        case _:
+            return False
 
 
 def _links(
@@ -241,7 +291,7 @@ def _select(selection: Selection, graph: ImportGraph) -> FrozenOrderedSet[File]:
     match selection:
         case Under() | Exactly():
             return _leaf(selection)
-        case OfLanguage() | OfRole():
+        case OfLanguage() | OfRole() | Named() | Suffixed() | Prefixed():
             return FrozenOrderedSet(
                 file
                 for file in _select(selection.of, graph)

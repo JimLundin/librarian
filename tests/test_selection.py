@@ -1,9 +1,10 @@
+from itertools import islice
 from typing import Final
 lazy from collections.abc import Sequence
 
 from hypothesis import given
 from hypothesis import strategies as st
-from ordered.types import FrozenList
+from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.graph import FileImport
 from librarian.core.selection import (
@@ -12,9 +13,14 @@ from librarian.core.selection import (
     ImportGraph,
     Imports,
     Minus,
+    Named,
     OfLanguage,
     OfRole,
+    Prefix,
+    Prefixed,
     Selection,
+    Suffix,
+    Suffixed,
     Under,
     Union,
     import_graph,
@@ -27,6 +33,7 @@ from librarian.core.tree import (
     FileTree,
     Language,
     Role,
+    Segment,
     file_tree,
 )
 from tests.support import repo_path, tracked_directory, tracked_file
@@ -173,11 +180,72 @@ def test_a_file_outside_the_tree_is_not_selected() -> None:
     assert _selected(_exactly("src/a.py"), tree=tree) == FrozenList()
 
 
+NAME_TREE: Final = file_tree(
+    FrozenList(
+        repo_path(text)
+        for text in (
+            "LICENSE",
+            "LICENSE.md",
+            "conftest.py",
+            "icons.svg/readme.md",
+            "icons/logo.svg",
+            "LICENSES/mit.txt",
+            "docs/conftest.py/notes.txt",
+            "pkg/conftest.py",
+        )
+    )
+)
+
+
+def _named_files(selection: Selection) -> FrozenList[str]:
+    return FrozenList(
+        str(file.path)
+        for file in select(selection, NAME_TREE, import_graph((), NAME_TREE))
+    )
+
+
+def test_named_keeps_files_with_exactly_that_name() -> None:
+    assert _named_files(
+        Named(Under(NAME_TREE.root), Segment("conftest.py"))
+    ) == FrozenList(("conftest.py", "pkg/conftest.py"))
+
+
+def test_suffixed_keeps_files_whose_name_ends_in_the_suffix() -> None:
+    assert _named_files(
+        Suffixed(Under(NAME_TREE.root), Suffix(".svg"))
+    ) == FrozenList(("icons/logo.svg",))
+
+
+def test_prefixed_keeps_files_whose_name_starts_with_the_prefix() -> None:
+    assert _named_files(
+        Prefixed(Under(NAME_TREE.root), Prefix("LICENSE"))
+    ) == FrozenList(("LICENSE", "LICENSE.md"))
+
+
+def test_name_filters_stay_inside_their_selection() -> None:
+    assert _named_files(
+        Named(
+            Under(tracked_directory(NAME_TREE, "pkg")), Segment("conftest.py")
+        )
+    ) == FrozenList(("pkg/conftest.py",))
+
+
 def _nodes(tree: FileTree) -> tuple[Sequence[Directory], Sequence[File]]:
     nodes = FrozenList(tree.nodes.values())
     return (
         FrozenList(node for node in nodes if isinstance(node, Directory)),
         FrozenList(node for node in nodes if isinstance(node, File)),
+    )
+
+
+SUFFIXES: Final = FrozenList((Suffix(".py"), Suffix(".rs"), Suffix(".md")))
+PREFIXES: Final = FrozenList((Prefix("test_"), Prefix("README"), Prefix("a")))
+
+
+def _names() -> FrozenList[Segment]:
+    _, files = _nodes(TREE)
+    return FrozenList(
+        name for file in files for name in islice(reversed(file.path.parts), 1)
     )
 
 
@@ -195,6 +263,9 @@ def _branches(
     return st.one_of(
         st.builds(OfLanguage, parts, st.sampled_from(Language)),
         st.builds(OfRole, parts, st.sampled_from(Role)),
+        st.builds(Named, parts, st.sampled_from(_names())),
+        st.builds(Suffixed, parts, st.sampled_from(SUFFIXES)),
+        st.builds(Prefixed, parts, st.sampled_from(PREFIXES)),
         st.builds(Imports, parts, parts),
         st.builds(ImportedBy, parts, parts),
         st.builds(Union, st.lists(parts, max_size=3).map(FrozenList)),
@@ -208,6 +279,15 @@ SELECTIONS: Final = st.recursive(_leaves(), _branches, max_leaves=6)
 @given(SELECTIONS)
 def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
     assert _selected(Minus(selection, selection)) == FrozenList()
+
+
+@given(SELECTIONS, st.sampled_from(_names()))
+def test_named_is_a_subset_of_what_it_filters(
+    selection: Selection, name: Segment
+) -> None:
+    assert FrozenOrderedSet(
+        _selected(Named(selection, name))
+    ) <= FrozenOrderedSet(_selected(selection))
 
 
 @given(SELECTIONS, SELECTIONS)
