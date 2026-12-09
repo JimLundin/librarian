@@ -62,6 +62,13 @@ forbidden_modules = ["librarian.shell.front"]
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "operations reach the effects only through stores"
+type = "forbidden"
+source_modules = ["librarian.shell.operations"]
+forbidden_modules = ["librarian.shell.effects"]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "stores and effects never call operations"
 type = "forbidden"
 source_modules = ["librarian.shell.store", "librarian.shell.effects"]

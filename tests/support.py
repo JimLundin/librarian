@@ -4,10 +4,10 @@ lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedSet
+from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
 from librarian.core.writes import WRITE, WriteRequest
-from librarian.shell.effects import process
 from librarian.shell.operations import Librarian
 from tests.scip_fixtures import CALLER, billing_index
 lazy from librarian.core.check import Decision
@@ -46,8 +46,23 @@ class FakeClock:
         return self.now
 
 
-def git(root: Path, *arguments: str) -> None:
-    process.stream("git", *arguments, cwd=root)
+def init(root: Path) -> None:
+    _ = init_repository(root)
+
+
+def stage(root: Path, *paths: str) -> None:
+    index = Repository(root).index
+    index.add_all(list(paths))
+    index.write()
+
+
+def commit(root: Path, message: str) -> None:
+    repository = Repository(root)
+    author = Signature("t", "t@example.com")
+    parents = [] if repository.head_is_unborn else [repository.head.target]
+    _ = repository.create_commit(
+        "HEAD", author, author, message, repository.index.write_tree(), parents
+    )
 
 
 def entry[K, V](mapping: Mapping[K, V], key: K) -> V:
@@ -71,13 +86,13 @@ def dependencies(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
 def edit(
     found: Librarian, agent: str, path: str, old: bytes, new: bytes
 ) -> Decision:
-    target = found.git.root / path
+    target = found.repository.root / path
     _ = target.write_bytes(old)
     decision = found.check_write(
         WriteRequest(
             WRITE,
             target,
-            str(found.git.root),
+            str(found.repository.root),
             agent,
             {"file_path": str(target), "content": new.decode()},
         )
@@ -103,9 +118,10 @@ def index_of(repo: Path) -> IndexFiles:
 
 
 def write_index(repo: Path, data: bytes) -> None:
-    index = index_of(repo)
+    found = librarian_at(repo)
+    index = found.index
     _ = index.path.write_bytes(data)
-    _ = index.write_meta(repo, None)
+    _ = index.write_meta(None, found.repository.contents(index.indexed_paths()))
 
 
 TESTS: Final = """\
@@ -125,7 +141,7 @@ def make_repo(repo: Path, *, with_index: bool = True) -> Path:
     _ = (repo / "caller.py").write_text(CALLER)
     (repo / "tests").mkdir()
     _ = (repo / "tests/test_billing.py").write_text(TESTS)
-    git(repo, "add", ".")
+    stage(repo)
     if with_index:
         write_index(repo, billing_index())
     return repo

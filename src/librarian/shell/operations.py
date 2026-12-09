@@ -1,12 +1,9 @@
-import shutil
-import sys
 from dataclasses import dataclass
-from functools import partial
 from typing import TYPE_CHECKING, Final, final
 lazy from collections.abc import Mapping, Sequence
-lazy from pathlib import Path
+lazy from pathlib import Path, PurePath
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import AUTO_INTENT, Decision, decide, needed
 from librarian.core.diff import Change, diff_source
@@ -17,18 +14,15 @@ from librarian.core.graph import (
     affected_tests,
     reads_to_claim,
 )
-from librarian.core.indexers import Tool, configured, given, plan, stale
+from librarian.core.indexers import configured, given, plan, stale
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.symbols import Symbol, extract
-from librarian.core.sync import Refresh
+from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.writes import WriteRequest, new_content
-from librarian.shell.effects import process
-from librarian.shell.effects.database import locate
-from librarian.shell.effects.files import read_optional, relpath
-from librarian.shell.effects.git import Git
 from librarian.shell.store.graph import GraphStore
-from librarian.shell.store.index import IndexFiles
+from librarian.shell.store.index import IndexFiles, available
 from librarian.shell.store.leases import LeaseStore
+from librarian.shell.store.repository import RepositoryStore
 lazy from librarian.core.indexers import Indexer, IndexPlan
 lazy from librarian.core.scip import IndexMeta
 
@@ -38,6 +32,7 @@ if TYPE_CHECKING:
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
+TSCONFIG: Final = "tsconfig.json"
 NO_INDEXER: Final = "no SCIP indexer available; librarian fetches them with npx (Node) for Python and TypeScript and rustup for Rust"
 
 
@@ -59,7 +54,7 @@ class Indexed:
 @final
 @dataclass(frozen=True, slots=True)
 class Librarian:
-    git: Git
+    repository: RepositoryStore
     leases: LeaseStore
     graph: GraphStore
     index: IndexFiles
@@ -69,31 +64,34 @@ class Librarian:
     def at(
         cls, start: Path, environment: Mapping[str, str]
     ) -> Librarian | None:
-        match Git.at(start):
+        match RepositoryStore.at(start):
             case None:
                 return None
-            case git:
-                path = locate(git.shared_dir(), environment.get(DB_ENV))
+            case repository:
+                path = repository.database(environment.get(DB_ENV))
                 return cls(
-                    git,
+                    repository,
                     LeaseStore(path),
                     GraphStore.open(path),
                     IndexFiles.beside(path, environment.get(INDEX_ENV)),
                     environment.get(INDEXER_ENV),
                 )
 
-    def relative(self, path: Path) -> str:
-        return relpath(self.git.root, path) or str(path)
+    def relative(self, path: PurePath) -> str:
+        return self.repository.relative(path) or str(path)
 
     def refresh(self) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
             self.graph.load_index(stamp, self.index.contents())
-        files = self.graph.sync(
-            self.git.root, self.git.tracked_files(untracked=True)
+        repository = self.repository
+        present = repository.stats(
+            graphed(repository.tracked_files(untracked=True))
         )
-        return Refresh(files, reindexed)
+        stale = self.graph.stale(present)
+        read = read_files(stale, repository.contents(FrozenList(stale)))
+        return Refresh(self.graph.store(present, read), reindexed)
 
     def _current(self) -> GraphStore:
         _ = self.refresh()
@@ -103,22 +101,24 @@ class Librarian:
         return self._current().stats()
 
     def symbols(self, path: str) -> FrozenList[Symbol]:
-        return FrozenList(
-            extract(path, (self.git.root / path).read_bytes()).values()
-        )
+        match self.repository.read(path):
+            case None:
+                return FrozenList()
+            case data:
+                return FrozenList(extract(path, data).values())
 
     def diff(self, path: str, revision: str = "HEAD") -> FrozenList[Change]:
         return diff_source(
             path,
-            self.git.read_revision(path, revision),
-            read_optional(self.git.root / path),
+            self.repository.read_revision(path, revision),
+            self.repository.read(path),
         )
 
     def claim(
         self, agent: str, requests: Sequence[Request], intent: str
     ) -> ClaimResult:
         return self.leases.claim(
-            agent, requests, intent, self.git.head_commit()
+            agent, requests, intent, self.repository.head_commit()
         )
 
     def renew(self, agent: str) -> int:
@@ -178,7 +178,7 @@ class Librarian:
         )
 
     def _check_edit(self, request: WriteRequest, path: str) -> Decision | None:
-        current = read_optional(self.git.root / path)
+        current = self.repository.read(path)
         match new_content(request.tool, request.tool_input, current):
             case None:
                 return None
@@ -188,7 +188,7 @@ class Librarian:
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
-        match relpath(self.git.root, request.target):
+        match self.repository.relative(request.target):
             case None:
                 return None
             case path:
@@ -199,12 +199,14 @@ class Librarian:
             change
             for path in paths
             for change in diff_source(
-                path, self.git.read_revision(path), self.git.read_staged(path)
+                path,
+                self.repository.read_revision(path),
+                self.repository.read_staged(path),
             )
         )
 
     def gate(self, agent: str, *, notify: bool) -> Decision:
-        paths = self.git.staged_paths()
+        paths = self.repository.staged_paths()
         changes = self._staged_changes(paths)
         decision = self._check(agent, changes)
         _ = self._notify(agent, changes if decision.allowed and notify else ())
@@ -212,21 +214,9 @@ class Librarian:
         return decision
 
     def _reindex(self, staged: Sequence[str]) -> bool:
-        root = self.git.root
         return stale(
-            self.index.built(), self.git.head_commit(), staged
-        ) and self.index.start(
-            partial(
-                process.detach,
-                sys.executable,
-                "-m",
-                "librarian",
-                "--repo",
-                str(root),
-                "index",
-                log=self.index.log_path,
-            )
-        )
+            self.index.built(), self.repository.head_commit(), staged
+        ) and self.index.rebuild(self.repository.root)
 
     def _notify_one(self, author: str, change: Change) -> int:
         uses = self.graph.edges_to(change.symbol_id, CONTRACT_KINDS)
@@ -244,14 +234,22 @@ class Librarian:
         if self.indexers:
             return given(configured(self.indexers))
         return plan(
-            self.git.tracked_files(),
-            FrozenOrderedSet(tool for tool in Tool if shutil.which(tool)),
-            has_tsconfig=(self.git.root / "tsconfig.json").exists(),
+            self.repository.tracked_files(),
+            available(),
+            has_tsconfig=self.repository.has(TSCONFIG),
+        )
+
+    def _record_index(self) -> IndexMeta:
+        return self.index.write_meta(
+            self.repository.head_commit(),
+            self.repository.contents(self.index.indexed_paths()),
         )
 
     def build_index(self, commands: Sequence[str] = ()) -> Indexed:
         chosen = given(commands) if commands else self._plan_index()
         if not chosen.commands:
             raise NoIndexerError
-        meta = self.index.build(self.git.root, chosen, self.git.head_commit)
+        meta = self.index.build(
+            self.repository.root, chosen, self._record_index
+        )
         return Indexed(meta, self.stats(), self.index.path, chosen.missing)

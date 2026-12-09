@@ -9,7 +9,14 @@ from ordered.types import FrozenOrderedDict
 from librarian.core.leases import Mode
 from librarian.core.writes import ALLOWED, BLOCKED
 from librarian.shell.front import hook
-from tests.support import BILLING, dependents, edit, git, librarian_at, requests
+from tests.support import (
+    BILLING,
+    dependents,
+    edit,
+    librarian_at,
+    requests,
+    stage,
+)
 lazy from librarian.shell.operations import Librarian
 lazy from librarian.shell.store.leases import LeaseStore
 
@@ -63,7 +70,7 @@ def test_contract_change_notifies_dependent_holders(repo: Path) -> None:
     )
     _ = found.claim("b", requests(Mode.BODY, "billing.py::Invoice.amount"), "")
     _ = (repo / P).write_bytes(SIG_EDIT)
-    git(repo, "add", P)
+    stage(repo, P)
     assert found.gate("a", notify=True).allowed
     (notice,) = found.notices("b")
     assert "changed the signature of billing.py::total" in notice.message
@@ -105,7 +112,7 @@ def test_hook_ignores_malformed_payloads() -> None:
 
 def test_gate_checks_staged_changes(repo: Path) -> None:
     _ = (repo / P).write_bytes(SIG_EDIT)
-    git(repo, "add", P)
+    stage(repo, P)
     found = librarian_at(repo)
     _ = found.claim(
         "reader", requests(Mode.READ, "billing.py::total"), "uses total()"

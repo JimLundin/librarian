@@ -4,7 +4,9 @@ lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.languages import spec_for
 from librarian.core.names import references
+from librarian.core.scip import content_hash
 from librarian.core.symbols import Symbol, extract
 
 
@@ -65,6 +67,20 @@ class SyncReport:
 class Refresh:
     files: SyncReport
     reindexed: bool
+
+
+def graphed(paths: Sequence[str]) -> FrozenList[str]:
+    return FrozenList(path for path in paths if spec_for(path) is not None)
+
+
+def read_files(
+    stale: Mapping[str, FileStat], contents: Mapping[str, bytes]
+) -> FrozenList[ReadFile]:
+    return FrozenList(
+        ReadFile(path, content_hash(data), stat, data)
+        for path, stat in stale.items()
+        if (data := contents.get(path)) is not None
+    )
 
 
 def removed(

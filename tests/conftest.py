@@ -3,12 +3,12 @@ lazy from pathlib import Path
 import pytest
 from hypothesis import settings
 
-from librarian.shell.effects.git import Git
 from librarian.shell.operations import Librarian
 from librarian.shell.store.graph import GraphStore
 from librarian.shell.store.index import IndexFiles
 from librarian.shell.store.leases import LeaseStore
-from tests.support import BILLING, FakeClock, git
+from librarian.shell.store.repository import RepositoryStore
+from tests.support import BILLING, FakeClock, commit, init, stage
 
 settings.register_profile("fast", max_examples=10)
 settings.register_profile("full", max_examples=1000)
@@ -29,8 +29,8 @@ def store(tmp_path: Path, clock: FakeClock) -> LeaseStore:
 
 @pytest.fixture
 def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
-    git(tmp_path, "init", "-q")
-    found = Git.at(tmp_path)
+    init(tmp_path)
+    found = RepositoryStore.at(tmp_path)
     assert found is not None
     return Librarian(
         found,
@@ -44,10 +44,8 @@ def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
 def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    git(root, "init", "-q")
-    git(root, "config", "user.email", "t@example.com")
-    git(root, "config", "user.name", "t")
+    init(root)
     _ = (root / "billing.py").write_text(BILLING)
-    git(root, "add", ".")
-    git(root, "commit", "-qm", "init")
+    stage(root)
+    commit(root, "init")
     return root

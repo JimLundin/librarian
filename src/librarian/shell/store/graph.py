@@ -2,7 +2,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from typing import Final, final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict
@@ -19,18 +19,15 @@ from librarian.core.graph import (
     start_walk,
     step,
 )
-from librarian.core.languages import spec_for
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
-    content_hash,
     exact_symbols,
     indexed_hashes,
     symbol_hashes,
 )
 from librarian.core.symbols import DECLARATIONS, SymbolKind, simple_name
 from librarian.core.sync import (
-    ReadFile,
     StoredFile,
     SyncReport,
     changed,
@@ -47,9 +44,8 @@ from librarian.shell.effects.database import (
     one,
     transaction,
 )
-from librarian.shell.effects.files import stat_optional
 lazy from librarian.core.edges import EdgeKind
-lazy from librarian.core.sync import FileStat
+lazy from librarian.core.sync import FileStat, ReadFile
 
 SCHEMA_VERSION: Final = "3"
 SCHEMA: Final = """
@@ -248,9 +244,13 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     )
 
 
-def _read(root: Path, path: str, stat: FileStat) -> ReadFile:
-    data = (root / path).read_bytes()
-    return ReadFile(path, content_hash(data), stat, data)
+def _stored(db: sqlite3.Connection) -> FrozenOrderedDict[str, StoredFile]:
+    return FrozenOrderedDict(
+        (file.path, file)
+        for file in fetch(
+            db, STORED, "SELECT path, hash, mtime_ns, size FROM graph_files"
+        )
+    )
 
 
 @final
@@ -298,27 +298,18 @@ class GraphStore:
                 ),
             )
 
-    def sync(self, root: Path, paths: Sequence[str]) -> SyncReport:
-        files = FrozenList(path for path in paths if spec_for(path) is not None)
+    def stale(
+        self, present: Mapping[str, FileStat]
+    ) -> FrozenOrderedDict[str, FileStat]:
+        with connect(self.path) as db:
+            return to_read(_stored(db), present)
+
+    def store(
+        self, present: Mapping[str, FileStat], read: Sequence[ReadFile]
+    ) -> SyncReport:
         with transaction(self.path) as db:
-            stored = FrozenOrderedDict(
-                (file.path, file)
-                for file in fetch(
-                    db,
-                    STORED,
-                    "SELECT path, hash, mtime_ns, size FROM graph_files",
-                )
-            )
-            present = FrozenOrderedDict(
-                (path, found)
-                for path in files
-                if (found := stat_optional(root / path)) is not None
-            )
+            stored = _stored(db)
             gone = removed(stored, present)
-            read = FrozenList(
-                _read(root, path, stat)
-                for path, stat in to_read(stored, present).items()
-            )
             fresh = changed(stored, read)
             _forget(db, (*gone, *(file.path for file in fresh)))
             _update_stats(db, touched(stored, read))

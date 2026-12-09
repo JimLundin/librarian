@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from pathlib import PurePath
 from typing import Final, final
 lazy from collections.abc import Sequence
 
@@ -72,7 +73,7 @@ class Tools:
         return name
 
     def _path(self, path: str) -> str:
-        return self.librarian.relative(self.librarian.git.root / path)
+        return self.librarian.relative(PurePath(path))
 
     def claim(
         self,

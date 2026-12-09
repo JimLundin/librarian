@@ -32,31 +32,25 @@ flowchart TD
     shell_store_graph[graph]
     shell_store_index[index]
     shell_store_leases[leases]
+    shell_store_repository[repository]
   end
   subgraph effects
     shell_effects_database[database]
     shell_effects_files[files]
-    shell_effects_git[git]
-    shell_effects_process[process]
   end
   __main__ --> shell_front_cli
-  shell_effects_git --> shell_effects_files
   shell_front_cli --> shell_front_hook
   shell_front_cli --> shell_front_mcp
   shell_front_cli --> shell_operations
   shell_front_hook --> shell_operations
   shell_front_mcp --> shell_operations
-  shell_operations --> shell_effects_database
-  shell_operations --> shell_effects_files
-  shell_operations --> shell_effects_git
-  shell_operations --> shell_effects_process
   shell_operations --> shell_store_graph
   shell_operations --> shell_store_index
   shell_operations --> shell_store_leases
+  shell_operations --> shell_store_repository
   shell_store_graph --> shell_effects_database
-  shell_store_graph --> shell_effects_files
   shell_store_index --> shell_effects_files
-  shell_store_index --> shell_effects_process
   shell_store_leases --> shell_effects_database
+  shell_store_repository --> shell_effects_files
 ```
 <!-- architecture:end -->

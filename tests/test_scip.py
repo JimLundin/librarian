@@ -28,12 +28,13 @@ from tests.scip_fixtures import (
 )
 from tests.support import (
     BILLING,
+    commit,
     dependencies,
     dependents,
     entry,
-    git,
     index_of,
     librarian_at,
+    stage,
     synced,
     write_index,
 )
@@ -74,8 +75,8 @@ def test_decoder_reads_both_range_encodings(*, typed: bool) -> None:
 @pytest.fixture
 def scip_repo(repo: Path) -> Path:
     _ = (repo / "caller.py").write_text(CALLER)
-    git(repo, "add", ".")
-    git(repo, "commit", "-qm", "caller")
+    stage(repo)
+    commit(repo, "caller")
     write_index(repo, billing_index())
     return repo
 
@@ -348,7 +349,7 @@ def test_polyglot_repo_merges_indexes(repo: Path) -> None:
     _ = (repo / "src/report.ts").write_text(
         'import { total } from "./billing";\n\nexport function report(): number {\n  return total(1);\n}\n'
     )
-    git(repo, "add", ".")
+    stage(repo)
     _ = librarian_at(repo).build_index((SCIP_PYTHON, SCIP_TYPESCRIPT))
     graph = synced(repo)
     stats = graph.stats()
@@ -380,7 +381,7 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
     _ = (repo / "src/lib.rs").write_text("pub mod billing;\npub mod report;\n")
     _ = (repo / "src/billing.rs").write_text(RUST_BILLING)
     _ = (repo / "src/report.rs").write_text(RUST_REPORT)
-    git(repo, "add", ".")
+    stage(repo)
     _ = librarian_at(repo).build_index((SCIP_PYTHON, RUST_ANALYZER))
     graph = synced(repo)
     stats = graph.stats()

@@ -1,15 +1,19 @@
 import os
 import shlex
+import shutil
+import subprocess
+import sys
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Callable
+lazy from collections.abc import Callable, Mapping
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import holder
+from librarian.core.indexers import Tool, holder
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -19,12 +23,45 @@ from librarian.core.scip import (
     indexable,
     scip_edges,
 )
-from librarian.shell.effects import process
 from librarian.shell.effects.files import read_optional, stat_optional
 lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
 NPM_CACHE: Final = "npm_config_cache"
+LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+LOG_MODE: Final = 0o644
+
+
+def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
+    _ = subprocess.run(
+        arguments, cwd=cwd, check=True, env={**os.environ, **environment}
+    )
+
+
+def _detach(executable: str, *arguments: str, log: Path) -> int:
+    return os.posix_spawn(
+        executable,
+        (executable, *arguments),
+        os.environ,
+        file_actions=(
+            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+            (os.POSIX_SPAWN_OPEN, 1, str(log), LOG_FLAGS, LOG_MODE),
+            (os.POSIX_SPAWN_DUP2, 1, 2),
+        ),
+        setpgroup=0,
+    )
+
+
+def _alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def available() -> FrozenOrderedSet[Tool]:
+    return FrozenOrderedSet(tool for tool in Tool if shutil.which(tool))
 
 
 @final
@@ -60,7 +97,7 @@ class IndexFiles:
         found = stat_optional(self.meta_path)
         if found is None or not self.path.exists():
             return NO_INDEX
-        return f"{found.mtime_ns}:{found.size}"
+        return f"{found.st_mtime_ns}:{found.st_size}"
 
     def meta(self) -> IndexMeta:
         data = read_optional(self.meta_path)
@@ -84,7 +121,7 @@ class IndexFiles:
             case None:
                 return False
             case pid:
-                return process.alive(pid)
+                return _alive(pid)
 
     def _retake(self) -> bool:
         self.lock_path.unlink(missing_ok=True)
@@ -100,6 +137,20 @@ class IndexFiles:
             _ = self.lock_path.write_text(str(spawn()))
         return locked
 
+    def rebuild(self, root: Path) -> bool:
+        return self.start(
+            partial(
+                _detach,
+                sys.executable,
+                "-m",
+                "librarian",
+                "--repo",
+                str(root),
+                "index",
+                log=self.log_path,
+            )
+        )
+
     def _unlock(self) -> None:
         if holder(read_optional(self.lock_path)) == os.getpid():
             self.lock_path.unlink(missing_ok=True)
@@ -111,19 +162,19 @@ class IndexFiles:
         meta = self.meta()
         return IndexContents(scip_edges(decode_index(data), meta), meta)
 
-    def write_meta(self, root: Path, commit: str | None) -> IndexMeta:
-        sources = FrozenOrderedDict(
-            (path, data)
-            for path in indexable(decode_index(self.path.read_bytes()))
-            if (data := read_optional(root / path)) is not None
-        )
+    def indexed_paths(self) -> FrozenList[str]:
+        return indexable(decode_index(self.path.read_bytes()))
+
+    def write_meta(
+        self, commit: str | None, sources: Mapping[str, bytes]
+    ) -> IndexMeta:
         meta = index_meta(commit, sources)
         _ = self.meta_path.write_bytes(META.dump_json(meta))
         return meta
 
     def _run(self, root: Path, command: str, number: int) -> Path:
         part = self.path.with_name(f"{self.path.name}.part{number}")
-        process.stream(
+        _stream(
             *shlex.split(
                 command.format(
                     project=shlex.quote(root.name),
@@ -136,21 +187,18 @@ class IndexFiles:
         return part
 
     def _prepare(self, root: Path, command: str) -> None:
-        process.stream(
-            *shlex.split(command), cwd=root, environment=self.environment
-        )
+        _stream(*shlex.split(command), cwd=root, environment=self.environment)
 
     def build(
-        self, root: Path, plan: IndexPlan, head: Callable[[], str | None]
+        self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
     ) -> IndexMeta:
         try:
-            return self._build(root, plan, head)
+            self._build(root, plan)
+            return record()
         finally:
             self._unlock()
 
-    def _build(
-        self, root: Path, plan: IndexPlan, head: Callable[[], str | None]
-    ) -> IndexMeta:
+    def _build(self, root: Path, plan: IndexPlan) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         _ = FrozenList(self._prepare(root, command) for command in plan.setup)
         parts = FrozenList(
@@ -161,4 +209,3 @@ class IndexFiles:
         _ = staging.write_bytes(b"".join(part.read_bytes() for part in parts))
         _ = FrozenList(part.unlink() for part in parts)
         _ = staging.replace(self.path)
-        return self.write_meta(root, head())

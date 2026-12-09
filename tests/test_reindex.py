@@ -1,5 +1,4 @@
 import os
-import sys
 from typing import Final
 lazy from pathlib import Path
 
@@ -7,20 +6,14 @@ from ordered.types import FrozenList
 
 from librarian.core.indexers import holder, stale
 from librarian.core.scip import IndexMeta
-from librarian.shell.effects import process
 from librarian.shell.store.index import IndexFiles
 
 BUILT: Final = IndexMeta("abc", FrozenList())
+UNUSED_PID: Final = 2**22 + 1
 
 
 def _files(tmp_path: Path) -> IndexFiles:
     return IndexFiles(tmp_path / "index.scip", tmp_path / "indexers")
-
-
-def _dead_pid(tmp_path: Path) -> int:
-    pid = process.detach(sys.executable, "-c", "", log=tmp_path / "child.log")
-    _ = os.waitpid(pid, 0)
-    return pid
 
 
 def test_no_index_is_never_stale() -> None:
@@ -61,6 +54,6 @@ def test_two_starts_spawn_one_rebuild(tmp_path: Path) -> None:
 
 def test_lock_of_a_finished_rebuild_is_free(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    _ = files.lock_path.write_text(str(_dead_pid(tmp_path)))
+    _ = files.lock_path.write_text(str(UNUSED_PID))
     assert files.start(os.getpid)
     assert files.lock_path.read_text() == str(os.getpid())

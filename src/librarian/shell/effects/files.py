@@ -1,6 +1,5 @@
-from pathlib import Path, PurePath
-
-from librarian.core.sync import FileStat
+lazy from os import stat_result
+lazy from pathlib import Path
 
 
 def read_optional(path: Path) -> bytes | None:
@@ -10,16 +9,8 @@ def read_optional(path: Path) -> bytes | None:
         return None
 
 
-def relpath(root: Path, path: PurePath) -> str | None:
+def stat_optional(path: Path) -> stat_result | None:
     try:
-        return Path(path).resolve().relative_to(root).as_posix()
-    except ValueError:
-        return None
-
-
-def stat_optional(path: Path) -> FileStat | None:
-    try:
-        found = path.stat()
+        return path.stat()
     except OSError:
         return None
-    return FileStat(found.st_mtime_ns, found.st_size)

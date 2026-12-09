@@ -1,8 +1,9 @@
 from dataclasses import dataclass
 from os import fspath
 from pathlib import Path
-from typing import final
-lazy from collections.abc import Iterable
+from typing import Final, final
+lazy from collections.abc import Iterable, Sequence
+lazy from pathlib import PurePath
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import (
@@ -16,7 +17,11 @@ from pygit2 import (
     discover_repository,
 )
 
-from librarian.shell.effects.files import read_optional
+from librarian.core.sync import FileStat
+from librarian.shell.effects.files import read_optional, stat_optional
+
+STATE_DIR: Final = "librarian"
+DATABASE: Final = "leases.db"
 
 
 def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
@@ -29,12 +34,12 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Git:
+class RepositoryStore:
     repository: Repository
     root: Path
 
     @classmethod
-    def at(cls, start: Path) -> Git | None:
+    def at(cls, start: Path) -> RepositoryStore | None:
         match discover_repository(str(start)):
             case str() as found:
                 repository = Repository(found)
@@ -42,12 +47,49 @@ class Git:
             case _:
                 return None
 
-    def shared_dir(self) -> Path:
+    def _shared_dir(self) -> Path:
         git_dir = Path(self.repository.path)
         common = read_optional(git_dir / "commondir")
         return (
             (git_dir / common.decode().strip()).resolve() if common else git_dir
         )
+
+    def database(self, override: str | None) -> Path:
+        path = (
+            Path(override)
+            if override
+            else self._shared_dir() / STATE_DIR / DATABASE
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return path
+
+    def relative(self, path: PurePath) -> str | None:
+        try:
+            return (
+                (self.root / path).resolve().relative_to(self.root).as_posix()
+            )
+        except ValueError:
+            return None
+
+    def read(self, path: str) -> bytes | None:
+        return read_optional(self.root / path)
+
+    def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
+        return FrozenOrderedDict(
+            (path, data)
+            for path in paths
+            if (data := self.read(path)) is not None
+        )
+
+    def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
+        return FrozenOrderedDict(
+            (path, FileStat(found.st_mtime_ns, found.st_size))
+            for path in paths
+            if (found := stat_optional(self.root / path)) is not None
+        )
+
+    def has(self, path: str) -> bool:
+        return (self.root / path).exists()
 
     def read_revision(self, path: str, revision: str = "HEAD") -> bytes | None:
         try:
