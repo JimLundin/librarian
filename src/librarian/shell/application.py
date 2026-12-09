@@ -171,7 +171,9 @@ class Librarian:
         paths = read_paths(
             checkout.tracked_files(), reads.globs, self._closure(reads)
         )
-        return content_key(check, scope, checkout.contents(paths), reads.pins)
+        return content_key(
+            check, scope, checkout.contents(paths), reads.pins, reads.digests
+        )
 
     def _closure(self, reads: KeyReads) -> FrozenList[str]:
         match reads.modules:

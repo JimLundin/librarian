@@ -13,6 +13,10 @@ PINS: Final = FrozenOrderedDict[str, str]((
     ("ruff", "0.17.6"),
     ("pyright", "1.1"),
 ))
+DIGESTS: Final = FrozenOrderedDict[str, str]((
+    ("schema", "1a2b"),
+    ("config", "3c4d"),
+))
 FILES: Final = FrozenOrderedDict[str, bytes]((("a.py", b"a"), ("b.py", b"b")))
 READS: Final = KeyReads(
     FrozenList(("src/**/*.py",)), FrozenList(("lib/helper.py",)), PINS
@@ -89,19 +93,22 @@ def test_glob_order_does_not_change_the_reads() -> None:
     )
 
 
-def test_file_and_pin_order_do_not_change_the_key() -> None:
+def test_file_pin_and_digest_order_do_not_change_the_key() -> None:
     files = FrozenOrderedDict[str, bytes](reversed(FILES.items()))
     pins = FrozenOrderedDict[str, str](reversed(PINS.items()))
-    assert content_key(CHECK, SCOPE, FILES, PINS) == content_key(
-        CHECK, SCOPE, files, pins
+    digests = FrozenOrderedDict[str, str](reversed(DIGESTS.items()))
+    assert content_key(CHECK, SCOPE, FILES, PINS, DIGESTS) == content_key(
+        CHECK, SCOPE, files, pins, digests
     )
 
 
 def test_names_scopes_and_pins_separate_keys() -> None:
     keys = FrozenList((
-        content_key(CHECK, SCOPE, FILES, PINS),
-        content_key("types", SCOPE, FILES, PINS),
-        content_key(CHECK, "tests", FILES, PINS),
-        content_key(CHECK, SCOPE, FILES, FrozenOrderedDict((("ruff", "1"),))),
+        content_key(CHECK, SCOPE, FILES, PINS, DIGESTS),
+        content_key("types", SCOPE, FILES, PINS, DIGESTS),
+        content_key(CHECK, "tests", FILES, PINS, DIGESTS),
+        content_key(
+            CHECK, SCOPE, FILES, FrozenOrderedDict((("ruff", "1"),)), DIGESTS
+        ),
     ))
     assert len(FrozenOrderedSet(keys)) == len(keys)

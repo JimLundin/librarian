@@ -1,6 +1,6 @@
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import final
 lazy from collections.abc import Mapping, Sequence
@@ -15,6 +15,9 @@ class KeyReads:
     modules: FrozenList[str]
     pins: FrozenOrderedDict[str, str]
     tests_that_reach: bool = False
+    digests: FrozenOrderedDict[str, str] = field(
+        default_factory=FrozenOrderedDict[str, str]
+    )
 
 
 def _matches(path: str, globs: Sequence[str]) -> bool:
@@ -32,12 +35,17 @@ def read_paths(
 
 
 def content_key(
-    check: str, scope: str, files: Mapping[str, bytes], pins: Mapping[str, str]
+    check: str,
+    scope: str,
+    files: Mapping[str, bytes],
+    pins: Mapping[str, str],
+    digests: Mapping[str, str],
 ) -> str:
     document = {
         "check": check,
         "scope": scope,
         "pins": sorted(pins.items()),
+        "digests": sorted(digests.items()),
         "files": sorted(
             (path, hashlib.sha256(data).hexdigest())
             for path, data in files.items()

@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import final
 lazy from pathlib import Path
 
@@ -16,6 +16,9 @@ class Reads:
     modules: FrozenList[str]
     tests_that_reach: bool
     pins: FrozenOrderedDict[str, str]
+    digests: FrozenOrderedDict[str, str] = field(
+        default_factory=FrozenOrderedDict[str, str]
+    )
 
 
 @final
@@ -41,5 +44,6 @@ class Keys:
                 reads.modules,
                 reads.pins,
                 tests_that_reach=reads.tests_that_reach,
+                digests=reads.digests,
             ),
         )

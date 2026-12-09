@@ -75,3 +75,20 @@ def test_many_keys_refresh_the_graph_once(tmp_path: Path) -> None:
     for _ in range(3):
         _ = keys.key(CHECK, SCOPE, reads)
     assert librarian_at(root).refresh().files.parsed == 1
+
+
+def _digested(digest: str) -> Reads:
+    return Reads(
+        FrozenList(("a.py",)),
+        FrozenList(),
+        tests_that_reach=False,
+        pins=PINS,
+        digests=FrozenOrderedDict[str, str]((("schema", digest),)),
+    )
+
+
+def test_a_digest_changes_the_key(tmp_path: Path) -> None:
+    keys = _keys(_repo(tmp_path / "repo"))
+    first = keys.key(CHECK, SCOPE, _digested("1a2b"))
+    assert keys.key(CHECK, SCOPE, _digested("1a2b")) == first
+    assert keys.key(CHECK, SCOPE, _digested("3c4d")) != first
