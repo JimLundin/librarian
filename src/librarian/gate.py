@@ -20,11 +20,15 @@ from .repo import db_path, read_head, read_staged, staged_paths
 def staged_changes(root: Path) -> list[Change]:
     changes: list[Change] = []
     for rel in staged_paths(root):
-        changes += diff_source(rel, read_head(root, rel), read_staged(root, rel))
+        changes += diff_source(
+            rel, read_head(root, rel), read_staged(root, rel)
+        )
     return changes
 
 
-def run(root: Path, agent: str, notify: bool = True, stderr: IO[str] = sys.stderr) -> int:
+def run(
+    root: Path, agent: str, notify: bool = True, stderr: IO[str] = sys.stderr
+) -> int:
     changes = staged_changes(root)
     if not changes:
         return 0

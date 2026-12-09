@@ -26,23 +26,39 @@ def notify_contract_changes(
 ) -> int:
     """Post a notice to every other agent holding a lease on the changed symbol
     or on code that depends on its contract. Returns notices posted."""
-    contract = [c for c in changes if c.kind in (ChangeKind.SIGNATURE, ChangeKind.REMOVED)]
+    contract = [
+        c
+        for c in changes
+        if c.kind in (ChangeKind.SIGNATURE, ChangeKind.REMOVED)
+    ]
     if not contract:
         return 0
     graph = graph or load_graph(root)
     posted = 0
     for change in contract:
         # Imports alone don't break on a signature change; calls, types, fields and impls do.
-        uses = [e for e in graph.edges_to(change.symbol_id) if e.kind in CONTRACT_KINDS]
+        uses = [
+            e
+            for e in graph.edges_to(change.symbol_id)
+            if e.kind in CONTRACT_KINDS
+        ]
         how: dict[str, set[str]] = {}
         for e in uses:
             how.setdefault(e.src, set()).add(PHRASES[e.kind])
-        verb = "removed" if change.kind is ChangeKind.REMOVED else "changed the signature of"
+        verb = (
+            "removed"
+            if change.kind is ChangeKind.REMOVED
+            else "changed the signature of"
+        )
         recipients: dict[str, list[str]] = {}
         for sid in [change.symbol_id, *sorted(how)]:
             for lease in store.who_owns(sid):
                 if lease.agent != author:
-                    detail = f"{sid} ({', '.join(sorted(how[sid]))})" if sid in how else f"{sid} (you hold it)"
+                    detail = (
+                        f"{sid} ({', '.join(sorted(how[sid]))})"
+                        if sid in how
+                        else f"{sid} (you hold it)"
+                    )
                     recipients.setdefault(lease.agent, [])
                     if detail not in recipients[lease.agent]:
                         recipients[lease.agent].append(detail)

@@ -46,30 +46,48 @@ def check_changes(
     intent: str = AUTO_INTENT,
 ) -> Decision:
     needs = list(dict.fromkeys(n for c in changes for n in required(c)))
-    missing = [(sid, mode) for sid, mode in needs if not store.holds(agent, sid, mode)]
+    missing = [
+        (sid, mode) for sid, mode in needs if not store.holds(agent, sid, mode)
+    ]
     if not missing:
         return Decision(True, changes)
 
     if not auto_claim:
         lines = "\n".join(f"  - {mode.value} on {sid}" for sid, mode in missing)
-        return Decision(False, changes, message=f"Librarian: you hold no lease for:\n{lines}")
+        return Decision(
+            False,
+            changes,
+            message=f"Librarian: you hold no lease for:\n{lines}",
+        )
 
     result = store.claim(agent, missing, intent=intent)
     if result.ok:
         return Decision(True, changes, auto_claimed=result.granted)
     if result.error:
         return Decision(False, changes, message=f"Librarian: {result.error}")
-    return Decision(False, changes, conflicts=result.conflicts, message=format_conflicts(result.conflicts))
+    return Decision(
+        False,
+        changes,
+        conflicts=result.conflicts,
+        message=format_conflicts(result.conflicts),
+    )
 
 
 def check_write(
-    store: LeaseStore, agent: str, path: str, old: bytes | None, new: bytes | None, **kwargs
+    store: LeaseStore,
+    agent: str,
+    path: str,
+    old: bytes | None,
+    new: bytes | None,
+    **kwargs,
 ) -> Decision:
     return check_changes(store, agent, diff_source(path, old, new), **kwargs)
 
 
 def format_conflicts(conflicts: list[Conflict]) -> str:
-    lines = ["Librarian blocked this edit: another agent holds part of what you changed."]
+    lines = [
+        "Librarian blocked this edit: another agent holds part of what you changed."
+    ]
     lines += [f"  - {c}" for c in conflicts]
     lines.append(
         "Options: leave these symbols alone and do the rest of your task, "

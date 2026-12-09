@@ -44,7 +44,11 @@ class Symbol:
 
     def contains(self, line: int, col: int) -> bool:
         """``line`` is 1-based, ``col`` 0-based (tree-sitter and SCIP columns)."""
-        return (self.start_line, self.start_col) <= (line, col) <= (self.end_line, self.end_col)
+        return (
+            (self.start_line, self.start_col)
+            <= (line, col)
+            <= (self.end_line, self.end_col)
+        )
 
     @property
     def name(self) -> str:
@@ -75,7 +79,9 @@ DECL_KINDS = ("function", "class", "contract")
 @dataclass(frozen=True)
 class _Decl:
     name: str  # symbol name, relative to the enclosing prefix
-    child_prefix: str  # prefix for nested symbols (differs for Rust impl blocks)
+    child_prefix: (
+        str  # prefix for nested symbols (differs for Rust impl blocks)
+    )
     kind: str  # function | class | contract
     node: Node
     body: Node | None
@@ -88,20 +94,48 @@ def extract(path: str, source: bytes) -> dict[str, Symbol]:
     lines = source.count(b"\n") + 1
     if spec is None:
         sid = symbol_id(path, WHOLE_FILE)
-        return {sid: Symbol(sid, path, WHOLE_FILE, "file", module_id(path), 1, lines, "", _hash(source))}
+        return {
+            sid: Symbol(
+                sid,
+                path,
+                WHOLE_FILE,
+                "file",
+                module_id(path),
+                1,
+                lines,
+                "",
+                _hash(source),
+            )
+        }
 
     tree = parser_for(spec).parse(source)
     out: dict[str, Symbol] = {}
-    loose = _walk(tree.root_node.children, spec, path, "", module_id(path), source, out)
+    loose = _walk(
+        tree.root_node.children, spec, path, "", module_id(path), source, out
+    )
     sid = symbol_id(path, TOPLEVEL)
-    out[sid] = Symbol(sid, path, TOPLEVEL, "toplevel", module_id(path), 1, lines, "", _hash(b"\n".join(loose)))
+    out[sid] = Symbol(
+        sid,
+        path,
+        TOPLEVEL,
+        "toplevel",
+        module_id(path),
+        1,
+        lines,
+        "",
+        _hash(b"\n".join(loose)),
+    )
     return out
 
 
 def innermost(symbols: "list[Symbol]", line: int, col: int) -> "Symbol | None":
     """The smallest symbol containing a position (1-based line, 0-based col)."""
     containing = [s for s in symbols if s.contains(line, col)]
-    return min(containing, key=lambda s: (s.end_line - s.start_line, s.end_col - s.start_col), default=None)
+    return min(
+        containing,
+        key=lambda s: (s.end_line - s.start_line, s.end_col - s.start_col),
+        default=None,
+    )
 
 
 def import_lines(path: str, source: bytes) -> set[int]:
@@ -112,7 +146,10 @@ def import_lines(path: str, source: bytes) -> set[int]:
     out: set[int] = set()
     for child in parser_for(spec).parse(source).root_node.children:
         node = child
-        if child.type in spec.wrapper_fields and child.type not in spec.import_types:
+        if (
+            child.type in spec.wrapper_fields
+            and child.type not in spec.import_types
+        ):
             continue
         if node.type in spec.import_types:
             out.update(range(node.start_point[0] + 1, node.end_point[0] + 2))
@@ -123,7 +160,9 @@ def _text(source: bytes, node: Node) -> bytes:
     return source[node.start_byte : node.end_byte]
 
 
-def _declarations(child: Node, spec: LanguageSpec, source: bytes) -> list[_Decl]:
+def _declarations(
+    child: Node, spec: LanguageSpec, source: bytes
+) -> list[_Decl]:
     """The declarations a top-level child of a scope introduces (usually 0 or 1)."""
     defn = child
     if child.type in spec.wrapper_fields:
@@ -131,14 +170,21 @@ def _declarations(child: Node, spec: LanguageSpec, source: bytes) -> list[_Decl]
         inner = (
             child.child_by_field_name(fld)
             if fld
-            else (child.named_children[0] if child.named_child_count == 1 else None)
+            else (
+                child.named_children[0]
+                if child.named_child_count == 1
+                else None
+            )
         )
         defn = inner or child
 
     kind = (
-        "function" if defn.type in spec.function_types
-        else "class" if defn.type in spec.class_types
-        else "contract" if defn.type in spec.contract_types
+        "function"
+        if defn.type in spec.function_types
+        else "class"
+        if defn.type in spec.class_types
+        else "contract"
+        if defn.type in spec.contract_types
         else None
     )
     if kind:
@@ -149,11 +195,22 @@ def _declarations(child: Node, spec: LanguageSpec, source: bytes) -> list[_Decl]
                 return []
             name = _text(source, name_node).decode()
             named = (name, name)
-        return [_Decl(named[0], named[1], kind, defn, defn.child_by_field_name(spec.body_field), name_node)]
+        return [
+            _Decl(
+                named[0],
+                named[1],
+                kind,
+                defn,
+                defn.child_by_field_name(spec.body_field),
+                name_node,
+            )
+        ]
 
     # Functions bound to names: const f = () => {}, class fields holding arrows.
     if defn.type in spec.var_decl_types:
-        declarators = [c for c in defn.named_children if c.type in spec.declarator_types]
+        declarators = [
+            c for c in defn.named_children if c.type in spec.declarator_types
+        ]
     elif defn.type in spec.declarator_types:
         declarators = [defn]
     else:
@@ -162,9 +219,22 @@ def _declarations(child: Node, spec: LanguageSpec, source: bytes) -> list[_Decl]
     for d in declarators:
         value = d.child_by_field_name(spec.value_field)
         name_node = d.child_by_field_name(spec.name_field)
-        if value is not None and name_node is not None and value.type in spec.fn_value_types:
+        if (
+            value is not None
+            and name_node is not None
+            and value.type in spec.fn_value_types
+        ):
             name = _text(source, name_node).decode()
-            out.append(_Decl(name, name, "function", d, value.child_by_field_name(spec.body_field), name_node))
+            out.append(
+                _Decl(
+                    name,
+                    name,
+                    "function",
+                    d,
+                    value.child_by_field_name(spec.body_field),
+                    name_node,
+                )
+            )
     return out
 
 
@@ -179,7 +249,9 @@ def _walk(
 ) -> list[bytes]:
     """Record declarations among ``children``; return the text of everything else."""
     loose: list[bytes] = []
-    lead: list[Node] = []  # attributes / decorators waiting for their declaration
+    lead: list[
+        Node
+    ] = []  # attributes / decorators waiting for their declaration
     for child in children:
         if child.type in spec.leading_types:
             lead.append(child)
@@ -203,8 +275,22 @@ def _walk(
                 if d.kind == "class":
                     # A class's own body is what is NOT a nested declaration: those
                     # are separate symbols, so a method edit is not a class edit.
-                    nested = f"{prefix}.{d.child_prefix}" if prefix else d.child_prefix
-                    body_bytes = b"\n".join(_walk(d.body.children, spec, path, nested, sid, source, out))
+                    nested = (
+                        f"{prefix}.{d.child_prefix}"
+                        if prefix
+                        else d.child_prefix
+                    )
+                    body_bytes = b"\n".join(
+                        _walk(
+                            d.body.children,
+                            spec,
+                            path,
+                            nested,
+                            sid,
+                            source,
+                            out,
+                        )
+                    )
                 else:
                     body_bytes = _text(source, d.body)
             end = child if i == 0 else d.node
@@ -220,8 +306,12 @@ def _walk(
                 body_hash=_hash(body_bytes),
                 start_col=start.start_point[1],
                 end_col=end.end_point[1],
-                name_line=d.name_node.start_point[0] + 1 if d.name_node is not None else 0,
-                name_col=d.name_node.start_point[1] if d.name_node is not None else 0,
+                name_line=d.name_node.start_point[0] + 1
+                if d.name_node is not None
+                else 0,
+                name_col=d.name_node.start_point[1]
+                if d.name_node is not None
+                else 0,
             )
     loose += [_text(source, n) for n in lead]
     return loose

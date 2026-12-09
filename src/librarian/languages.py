@@ -77,7 +77,11 @@ PYTHON = LanguageSpec(
     wrapper_fields={"decorated_definition": "definition"},
     call_fields={"call": "function"},
     member_fields={"attribute": "attribute"},
-    import_types=frozenset({"import_statement", "import_from_statement", "future_import_statement"}),
+    import_types=frozenset({
+        "import_statement",
+        "import_from_statement",
+        "future_import_statement",
+    }),
 )
 
 # ---------------------------------------------------------------------------
@@ -102,24 +106,58 @@ TYPESCRIPT = LanguageSpec(
     extensions=(".ts", ".mts", ".cts"),
     loader=_typescript,
     function_types=frozenset({
-        "function_declaration", "generator_function_declaration", "function_signature",
-        "method_definition", "abstract_method_signature",
+        "function_declaration",
+        "generator_function_declaration",
+        "function_signature",
+        "method_definition",
+        "abstract_method_signature",
     }),
-    class_types=frozenset({"class_declaration", "abstract_class_declaration", "internal_module"}),
-    contract_types=frozenset({"interface_declaration", "type_alias_declaration", "enum_declaration"}),
-    wrapper_fields={"export_statement": "declaration", "expression_statement": None},
+    class_types=frozenset({
+        "class_declaration",
+        "abstract_class_declaration",
+        "internal_module",
+    }),
+    contract_types=frozenset({
+        "interface_declaration",
+        "type_alias_declaration",
+        "enum_declaration",
+    }),
+    wrapper_fields={
+        "export_statement": "declaration",
+        "expression_statement": None,
+    },
     leading_types=frozenset({"decorator"}),
     var_decl_types=frozenset({"lexical_declaration", "variable_declaration"}),
-    declarator_types=frozenset({"variable_declarator", "public_field_definition"}),
-    fn_value_types=frozenset({"arrow_function", "function_expression", "function", "generator_function"}),
-    call_fields={"call_expression": "function", "new_expression": "constructor"},
+    declarator_types=frozenset({
+        "variable_declarator",
+        "public_field_definition",
+    }),
+    fn_value_types=frozenset({
+        "arrow_function",
+        "function_expression",
+        "function",
+        "generator_function",
+    }),
+    call_fields={
+        "call_expression": "function",
+        "new_expression": "constructor",
+    },
     member_fields={"member_expression": "property"},
-    identifier_types=frozenset({"identifier", "property_identifier", "type_identifier"}),
+    identifier_types=frozenset({
+        "identifier",
+        "property_identifier",
+        "type_identifier",
+    }),
     import_types=frozenset({"import_statement"}),
 )
 
 # TSX is a superset that also parses plain JavaScript (and JSX) well.
-TSX = replace(TYPESCRIPT, name="tsx", extensions=(".tsx", ".js", ".jsx", ".mjs", ".cjs"), loader=_tsx)
+TSX = replace(
+    TYPESCRIPT,
+    name="tsx",
+    extensions=(".tsx", ".js", ".jsx", ".mjs", ".cjs"),
+    loader=_tsx,
+)
 
 # ---------------------------------------------------------------------------
 # Rust
@@ -134,8 +172,14 @@ def _rust() -> object:
 
 def _rust_type_name(node: Node | None) -> str:
     """Base name of a type: Vec<T> -> Vec, fmt::Display -> Display, &Foo -> Foo."""
-    while node is not None and node.type in ("generic_type", "scoped_type_identifier", "reference_type"):
-        node = node.child_by_field_name("name" if node.type == "scoped_type_identifier" else "type")
+    while node is not None and node.type in (
+        "generic_type",
+        "scoped_type_identifier",
+        "reference_type",
+    ):
+        node = node.child_by_field_name(
+            "name" if node.type == "scoped_type_identifier" else "type"
+        )
     return node.text.decode() if node is not None else "?"
 
 
@@ -147,7 +191,10 @@ def _rust_namer(node: Node, source: bytes) -> tuple[str, str] | None:
     if trait is None:
         return f"impl {ty}", ty  # methods: Invoice.new
     tr = _rust_type_name(trait)
-    return f"impl {tr} for {ty}", f"{ty} as {tr}"  # methods: Invoice as Display.fmt
+    return (
+        f"impl {tr} for {ty}",
+        f"{ty} as {tr}",
+    )  # methods: Invoice as Display.fmt
 
 
 RUST = LanguageSpec(
@@ -156,11 +203,24 @@ RUST = LanguageSpec(
     loader=_rust,
     function_types=frozenset({"function_item", "function_signature_item"}),
     class_types=frozenset({"impl_item", "trait_item", "mod_item"}),
-    contract_types=frozenset({"struct_item", "enum_item", "union_item", "type_item"}),
+    contract_types=frozenset({
+        "struct_item",
+        "enum_item",
+        "union_item",
+        "type_item",
+    }),
     leading_types=frozenset({"attribute_item"}),
     call_fields={"call_expression": "function", "struct_expression": "name"},
-    member_fields={"field_expression": "field", "scoped_identifier": "name", "generic_function": "function"},
-    identifier_types=frozenset({"identifier", "field_identifier", "type_identifier"}),
+    member_fields={
+        "field_expression": "field",
+        "scoped_identifier": "name",
+        "generic_function": "function",
+    },
+    identifier_types=frozenset({
+        "identifier",
+        "field_identifier",
+        "type_identifier",
+    }),
     import_types=frozenset({"use_declaration", "extern_crate_declaration"}),
     namer=_rust_namer,
 )

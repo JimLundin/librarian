@@ -1,14 +1,11 @@
-[build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
-
 [project]
 name = "librarian"
 version = "0.3.0"
 description = "Symbol-level leases for parallel coding agents (part of Orchestra)"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.15"
 dependencies = [
+    "ordered",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -16,15 +13,49 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=1.2"]  # 1.x (FastMCP) and 2.x (MCPServer) both work
-dev = ["pytest>=8", "mcp>=1.2"]
+mcp = ["mcp>=1.2"]
 
 [project.scripts]
 librarian = "librarian.cli:main"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/librarian"]
+[build-system]
+requires = ["uv_build>=0.13,<0.14"]
+build-backend = "uv_build"
 
-[tool.pytest.ini_options]
-pythonpath = ["src"]
+[dependency-groups]
+dev = [
+    "ruff", "basedpyright", "vulture", "import-linter",
+    "pytest", "coverage", "hypothesis",
+    "mutmut; sys_platform != 'win32'",
+    "mcp>=1.2",
+]
+
+[tool.uv]
+required-version = ">=0.13"
+
+[tool.uv.sources]
+ordered = { git = "https://github.com/lundin-labs/standards", subdirectory = "python/ordered", rev = "c4d46ec7c866187c4d4b0c23965afbbfb6a9b3d0" }
+
+[tool.importlinter]
+root_package = "librarian"
+
+[[tool.importlinter.contracts]]
+name = "core is the bottom layer"
+type = "layers"
+containers = ["librarian"]
+layers = ["(__main__)", "shell", "core"]
+exhaustive = true
+
+[tool.pytest]
+strict = true
 testpaths = ["tests"]
+addopts = ["--hypothesis-profile=fast", "-m", "not slow"]
+markers = ["slow: runs only in the full profile"]
+
+[tool.mutmut]
+source_paths = ["src/"]
+pytest_add_cli_args = ["--hypothesis-profile=mutation"]
+
+[tool.coverage.run]
+branch = true
+source = ["src"]

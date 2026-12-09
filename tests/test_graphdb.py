@@ -13,7 +13,7 @@ from librarian.scip import write_meta
 from conftest import BILLING
 from test_scip import CALLER, billing_index
 
-TESTS = '''\
+TESTS = """\
 from billing import Invoice
 
 
@@ -23,7 +23,7 @@ def test_amount():
 
 def helper():
     return 1
-'''
+"""
 
 
 def _git_add(root: Path) -> None:
@@ -46,8 +46,15 @@ def test_sync_is_incremental(repo):
     with GraphStore(repo) as g:
         first = g.sync()
         assert first["parsed"] == 3 and first["reindexed"]
-        assert g.sync() == {"files": 3, "parsed": 0, "removed": 0, "reindexed": False}
-        (repo / "caller.py").write_text(CALLER + "\n\ndef more():\n    return 1\n")
+        assert g.sync() == {
+            "files": 3,
+            "parsed": 0,
+            "removed": 0,
+            "reindexed": False,
+        }
+        (repo / "caller.py").write_text(
+            CALLER + "\n\ndef more():\n    return 1\n"
+        )
         assert g.sync()["parsed"] == 1
         (repo / "caller.py").unlink()
         assert g.sync()["removed"] == 1
@@ -64,7 +71,9 @@ def test_touch_without_change_does_not_reparse(repo):
 
 def test_untracked_files_are_included(repo):
     make_repo(repo)
-    (repo / "new.py").write_text("from billing import total\n\n\ndef fresh():\n    return total([])\n")
+    (repo / "new.py").write_text(
+        "from billing import total\n\n\ndef fresh():\n    return total([])\n"
+    )
     with GraphStore(repo) as g:
         g.sync()
         assert "new.py::fresh" in g.dependents("billing.py::total")
@@ -85,7 +94,9 @@ def test_reverting_an_edit_restores_exactness(repo):
     make_repo(repo)
     with GraphStore(repo) as g:
         g.sync()
-        (repo / "caller.py").write_text(CALLER.replace("return t(inv.items)", "return 0"))
+        (repo / "caller.py").write_text(
+            CALLER.replace("return t(inv.items)", "return 0")
+        )
         g.sync()
         assert not g.is_exact("caller.py::report")
         (repo / "caller.py").write_text(CALLER)
@@ -103,9 +114,12 @@ def test_impact_is_transitive_and_finds_tests(repo):
         assert reach["billing.py::Invoice.vat"] == 2  # vat -> amount -> total
         assert reach["tests/test_billing.py::test_amount"] == 2
         assert g.impact(["billing.py::total"], depth=1).keys() == {
-            "billing.py::Invoice.amount", "caller.py::report",
+            "billing.py::Invoice.amount",
+            "caller.py::report",
         }  # the import edge from caller.py's toplevel is not followed
-        assert g.affected_tests(["billing.py::total"]) == ["tests/test_billing.py::test_amount"]
+        assert g.affected_tests(["billing.py::total"]) == [
+            "tests/test_billing.py::test_amount"
+        ]
         assert g.affected_tests(["billing.py::Invoice.vat"]) == []
 
 
@@ -140,11 +154,18 @@ def test_old_graph_schema_is_rebuilt_without_touching_leases(repo):
     leases.claim("a", [("billing.py::total", Mode.BODY)])
     leases.close()
     db = sqlite3.connect(path)
-    db.execute("CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT)")  # v1 shape
+    db.execute(
+        "CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT)"
+    )  # v1 shape
     db.commit()
     db.close()
     with GraphStore(repo) as g:
         g.sync()
         assert g.symbol("billing.py::total") is not None
-        assert g._db.execute("SELECT value FROM graph_meta WHERE key='schema'").fetchone()[0] == SCHEMA_VERSION
+        assert (
+            g._db.execute(
+                "SELECT value FROM graph_meta WHERE key='schema'"
+            ).fetchone()[0]
+            == SCHEMA_VERSION
+        )
     assert LeaseStore(path).who_owns("billing.py::total")[0].agent == "a"

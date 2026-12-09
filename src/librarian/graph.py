@@ -38,8 +38,12 @@ if TYPE_CHECKING:
 
 
 class Graph(Protocol):
-    def edges_to(self, symbol_id: str) -> list[Edge]: ...  # who uses it, and how
-    def edges_from(self, symbol_id: str) -> list[Edge]: ...  # what it uses, and how
+    def edges_to(
+        self, symbol_id: str
+    ) -> list[Edge]: ...  # who uses it, and how
+    def edges_from(
+        self, symbol_id: str
+    ) -> list[Edge]: ...  # what it uses, and how
     def dependents(self, symbol_id: str) -> set[str]: ...
     def dependencies(self, symbol_id: str) -> set[str]: ...
 
@@ -66,7 +70,9 @@ def references(path: str, source: bytes) -> dict[str, set[str]]:
     spec = spec_for(path)
     if spec is None:
         return {}
-    symbols = [s for s in extract(path, source).values() if s.kind in DECL_KINDS]
+    symbols = [
+        s for s in extract(path, source).values() if s.kind in DECL_KINDS
+    ]
     out: dict[str, set[str]] = defaultdict(set)
     stack = [parser_for(spec).parse(source).root_node]
     while stack:
@@ -74,7 +80,9 @@ def references(path: str, source: bytes) -> dict[str, set[str]]:
         if node.type in spec.call_fields:
             name = _callee_name(node, spec)
             if name:
-                owner = innermost(symbols, node.start_point[0] + 1, node.start_point[1])
+                owner = innermost(
+                    symbols, node.start_point[0] + 1, node.start_point[1]
+                )
                 out[owner.id if owner else symbol_id(path, TOPLEVEL)].add(name)
         stack.extend(node.children)
     return dict(out)
@@ -85,12 +93,20 @@ class NameGraph:
     """In-memory name-matched graph over a set of files."""
 
     edges: list[Edge] = field(default_factory=list)
-    names_called: dict[str, set[str]] = field(default_factory=lambda: defaultdict(set))
-    callers_by_name: dict[str, set[tuple[str, str]]] = field(default_factory=lambda: defaultdict(set))
-    defs_by_name: dict[str, set[tuple[str, str]]] = field(default_factory=lambda: defaultdict(set))
+    names_called: dict[str, set[str]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
+    callers_by_name: dict[str, set[tuple[str, str]]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
+    defs_by_name: dict[str, set[tuple[str, str]]] = field(
+        default_factory=lambda: defaultdict(set)
+    )
 
     @classmethod
-    def build(cls, root: Path, files: list[str], defs_from: list[str] | None = None) -> "NameGraph":
+    def build(
+        cls, root: Path, files: list[str], defs_from: list[str] | None = None
+    ) -> "NameGraph":
         """Callers come from ``files``; definitions from ``defs_from`` (default: same files)."""
         graph = cls()
         for rel in defs_from if defs_from is not None else files:
@@ -109,7 +125,15 @@ class NameGraph:
                     graph.callers_by_name[name].add((caller, rel))
                     for target, target_kind in graph.defs_by_name.get(name, ()):
                         if target != caller:
-                            graph.edges.append(Edge(caller, target, kind_for_target(target_kind), rel, "name"))
+                            graph.edges.append(
+                                Edge(
+                                    caller,
+                                    target,
+                                    kind_for_target(target_kind),
+                                    rel,
+                                    "name",
+                                )
+                            )
         return graph
 
     def edges_to(self, symbol_id: str) -> list[Edge]:
@@ -174,11 +198,21 @@ def load_graph(root: Path) -> "GraphStore":
 
 INDEXERS = {
     # language: (detect: tracked-file predicate, executable, command)
-    "python": (lambda f: f.endswith((".py", ".pyi")), "scip-python",
-               "scip-python index . --project-name {project} --output {output} --quiet"),
-    "typescript": (lambda f: f.endswith((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")), "scip-typescript",
-                   "scip-typescript index --output {output}"),
-    "rust": (lambda f: f == "Cargo.toml", "rust-analyzer", "rust-analyzer scip . --output {output}"),
+    "python": (
+        lambda f: f.endswith((".py", ".pyi")),
+        "scip-python",
+        "scip-python index . --project-name {project} --output {output} --quiet",
+    ),
+    "typescript": (
+        lambda f: f.endswith((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")),
+        "scip-typescript",
+        "scip-typescript index --output {output}",
+    ),
+    "rust": (
+        lambda f: f == "Cargo.toml",
+        "rust-analyzer",
+        "rust-analyzer scip . --output {output}",
+    ),
 }
 
 
@@ -193,12 +227,18 @@ def detect_indexers(root: Path) -> list[str]:
     for lang, (present, exe, command) in INDEXERS.items():
         if any(present(f) for f in files):
             if shutil.which(exe):
-                if lang == "typescript" and not (root / "tsconfig.json").exists():
+                if (
+                    lang == "typescript"
+                    and not (root / "tsconfig.json").exists()
+                ):
                     command += " --infer-tsconfig"  # plain JavaScript projects
                 commands.append(command)
             else:
-                print(f"librarian: {lang} files found but {exe} is not installed; "
-                      f"{lang} will use the name heuristic", file=sys.stderr)
+                print(
+                    f"librarian: {lang} files found but {exe} is not installed; "
+                    f"{lang} will use the name heuristic",
+                    file=sys.stderr,
+                )
     return commands
 
 
@@ -217,16 +257,24 @@ def build_index(root: Path, commands: "list[str] | str | None" = None) -> Path:
         commands = [commands]
     if not commands:
         env = os.environ.get("LIBRARIAN_INDEXER")
-        commands = [c.strip() for c in env.split(";;") if c.strip()] if env else detect_indexers(root)
+        commands = (
+            [c.strip() for c in env.split(";;") if c.strip()]
+            if env
+            else detect_indexers(root)
+        )
     if not commands:
-        raise RuntimeError("no SCIP indexer found; install scip-python, scip-typescript or rust-analyzer")
+        raise RuntimeError(
+            "no SCIP indexer found; install scip-python, scip-typescript or rust-analyzer"
+        )
 
     output = index_path(root)
     output.parent.mkdir(parents=True, exist_ok=True)
     parts = []
     for i, command in enumerate(commands):
         part = output.with_name(f"{output.name}.part{i}")
-        cmd = command.format(project=shlex.quote(root.name), output=shlex.quote(str(part)))
+        cmd = command.format(
+            project=shlex.quote(root.name), output=shlex.quote(str(part))
+        )
         subprocess.run(cmd, shell=True, cwd=root, check=True)
         parts.append(part)
     tmp = output.with_suffix(".tmp")

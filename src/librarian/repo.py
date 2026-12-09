@@ -7,12 +7,19 @@ import subprocess
 from pathlib import Path
 
 
-def _git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(["git", "-C", str(root), *args], capture_output=True, check=check)
+def _git(
+    root: Path, *args: str, check: bool = True
+) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(root), *args], capture_output=True, check=check
+    )
 
 
 def find_root(start: str | Path) -> Path:
-    proc = subprocess.run(["git", "-C", str(start), "rev-parse", "--show-toplevel"], capture_output=True)
+    proc = subprocess.run(
+        ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+    )
     if proc.returncode != 0:
         return Path(start).resolve()
     return Path(proc.stdout.decode().strip()).resolve()
@@ -25,8 +32,18 @@ def db_path(root: Path) -> Path:
     if override:
         path = Path(override)
     else:
-        proc = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir", check=False)
-        base = Path(proc.stdout.decode().strip()) if proc.returncode == 0 else root / ".librarian"
+        proc = _git(
+            root,
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+            check=False,
+        )
+        base = (
+            Path(proc.stdout.decode().strip())
+            if proc.returncode == 0
+            else root / ".librarian"
+        )
         path = base / "librarian" / "leases.db"
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
@@ -53,17 +70,25 @@ def read_staged(root: Path, rel: str) -> bytes | None:
 
 
 def staged_paths(root: Path) -> list[str]:
-    proc = _git(root, "diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z")
+    proc = _git(
+        root, "diff", "--cached", "--name-only", "--diff-filter=ACMRD", "-z"
+    )
     return [p for p in proc.stdout.decode().split("\0") if p]
 
 
 def tracked_files(root: Path, untracked: bool = False) -> list[str]:
     """Files git knows about; with ``untracked``, also new files not yet added
     (but never ignored ones), which is what agents are working on."""
-    args = ["ls-files", "-z", "--cached"] + (["--others", "--exclude-standard"] if untracked else [])
+    args = ["ls-files", "-z", "--cached"] + (
+        ["--others", "--exclude-standard"] if untracked else []
+    )
     proc = _git(root, *args, check=False)
     if proc.returncode != 0:
-        return [p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()]
+        return [
+            p.relative_to(root).as_posix()
+            for p in root.rglob("*")
+            if p.is_file()
+        ]
     return sorted({p for p in proc.stdout.decode().split("\0") if p})
 
 

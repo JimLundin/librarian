@@ -2,8 +2,15 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from librarian.leases import LeaseStore
+
+settings.register_profile("fast", max_examples=10)
+settings.register_profile("full", max_examples=1000)
+settings.register_profile(
+    "mutation", max_examples=10, deadline=None, derandomize=True
+)
 
 
 class FakeClock:
@@ -30,7 +37,9 @@ def store(tmp_path: Path, clock: FakeClock) -> LeaseStore:
 def repo(tmp_path: Path, monkeypatch) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
-    run = lambda *a: subprocess.run(["git", "-C", str(root), *a], check=True, capture_output=True)
+    run = lambda *a: subprocess.run(
+        ["git", "-C", str(root), *a], check=True, capture_output=True
+    )
     run("init", "-q")
     run("config", "user.email", "t@example.com")
     run("config", "user.name", "t")

@@ -25,7 +25,9 @@ class Change:
         return f"{self.kind.value:<9} {self.symbol_id}"
 
 
-def diff_symbols(old: dict[str, Symbol], new: dict[str, Symbol]) -> list[Change]:
+def diff_symbols(
+    old: dict[str, Symbol], new: dict[str, Symbol]
+) -> list[Change]:
     changes: list[Change] = []
     for sid, sym in new.items():
         before = old.get(sid)
@@ -41,7 +43,9 @@ def diff_symbols(old: dict[str, Symbol], new: dict[str, Symbol]) -> list[Change]
     return sorted(changes, key=lambda c: (c.symbol_id, c.kind.value))
 
 
-def diff_source(path: str, old: bytes | None, new: bytes | None) -> list[Change]:
+def diff_source(
+    path: str, old: bytes | None, new: bytes | None
+) -> list[Change]:
     """Diff two versions of ``path``. ``None`` means the file does not exist."""
     before = extract(path, old) if old is not None else {}
     after = extract(path, new) if new is not None else {}

@@ -54,7 +54,9 @@ def test_leases_expire_and_renew(store, clock):
 
 def test_cap(store):
     store.max_per_agent = 2
-    assert not store.claim("a", [("x::1", Mode.BODY), ("x::2", Mode.BODY), ("x::3", Mode.BODY)]).ok
+    assert not store.claim(
+        "a", [("x::1", Mode.BODY), ("x::2", Mode.BODY), ("x::3", Mode.BODY)]
+    ).ok
 
 
 def test_release(store):

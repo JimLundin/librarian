@@ -6,7 +6,9 @@ from dataclasses import dataclass
 
 # What a dependency edge means. ``src`` uses ``dst`` by...
 CALL = "call"  # calling it (or passing it as a value)
-TYPE = "type"  # naming a type: annotations, construction, struct literals, extends
+TYPE = (
+    "type"  # naming a type: annotations, construction, struct literals, extends
+)
 MEMBER = "member"  # touching something it owns: a field, a class attribute, a module variable
 IMPORT = "import"  # importing it
 IMPLEMENTS = "implements"  # implementing / overriding it: trait impls, `implements`, overrides

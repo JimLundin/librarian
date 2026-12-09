@@ -138,7 +138,9 @@ class LeaseStore:
         self.max_per_agent = max_per_agent
         self.clock = clock
         self._path = str(db_path)
-        self._local = threading.local()  # one connection per thread (MCP runs tools on worker threads)
+        self._local = (
+            threading.local()
+        )  # one connection per thread (MCP runs tools on worker threads)
         self._db.executescript(_SCHEMA)
 
     @property
@@ -175,8 +177,15 @@ class LeaseStore:
 
     @staticmethod
     def _lease(row: sqlite3.Row) -> Lease:
-        return Lease(row["id"], row["agent"], row["symbol_id"], Mode(row["mode"]),
-                     row["intent"], row["base_commit"], row["expires_at"])
+        return Lease(
+            row["id"],
+            row["agent"],
+            row["symbol_id"],
+            Mode(row["mode"]),
+            row["intent"],
+            row["base_commit"],
+            row["expires_at"],
+        )
 
     def claim(
         self,
@@ -192,17 +201,31 @@ class LeaseStore:
             result = ClaimResult()
             to_insert: list[tuple[str, Mode]] = []
             for sid, mode in wanted:
-                rows = db.execute("SELECT * FROM leases WHERE symbol_id = ?", (sid,)).fetchall()
+                rows = db.execute(
+                    "SELECT * FROM leases WHERE symbol_id = ?", (sid,)
+                ).fetchall()
                 mine = [r for r in rows if r["agent"] == agent]
                 if any(Mode(r["mode"]) in _COVERS[mode] for r in mine):
                     continue  # already covered
                 for r in rows:
-                    if r["agent"] != agent and not compatible(Mode(r["mode"]), mode):
-                        result.conflicts.append(Conflict(sid, mode, r["agent"], Mode(r["mode"]), r["intent"]))
+                    if r["agent"] != agent and not compatible(
+                        Mode(r["mode"]), mode
+                    ):
+                        result.conflicts.append(
+                            Conflict(
+                                sid,
+                                mode,
+                                r["agent"],
+                                Mode(r["mode"]),
+                                r["intent"],
+                            )
+                        )
                 to_insert.append((sid, mode))
             if result.conflicts:
                 return result
-            held = db.execute("SELECT COUNT(*) FROM leases WHERE agent = ?", (agent,)).fetchone()[0]
+            held = db.execute(
+                "SELECT COUNT(*) FROM leases WHERE agent = ?", (agent,)
+            ).fetchone()[0]
             if held + len(to_insert) > self.max_per_agent:
                 result.error = f"lease cap reached: {held} held + {len(to_insert)} requested > {self.max_per_agent}"
                 return result
@@ -211,9 +234,27 @@ class LeaseStore:
                 cur = db.execute(
                     "INSERT INTO leases(agent, symbol_id, mode, intent, base_commit, created_at, expires_at)"
                     " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                    (agent, sid, mode.value, intent, base_commit, now, now + self.ttl),
+                    (
+                        agent,
+                        sid,
+                        mode.value,
+                        intent,
+                        base_commit,
+                        now,
+                        now + self.ttl,
+                    ),
                 )
-                result.granted.append(Lease(cur.lastrowid, agent, sid, mode, intent, base_commit, now + self.ttl))
+                result.granted.append(
+                    Lease(
+                        cur.lastrowid,
+                        agent,
+                        sid,
+                        mode,
+                        intent,
+                        base_commit,
+                        now + self.ttl,
+                    )
+                )
             return result
 
     def renew(self, agent: str, lease_ids: Iterable[int] | None = None) -> int:
@@ -222,53 +263,76 @@ class LeaseStore:
             self._purge(db)
             expires = self.clock() + self.ttl
             if lease_ids is None:
-                cur = db.execute("UPDATE leases SET expires_at = ? WHERE agent = ?", (expires, agent))
+                cur = db.execute(
+                    "UPDATE leases SET expires_at = ? WHERE agent = ?",
+                    (expires, agent),
+                )
             else:
                 ids = list(lease_ids)
                 marks = ",".join("?" * len(ids)) or "NULL"
                 cur = db.execute(
-                    f"UPDATE leases SET expires_at = ? WHERE agent = ? AND id IN ({marks})", (expires, agent, *ids)
+                    f"UPDATE leases SET expires_at = ? WHERE agent = ? AND id IN ({marks})",
+                    (expires, agent, *ids),
                 )
             return cur.rowcount
 
     def release(
-        self, agent: str, lease_ids: Iterable[int] | None = None, symbol_ids: Iterable[str] | None = None
+        self,
+        agent: str,
+        lease_ids: Iterable[int] | None = None,
+        symbol_ids: Iterable[str] | None = None,
     ) -> int:
         """Release by lease id, by symbol, or everything the agent holds."""
         with self._tx() as db:
             if lease_ids is None and symbol_ids is None:
-                return db.execute("DELETE FROM leases WHERE agent = ?", (agent,)).rowcount
+                return db.execute(
+                    "DELETE FROM leases WHERE agent = ?", (agent,)
+                ).rowcount
             n = 0
             for lid in lease_ids or []:
-                n += db.execute("DELETE FROM leases WHERE agent = ? AND id = ?", (agent, lid)).rowcount
+                n += db.execute(
+                    "DELETE FROM leases WHERE agent = ? AND id = ?",
+                    (agent, lid),
+                ).rowcount
             for sid in symbol_ids or []:
-                n += db.execute("DELETE FROM leases WHERE agent = ? AND symbol_id = ?", (agent, sid)).rowcount
+                n += db.execute(
+                    "DELETE FROM leases WHERE agent = ? AND symbol_id = ?",
+                    (agent, sid),
+                ).rowcount
             return n
 
     def who_owns(self, symbol_id: str) -> list[Lease]:
         rows = self._db.execute(
-            "SELECT * FROM leases WHERE symbol_id = ? AND expires_at > ?", (symbol_id, self.clock())
+            "SELECT * FROM leases WHERE symbol_id = ? AND expires_at > ?",
+            (symbol_id, self.clock()),
         ).fetchall()
         return [self._lease(r) for r in rows]
 
     def leases_for(self, agent: str) -> list[Lease]:
         rows = self._db.execute(
-            "SELECT * FROM leases WHERE agent = ? AND expires_at > ? ORDER BY symbol_id", (agent, self.clock())
+            "SELECT * FROM leases WHERE agent = ? AND expires_at > ? ORDER BY symbol_id",
+            (agent, self.clock()),
         ).fetchall()
         return [self._lease(r) for r in rows]
 
     def active(self) -> list[Lease]:
         rows = self._db.execute(
-            "SELECT * FROM leases WHERE expires_at > ? ORDER BY symbol_id, agent", (self.clock(),)
+            "SELECT * FROM leases WHERE expires_at > ? ORDER BY symbol_id, agent",
+            (self.clock(),),
         ).fetchall()
         return [self._lease(r) for r in rows]
 
     def holds(self, agent: str, symbol_id: str, needed: Mode) -> bool:
-        return any(l.agent == agent and l.mode in _COVERS[needed] for l in self.who_owns(symbol_id))
+        return any(
+            l.agent == agent and l.mode in _COVERS[needed]
+            for l in self.who_owns(symbol_id)
+        )
 
     def expire(self) -> int:
         with self._tx() as db:
-            return db.execute("DELETE FROM leases WHERE expires_at <= ?", (self.clock(),)).rowcount
+            return db.execute(
+                "DELETE FROM leases WHERE expires_at <= ?", (self.clock(),)
+            ).rowcount
 
     # -- notices --------------------------------------------------------------
 
@@ -281,7 +345,22 @@ class LeaseStore:
 
     def notices(self, agent: str, mark_seen: bool = True) -> list[Notice]:
         with self._tx() as db:
-            rows = db.execute("SELECT * FROM notices WHERE agent = ? AND seen = 0 ORDER BY id", (agent,)).fetchall()
+            rows = db.execute(
+                "SELECT * FROM notices WHERE agent = ? AND seen = 0 ORDER BY id",
+                (agent,),
+            ).fetchall()
             if mark_seen and rows:
-                db.execute("UPDATE notices SET seen = 1 WHERE agent = ? AND seen = 0", (agent,))
-        return [Notice(r["id"], r["agent"], r["symbol_id"], r["message"], r["created_at"]) for r in rows]
+                db.execute(
+                    "UPDATE notices SET seen = 1 WHERE agent = ? AND seen = 0",
+                    (agent,),
+                )
+        return [
+            Notice(
+                r["id"],
+                r["agent"],
+                r["symbol_id"],
+                r["message"],
+                r["created_at"],
+            )
+            for r in rows
+        ]

@@ -27,7 +27,9 @@ def _store(root: Path) -> LeaseStore:
 def cmd_symbols(args, root: Path) -> int:
     rel = relpath(root, args.path) or args.path
     for s in extract(rel, (root / rel).read_bytes()).values():
-        print(f"{s.kind:<9} {s.start_line:>5}-{s.end_line:<5} {s.id}  hdr={s.header_hash} body={s.body_hash}")
+        print(
+            f"{s.kind:<9} {s.start_line:>5}-{s.end_line:<5} {s.id}  hdr={s.header_hash} body={s.body_hash}"
+        )
     return 0
 
 
@@ -41,9 +43,16 @@ def cmd_diff(args, root: Path) -> int:
 
 def cmd_claim(args, root: Path) -> int:
     store = _store(root)
-    result = store.claim(_agent(args), [(s, Mode(args.mode)) for s in args.symbols], args.intent, head_commit(root))
+    result = store.claim(
+        _agent(args),
+        [(s, Mode(args.mode)) for s in args.symbols],
+        args.intent,
+        head_commit(root),
+    )
     for lease in result.granted:
-        print(f"granted  {lease.mode.value:<9} {lease.symbol_id}  (lease {lease.id})")
+        print(
+            f"granted  {lease.mode.value:<9} {lease.symbol_id}  (lease {lease.id})"
+        )
     for conflict in result.conflicts:
         print(f"conflict {conflict}")
     if result.error:
@@ -94,8 +103,10 @@ def cmd_index(args, root: Path) -> int:
     with GraphStore(root) as store:
         store.sync()
         st = store.stats()
-    print(f"indexed {len(meta['files'])} files at {(meta['commit'] or 'no commit')[:12]}: "
-          f"{st['symbols']} symbols, {st['scip_edges']} edges -> {path}")
+    print(
+        f"indexed {len(meta['files'])} files at {(meta['commit'] or 'no commit')[:12]}: "
+        f"{st['symbols']} symbols, {st['scip_edges']} edges -> {path}"
+    )
     return 0
 
 
@@ -105,8 +116,13 @@ def _graph(root: Path):
     store = GraphStore(root)
     store.sync()
     st = store.stats()
-    mode = "names only (run `librarian index` for exact edges)" if not st["scip_edges"] else (
-        f"SCIP, {st['exact_symbols']}/{st['symbols']} symbols exact (rest by name)")
+    mode = (
+        "names only (run `librarian index` for exact edges)"
+        if not st["scip_edges"]
+        else (
+            f"SCIP, {st['exact_symbols']}/{st['symbols']} symbols exact (rest by name)"
+        )
+    )
     print(f"# graph: {st['files']} files, {mode}")
     return store
 
@@ -115,7 +131,11 @@ def cmd_graph(args, root: Path) -> int:
     store = _graph(root)
     kinds = args.kinds.split(",") if args.kinds else None
     for sid in args.symbols:
-        edges = store.edges_from(sid, kinds) if args.deps else store.edges_to(sid, kinds)
+        edges = (
+            store.edges_from(sid, kinds)
+            if args.deps
+            else store.edges_to(sid, kinds)
+        )
         for e in edges:
             other, arrow = (e.dst, "->") if args.deps else (e.src, "<-")
             exact = "" if e.source == "scip" else "  ~name"
@@ -156,15 +176,22 @@ def cmd_mcp(args, root: Path) -> int:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="librarian", description="Symbol-level leases for parallel coding agents.")
-    p.add_argument("--repo", default=".", help="path inside the repository (default: cwd)")
+    p = argparse.ArgumentParser(
+        prog="librarian",
+        description="Symbol-level leases for parallel coding agents.",
+    )
+    p.add_argument(
+        "--repo", default=".", help="path inside the repository (default: cwd)"
+    )
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("symbols", help="list symbols in a file")
     s.add_argument("path")
     s.set_defaults(fn=cmd_symbols)
 
-    s = sub.add_parser("diff", help="symbol-level diff of a file against a revision")
+    s = sub.add_parser(
+        "diff", help="symbol-level diff of a file against a revision"
+    )
     s.add_argument("path")
     s.add_argument("--rev", default="HEAD")
     s.set_defaults(fn=cmd_diff)
@@ -197,24 +224,43 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("expire", help="drop expired leases")
     s.set_defaults(fn=cmd_expire)
 
-    s = sub.add_parser("index", help="build the SCIP index (default: scip-python)")
-    s.add_argument("--command", dest="command_line", action="append",
-                   help="indexer command (repeatable; may use {project} and {output}); default: auto-detect")
+    s = sub.add_parser(
+        "index", help="build the SCIP index (default: scip-python)"
+    )
+    s.add_argument(
+        "--command",
+        dest="command_line",
+        action="append",
+        help="indexer command (repeatable; may use {project} and {output}); default: auto-detect",
+    )
     s.set_defaults(fn=cmd_index)
 
-    s = sub.add_parser("graph", help="who uses a symbol, and how (or, with --deps, what it uses)")
+    s = sub.add_parser(
+        "graph",
+        help="who uses a symbol, and how (or, with --deps, what it uses)",
+    )
     s.add_argument("symbols", nargs="+")
     s.add_argument("--deps", action="store_true")
-    s.add_argument("--kinds", help="comma-separated: call,type,member,import,implements,ref")
+    s.add_argument(
+        "--kinds",
+        help="comma-separated: call,type,member,import,implements,ref",
+    )
     s.set_defaults(fn=cmd_graph)
 
-    s = sub.add_parser("impact", help="everything transitively affected by changing symbols, and its tests")
+    s = sub.add_parser(
+        "impact",
+        help="everything transitively affected by changing symbols, and its tests",
+    )
     s.add_argument("symbols", nargs="+")
     s.add_argument("--depth", type=int, help="max hops (default: unlimited)")
-    s.add_argument("--tests", action="store_true", help="print only the affected tests")
+    s.add_argument(
+        "--tests", action="store_true", help="print only the affected tests"
+    )
     s.set_defaults(fn=cmd_impact)
 
-    s = sub.add_parser("hook", help="Claude Code PreToolUse hook (reads JSON on stdin)")
+    s = sub.add_parser(
+        "hook", help="Claude Code PreToolUse hook (reads JSON on stdin)"
+    )
     s.set_defaults(fn=cmd_hook)
 
     s = sub.add_parser("gate", help="pre-commit check of staged changes")

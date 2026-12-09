@@ -91,7 +91,14 @@ CREATE INDEX IF NOT EXISTS graph_names_path ON graph_names(path);
 
 NO_INDEX = "none"
 SCHEMA_VERSION = "2"
-_GRAPH_TABLES = ("graph_files", "graph_meta", "graph_indexed", "graph_symbols", "graph_edges", "graph_names")
+_GRAPH_TABLES = (
+    "graph_files",
+    "graph_meta",
+    "graph_indexed",
+    "graph_symbols",
+    "graph_edges",
+    "graph_names",
+)
 
 _TEST_PATH = re.compile(
     r"(^|/)(tests?|__tests__|spec|specs)/"
@@ -115,7 +122,9 @@ class GraphStore:
     def __init__(self, root: Path, db: str | Path | None = None) -> None:
         self.root = root
         self._path = str(db or db_path(root))
-        self._local = threading.local()  # one connection per thread (MCP runs tools on worker threads)
+        self._local = (
+            threading.local()
+        )  # one connection per thread (MCP runs tools on worker threads)
         self._migrate()
 
     @property
@@ -131,7 +140,9 @@ class GraphStore:
     def _migrate(self) -> None:
         """The graph is a cache: on a schema change, drop and rebuild it (leases are untouched)."""
         try:
-            row = self._db.execute("SELECT value FROM graph_meta WHERE key = 'schema'").fetchone()
+            row = self._db.execute(
+                "SELECT value FROM graph_meta WHERE key = 'schema'"
+            ).fetchone()
             current = row["value"] if row else None
         except sqlite3.OperationalError:
             current = None
@@ -140,7 +151,10 @@ class GraphStore:
                 for table in _GRAPH_TABLES:
                     db.execute(f"DROP TABLE IF EXISTS {table}")
         self._db.executescript(SCHEMA)
-        self._db.execute("INSERT OR REPLACE INTO graph_meta VALUES ('schema', ?)", (SCHEMA_VERSION,))
+        self._db.execute(
+            "INSERT OR REPLACE INTO graph_meta VALUES ('schema', ?)",
+            (SCHEMA_VERSION,),
+        )
 
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
@@ -168,7 +182,9 @@ class GraphStore:
     # -- updating -------------------------------------------------------------
 
     def _stamp(self) -> str:
-        meta = index_path(self.root).with_name(index_path(self.root).name + ".json")
+        meta = index_path(self.root).with_name(
+            index_path(self.root).name + ".json"
+        )
         if not index_path(self.root).exists() or not meta.exists():
             return NO_INDEX
         st = meta.stat()
@@ -176,21 +192,36 @@ class GraphStore:
 
     def sync(self) -> dict[str, int | bool]:
         """Bring the graph up to date with the working tree. Cheap when nothing changed."""
-        files = [f for f in tracked_files(self.root, untracked=True) if spec_for(f) is not None]
+        files = [
+            f
+            for f in tracked_files(self.root, untracked=True)
+            if spec_for(f) is not None
+        ]
         stamp = self._stamp()
-        stats = {"files": len(files), "parsed": 0, "removed": 0, "reindexed": False}
+        stats = {
+            "files": len(files),
+            "parsed": 0,
+            "removed": 0,
+            "reindexed": False,
+        }
 
         with self._tx() as db:
-            row = db.execute("SELECT value FROM graph_meta WHERE key = 'stamp'").fetchone()
+            row = db.execute(
+                "SELECT value FROM graph_meta WHERE key = 'stamp'"
+            ).fetchone()
             if (row["value"] if row else None) != stamp:
                 self._load_index(db, stamp)
                 stats["reindexed"] = True
 
-            stored = {r["path"]: r for r in db.execute("SELECT * FROM graph_files")}
+            stored = {
+                r["path"]: r for r in db.execute("SELECT * FROM graph_files")
+            }
             present: dict[str, os.stat_result] = {}
             for rel in files:
                 try:
-                    present[rel] = (self.root / rel).stat()  # deleted-but-tracked files fail here
+                    present[rel] = (
+                        self.root / rel
+                    ).stat()  # deleted-but-tracked files fail here
                 except OSError:
                     pass
             for rel in set(stored) - set(present):
@@ -199,25 +230,50 @@ class GraphStore:
             stats["files"] = len(present)
             for rel, st in present.items():
                 row = stored.get(rel)
-                if row and (row["mtime_ns"], row["size"]) == (st.st_mtime_ns, st.st_size):
+                if row and (row["mtime_ns"], row["size"]) == (
+                    st.st_mtime_ns,
+                    st.st_size,
+                ):
                     continue
                 data = (self.root / rel).read_bytes()
                 digest = content_hash(data)
                 if row and row["hash"] == digest:
-                    db.execute("UPDATE graph_files SET mtime_ns = ?, size = ? WHERE path = ?",
-                               (st.st_mtime_ns, st.st_size, rel))
+                    db.execute(
+                        "UPDATE graph_files SET mtime_ns = ?, size = ? WHERE path = ?",
+                        (st.st_mtime_ns, st.st_size, rel),
+                    )
                     continue
                 self._forget(db, rel)
                 db.executemany(
                     "INSERT OR REPLACE INTO graph_symbols VALUES (?,?,?,?,?,?,?,?,?,?,0)",
-                    [(s.id, rel, s.name, s.qualname, s.kind, s.parent, s.start_line, s.end_line,
-                      s.header_hash, s.body_hash) for s in extract(rel, data).values()],
+                    [
+                        (
+                            s.id,
+                            rel,
+                            s.name,
+                            s.qualname,
+                            s.kind,
+                            s.parent,
+                            s.start_line,
+                            s.end_line,
+                            s.header_hash,
+                            s.body_hash,
+                        )
+                        for s in extract(rel, data).values()
+                    ],
                 )
                 db.executemany(
                     "INSERT OR IGNORE INTO graph_names VALUES (?,?,?)",
-                    [(src, name, rel) for src, names in references(rel, data).items() for name in names],
+                    [
+                        (src, name, rel)
+                        for src, names in references(rel, data).items()
+                        for name in names
+                    ],
                 )
-                db.execute("INSERT INTO graph_files VALUES (?,?,?,?)", (rel, digest, st.st_mtime_ns, st.st_size))
+                db.execute(
+                    "INSERT INTO graph_files VALUES (?,?,?,?)",
+                    (rel, digest, st.st_mtime_ns, st.st_size),
+                )
                 self._mark_exact(db, "path = ?", (rel,))
                 stats["parsed"] += 1
         return stats
@@ -228,12 +284,23 @@ class GraphStore:
         db.execute("DELETE FROM graph_indexed")
         if stamp != NO_INDEX:
             ipath = index_path(self.root)
-            scip = ScipGraph.build(self.root, ipath, only_exact=False)  # filtered per query instead
-            db.executemany("INSERT OR IGNORE INTO graph_edges VALUES (?,?,?,?)",
-                           [(e.src, e.dst, e.kind, e.path) for e in scip.edges])
-            db.executemany("INSERT OR REPLACE INTO graph_indexed VALUES (?,?,?)",
-                           [(sid, h, b) for sid, (h, b) in indexed_hashes(read_meta(ipath)).items()])
-        db.execute("INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)", (stamp,))
+            scip = ScipGraph.build(
+                self.root, ipath, only_exact=False
+            )  # filtered per query instead
+            db.executemany(
+                "INSERT OR IGNORE INTO graph_edges VALUES (?,?,?,?)",
+                [(e.src, e.dst, e.kind, e.path) for e in scip.edges],
+            )
+            db.executemany(
+                "INSERT OR REPLACE INTO graph_indexed VALUES (?,?,?)",
+                [
+                    (sid, h, b)
+                    for sid, (h, b) in indexed_hashes(read_meta(ipath)).items()
+                ],
+            )
+        db.execute(
+            "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)", (stamp,)
+        )
         self._mark_exact(db, "1", ())
 
     @staticmethod
@@ -254,53 +321,93 @@ class GraphStore:
 
     def is_exact(self, symbol_id: str) -> bool:
         """True if SCIP describes this symbol as it is now."""
-        row = self._db.execute("SELECT exact FROM graph_symbols WHERE id = ?", (symbol_id,)).fetchone()
+        row = self._db.execute(
+            "SELECT exact FROM graph_symbols WHERE id = ?", (symbol_id,)
+        ).fetchone()
         return bool(row and row["exact"])
 
     def file_source(self, path: str) -> str | None:
         """'scip' if every symbol in the file is exact, 'name' if any isn't, None if untracked."""
-        row = self._db.execute("SELECT MIN(exact) AS e FROM graph_symbols WHERE path = ?", (path,)).fetchone()
+        row = self._db.execute(
+            "SELECT MIN(exact) AS e FROM graph_symbols WHERE path = ?", (path,)
+        ).fetchone()
         return None if row["e"] is None else ("scip" if row["e"] else "name")
 
     def symbol(self, symbol_id: str) -> sqlite3.Row | None:
-        return self._db.execute("SELECT * FROM graph_symbols WHERE id = ?", (symbol_id,)).fetchone()
+        return self._db.execute(
+            "SELECT * FROM graph_symbols WHERE id = ?", (symbol_id,)
+        ).fetchone()
 
     def symbols(self, path: str | None = None) -> list[sqlite3.Row]:
         if path is None:
-            return self._db.execute("SELECT * FROM graph_symbols ORDER BY id").fetchall()
-        return self._db.execute("SELECT * FROM graph_symbols WHERE path = ? ORDER BY start_line", (path,)).fetchall()
+            return self._db.execute(
+                "SELECT * FROM graph_symbols ORDER BY id"
+            ).fetchall()
+        return self._db.execute(
+            "SELECT * FROM graph_symbols WHERE path = ? ORDER BY start_line",
+            (path,),
+        ).fetchall()
 
-    def edges_to(self, symbol_id: str, kinds: Iterable[str] | None = None) -> list[Edge]:
+    def edges_to(
+        self, symbol_id: str, kinds: Iterable[str] | None = None
+    ) -> list[Edge]:
         """Who uses ``symbol_id``, and how: SCIP edges from unchanged symbols, plus
         name matches from symbols edited or added since indexing."""
         out = {
-            (r["src"], r["kind"]): Edge(r["src"], symbol_id, r["kind"], r["path"], "scip")
+            (r["src"], r["kind"]): Edge(
+                r["src"], symbol_id, r["kind"], r["path"], "scip"
+            )
             for r in self._db.execute(
                 "SELECT e.src, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src "
-                "WHERE e.dst = ? AND s.exact = 1", (symbol_id,))
+                "WHERE e.dst = ? AND s.exact = 1",
+                (symbol_id,),
+            )
         }
         target = self.symbol(symbol_id)
         kind = kind_for_target(target["kind"] if target else None)
         name = symbol_id.split("::", 1)[-1].rsplit(".", 1)[-1]
         for r in self._db.execute(
             "SELECT n.src, n.path FROM graph_names n JOIN graph_symbols s ON s.id = n.src "
-            "WHERE n.name = ? AND s.exact = 0", (name,)):
+            "WHERE n.name = ? AND s.exact = 0",
+            (name,),
+        ):
             if r["src"] != symbol_id:
-                out.setdefault((r["src"], kind), Edge(r["src"], symbol_id, kind, r["path"], "name"))
+                out.setdefault(
+                    (r["src"], kind),
+                    Edge(r["src"], symbol_id, kind, r["path"], "name"),
+                )
         return _filter(out.values(), kinds)
 
-    def edges_from(self, symbol_id: str, kinds: Iterable[str] | None = None) -> list[Edge]:
+    def edges_from(
+        self, symbol_id: str, kinds: Iterable[str] | None = None
+    ) -> list[Edge]:
         """What ``symbol_id`` uses, and how."""
         if self.is_exact(symbol_id):
-            rows = self._db.execute("SELECT dst, kind, path FROM graph_edges WHERE src = ?", (symbol_id,))
-            return _filter([Edge(symbol_id, r["dst"], r["kind"], r["path"], "scip") for r in rows], kinds)
+            rows = self._db.execute(
+                "SELECT dst, kind, path FROM graph_edges WHERE src = ?",
+                (symbol_id,),
+            )
+            return _filter(
+                [
+                    Edge(symbol_id, r["dst"], r["kind"], r["path"], "scip")
+                    for r in rows
+                ],
+                kinds,
+            )
         path = symbol_id.split("::", 1)[0]
         rows = self._db.execute(
             "SELECT s.id, s.kind FROM graph_names n JOIN graph_symbols s ON s.name = n.name "
-            "WHERE n.src = ? AND s.kind IN (?, ?, ?)", (symbol_id, *DECL_KINDS),
+            "WHERE n.src = ? AND s.kind IN (?, ?, ?)",
+            (symbol_id, *DECL_KINDS),
         )
         return _filter(
-            [Edge(symbol_id, r["id"], kind_for_target(r["kind"]), path, "name") for r in rows if r["id"] != symbol_id],
+            [
+                Edge(
+                    symbol_id, r["id"], kind_for_target(r["kind"]), path, "name"
+                )
+                for r in rows
+                if r["id"] != symbol_id
+            ],
             kinds,
         )
 
@@ -337,7 +444,9 @@ class GraphStore:
                     queue.append((e.src, dist + 1))
         return out
 
-    def affected_tests(self, symbol_ids: Iterable[str], depth: int | None = None) -> list[str]:
+    def affected_tests(
+        self, symbol_ids: Iterable[str], depth: int | None = None
+    ) -> list[str]:
         """Test functions that can reach ``symbol_ids``: the ones to run after changing them."""
         seeds = list(symbol_ids)
         reach = set(seeds) | set(self.impact(seeds, depth))

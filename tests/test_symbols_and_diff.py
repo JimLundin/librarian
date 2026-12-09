@@ -13,14 +13,22 @@ def kinds(new: str) -> dict[str, ChangeKind]:
 
 def test_extracts_functions_classes_and_methods():
     syms = extract(P, SRC)
-    assert {"billing.py::total", "billing.py::Invoice", "billing.py::Invoice.amount",
-            "billing.py::Invoice.vat", "billing.py::<toplevel>"} == set(syms)
+    assert {
+        "billing.py::total",
+        "billing.py::Invoice",
+        "billing.py::Invoice.amount",
+        "billing.py::Invoice.vat",
+        "billing.py::<toplevel>",
+    } == set(syms)
     assert syms["billing.py::Invoice.amount"].parent == "billing.py::Invoice"
     assert syms["billing.py::total"].parent == "billing.py::"
 
 
 def test_body_change_is_not_a_signature_change():
-    new = BILLING.replace("return sum(i.price for i in items)", "return math.fsum(i.price for i in items)")
+    new = BILLING.replace(
+        "return sum(i.price for i in items)",
+        "return math.fsum(i.price for i in items)",
+    )
     assert kinds(new) == {"billing.py::total": ChangeKind.BODY}
 
 
@@ -41,7 +49,9 @@ def test_decorator_change_is_a_signature_change():
 
 
 def test_method_edit_does_not_touch_its_class():
-    new = BILLING.replace("return total(self.items)", "return total(self.items) or 0")
+    new = BILLING.replace(
+        "return total(self.items)", "return total(self.items) or 0"
+    )
     assert kinds(new) == {"billing.py::Invoice.amount": ChangeKind.BODY}
 
 
@@ -56,8 +66,13 @@ def test_module_constant_is_toplevel_body():
 
 
 def test_added_and_removed():
-    new = BILLING.replace("class Invoice:", "def refund(x):\n    return -x\n\n\nclass Invoice:")
-    new = new.replace("    @property\n    def vat(self):\n        return self.amount() * RATE\n", "")
+    new = BILLING.replace(
+        "class Invoice:", "def refund(x):\n    return -x\n\n\nclass Invoice:"
+    )
+    new = new.replace(
+        "    @property\n    def vat(self):\n        return self.amount() * RATE\n",
+        "",
+    )
     changes = {c.symbol_id: c for c in diff_source(P, SRC, new.encode())}
     assert changes["billing.py::refund"].kind is ChangeKind.ADDED
     assert changes["billing.py::refund"].parent == "billing.py::"
@@ -66,9 +81,13 @@ def test_added_and_removed():
 
 def test_unknown_language_is_whole_file():
     changes = diff_source("config.yaml", b"a: 1\n", b"a: 2\n")
-    assert [(c.symbol_id, c.kind) for c in changes] == [("config.yaml::*", ChangeKind.BODY)]
+    assert [(c.symbol_id, c.kind) for c in changes] == [
+        ("config.yaml::*", ChangeKind.BODY)
+    ]
 
 
 def test_new_file():
     changes = diff_source("new.py", None, b"def f():\n    pass\n")
-    assert {c.symbol_id for c in changes if c.kind is ChangeKind.ADDED} >= {"new.py::f"}
+    assert {c.symbol_id for c in changes if c.kind is ChangeKind.ADDED} >= {
+        "new.py::f"
+    }

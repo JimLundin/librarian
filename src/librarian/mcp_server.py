@@ -37,7 +37,9 @@ def build_server(root: Path):
         return d
 
     @mcp.tool()
-    def claim(items: list[dict], intent: str = "", agent: str | None = None) -> dict:
+    def claim(
+        items: list[dict], intent: str = "", agent: str | None = None
+    ) -> dict:
         """Claim symbols before editing them. All are granted or none.
 
         items: [{"symbol": "path/to/file.py::Class.method", "mode": "read|body|signature|add"}]
@@ -46,7 +48,10 @@ def build_server(root: Path):
         new symbols in it. State your intent: other agents see it on conflict.
         """
         result = store.claim(
-            who(agent), [(i["symbol"], Mode(i["mode"])) for i in items], intent, head_commit(root)
+            who(agent),
+            [(i["symbol"], Mode(i["mode"])) for i in items],
+            intent,
+            head_commit(root),
         )
         return {
             "ok": result.ok,
@@ -61,7 +66,9 @@ def build_server(root: Path):
         return {"renewed": store.renew(who(agent))}
 
     @mcp.tool()
-    def release(symbols: list[str] | None = None, agent: str | None = None) -> dict:
+    def release(
+        symbols: list[str] | None = None, agent: str | None = None
+    ) -> dict:
         """Release leases on the given symbols, or all of yours when you finish."""
         return {"released": store.release(who(agent), symbol_ids=symbols)}
 
@@ -103,7 +110,12 @@ def build_server(root: Path):
         return graph_store
 
     def edge_dict(e) -> dict:
-        return {"src": e.src, "dst": e.dst, "kind": e.kind, "exact": e.source == "scip"}
+        return {
+            "src": e.src,
+            "dst": e.dst,
+            "kind": e.kind,
+            "exact": e.source == "scip",
+        }
 
     @mcp.tool()
     def dependents(symbol: str, kinds: list[str] | None = None) -> list[dict]:
@@ -118,7 +130,9 @@ def build_server(root: Path):
         return [edge_dict(e) for e in graph().edges_from(symbol, kinds)]
 
     @mcp.tool()
-    def suggest_reads(symbols: list[str], agent: str | None = None) -> list[dict]:
+    def suggest_reads(
+        symbols: list[str], agent: str | None = None
+    ) -> list[dict]:
         """Read leases worth claiming for the symbols you plan to edit: the contracts
         they call, construct, read fields of or implement (not mere imports), minus
         what you already hold. Pass the result straight to claim()."""
@@ -127,10 +141,15 @@ def build_server(root: Path):
         g, me = graph(), who(agent)
         mine = {l.symbol_id for l in store.leases_for(me)}
         deps = {e.dst for s in symbols for e in g.edges_from(s, CONTRACT_KINDS)}
-        return [{"symbol": d, "mode": "read"} for d in sorted(deps - mine - set(symbols))]
+        return [
+            {"symbol": d, "mode": "read"}
+            for d in sorted(deps - mine - set(symbols))
+        ]
 
     @mcp.tool()
-    def impact(symbols: list[str], depth: int | None = None, tests_only: bool = False) -> dict:
+    def impact(
+        symbols: list[str], depth: int | None = None, tests_only: bool = False
+    ) -> dict:
         """Everything that transitively depends on these symbols (callers of callers,
         implementors, ...), with distance in hops, plus the tests that reach them.
         Use it to judge how risky a signature change is and which tests to run."""
@@ -139,8 +158,13 @@ def build_server(root: Path):
         tests = g.affected_tests(symbols, depth)
         if tests_only:
             return {"tests": tests}
-        return {"affected": [{"symbol": s, "hops": d} for s, d in sorted(reach.items(), key=lambda x: (x[1], x[0]))],
-                "tests": tests}
+        return {
+            "affected": [
+                {"symbol": s, "hops": d}
+                for s, d in sorted(reach.items(), key=lambda x: (x[1], x[0]))
+            ],
+            "tests": tests,
+        }
 
     @mcp.tool()
     def preview(path: str) -> list[str]:

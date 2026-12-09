@@ -32,14 +32,24 @@ from pathlib import Path
 
 from .edges import IMPLEMENTS, IMPORT, MEMBER, Edge, kind_for_target
 from .languages import spec_for
-from .symbols import DECL_KINDS, TOPLEVEL, Symbol, extract, import_lines, innermost, symbol_id
+from .symbols import (
+    DECL_KINDS,
+    TOPLEVEL,
+    Symbol,
+    extract,
+    import_lines,
+    innermost,
+    symbol_id,
+)
 
 DEFINITION = 0x1  # SymbolRole.Definition
 IMPORT_ROLE = 0x2  # SymbolRole.Import
 
 # rust-analyzer emits no is_implementation relationships, but its symbols encode
 # them: `.../impl#[Item][Priced]price().` implements `.../Priced#price().`
-_RUST_TRAIT_IMPL = re.compile(r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$")
+_RUST_TRAIT_IMPL = re.compile(
+    r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$"
+)
 _METHOD = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
 
 # ---------------------------------------------------------------------------
@@ -133,7 +143,9 @@ def _occurrence(buf: bytes) -> Occurrence:
         elif num == 8:  # SingleLineRange {line, start_character, end_character}
             f = {n: _int32(v) for n, _, v in _fields(val)}
             typed = (f.get(1, 0), f.get(2, 0), f.get(1, 0), f.get(3, 0))
-        elif num == 9:  # MultiLineRange {start_line, start_character, end_line, end_character}
+        elif (
+            num == 9
+        ):  # MultiLineRange {start_line, start_character, end_line, end_character}
             f = {n: _int32(v) for n, _, v in _fields(val)}
             typed = (f.get(1, 0), f.get(2, 0), f.get(3, 0), f.get(4, 0))
     sl, sc, el, ec = typed or _range(legacy)  # typed range wins, per the spec
@@ -156,7 +168,9 @@ def decode_index(data: bytes) -> list[Document]:
                 for snum, _, sval in _fields(dval):
                     if snum == 1:
                         sym = sval.decode()
-                    elif snum == 4:  # Relationship {symbol = 1, is_implementation = 3}
+                    elif (
+                        snum == 4
+                    ):  # Relationship {symbol = 1, is_implementation = 3}
                         rel = {rnum: rval for rnum, _, rval in _fields(sval)}
                         if rel.get(3) and 1 in rel:
                             rels.append(rel[1].decode())
@@ -178,8 +192,18 @@ def meta_path(index_path: Path) -> Path:
     return index_path.with_name(index_path.name + ".json")
 
 
-_SNAPSHOT_FIELDS = ("id", "kind", "start_line", "start_col", "end_line", "end_col",
-                    "name_line", "name_col", "header_hash", "body_hash")
+_SNAPSHOT_FIELDS = (
+    "id",
+    "kind",
+    "start_line",
+    "start_col",
+    "end_line",
+    "end_col",
+    "name_line",
+    "name_col",
+    "header_hash",
+    "body_hash",
+)
 
 
 def snapshot(path: str, source: bytes) -> dict:
@@ -187,7 +211,10 @@ def snapshot(path: str, source: bytes) -> dict:
     symbol's extent, name position and hashes as of indexing, and import lines."""
     return {
         "hash": content_hash(source),
-        "symbols": [[getattr(s, f) for f in _SNAPSHOT_FIELDS] for s in extract(path, source).values()],
+        "symbols": [
+            [getattr(s, f) for f in _SNAPSHOT_FIELDS]
+            for s in extract(path, source).values()
+        ],
         "imports": sorted(import_lines(path, source)),
     }
 
@@ -197,13 +224,23 @@ def snapshot_symbols(path: str, snap: dict) -> list[Symbol]:
     for row in snap.get("symbols", []):
         d = dict(zip(_SNAPSHOT_FIELDS, row))
         qual = d["id"].split("::", 1)[1]
-        out.append(Symbol(
-            id=d["id"], path=path, qualname=qual, kind=d["kind"], parent="",
-            start_line=d["start_line"], end_line=d["end_line"],
-            header_hash=d["header_hash"], body_hash=d["body_hash"],
-            start_col=d["start_col"], end_col=d["end_col"],
-            name_line=d["name_line"], name_col=d["name_col"],
-        ))
+        out.append(
+            Symbol(
+                id=d["id"],
+                path=path,
+                qualname=qual,
+                kind=d["kind"],
+                parent="",
+                start_line=d["start_line"],
+                end_line=d["end_line"],
+                header_hash=d["header_hash"],
+                body_hash=d["body_hash"],
+                start_col=d["start_col"],
+                end_col=d["end_col"],
+                name_line=d["name_line"],
+                name_col=d["name_col"],
+            )
+        )
     return out
 
 
@@ -221,9 +258,16 @@ def write_meta(index_path: Path, root: Path, commit: str | None) -> dict:
 
 def read_meta(index_path: Path) -> dict:
     p = meta_path(index_path)
-    meta = json.loads(p.read_text()) if p.exists() else {"commit": None, "files": {}}
+    meta = (
+        json.loads(p.read_text())
+        if p.exists()
+        else {"commit": None, "files": {}}
+    )
     # v1 stored only {path: hash}
-    meta["files"] = {k: (v if isinstance(v, dict) else {"hash": v}) for k, v in meta.get("files", {}).items()}
+    meta["files"] = {
+        k: (v if isinstance(v, dict) else {"hash": v})
+        for k, v in meta.get("files", {}).items()
+    }
     return meta
 
 
@@ -251,10 +295,14 @@ class _Target:
 @dataclass
 class ScipGraph:
     edges: list[Edge] = field(default_factory=list)
-    files: set[str] = field(default_factory=set)  # files this graph is authoritative for
+    files: set[str] = field(
+        default_factory=set
+    )  # files this graph is authoritative for
 
     @classmethod
-    def build(cls, root: Path, index_path: Path, only_exact: bool = True) -> "ScipGraph":
+    def build(
+        cls, root: Path, index_path: Path, only_exact: bool = True
+    ) -> "ScipGraph":
         """Typed edges from the index.
 
         Positions are read through the snapshot taken at indexing, so files that
@@ -279,7 +327,9 @@ class ScipGraph:
             if "symbols" in snap:
                 symbols = snapshot_symbols(path, snap)
                 imports[path] = set(snap.get("imports", []))
-            elif data is not None and content_hash(data) == snap["hash"]:  # v1 meta: fresh files only
+            elif (
+                data is not None and content_hash(data) == snap["hash"]
+            ):  # v1 meta: fresh files only
                 symbols = list(extract(path, data).values())
                 imports[path] = import_lines(path, data)
             else:
@@ -289,14 +339,20 @@ class ScipGraph:
                 graph.files.add(path)
             elif only_exact:
                 current[path] = extract(path, data) if data is not None else {}
-        indexed = {s.id: (s.header_hash, s.body_hash) for syms in containers.values() for s in syms}
+        indexed = {
+            s.id: (s.header_hash, s.body_hash)
+            for syms in containers.values()
+            for s in syms
+        }
 
         def exact(sid: str) -> bool:
             path = sid.split("::", 1)[0]
             if path not in current:
                 return True
             now = current[path].get(sid)
-            return now is not None and indexed.get(sid, (now.header_hash, now.body_hash)) == (now.header_hash, now.body_hash)
+            return now is not None and indexed.get(
+                sid, (now.header_hash, now.body_hash)
+            ) == (now.header_hash, now.body_hash)
 
         # Pass 1: SCIP symbol -> Librarian symbol, from definitions.
         defined: dict[str, _Target] = {}
@@ -304,15 +360,37 @@ class ScipGraph:
             if d.relative_path not in containers:
                 continue
             for occ in d.occurrences:
-                if occ.is_definition and occ.symbol and not occ.symbol.startswith("local "):
-                    empty = (occ.start_line, occ.start_char) == (occ.end_line, occ.end_char)
+                if (
+                    occ.is_definition
+                    and occ.symbol
+                    and not occ.symbol.startswith("local ")
+                ):
+                    empty = (occ.start_line, occ.start_char) == (
+                        occ.end_line,
+                        occ.end_char,
+                    )
                     # Empty-range definitions are the module itself (scip-typescript puts
                     # them at 0:0, which may fall inside the file's first declaration).
-                    owner = None if empty else innermost(containers[d.relative_path], occ.start_line + 1, occ.start_char)
+                    owner = (
+                        None
+                        if empty
+                        else innermost(
+                            containers[d.relative_path],
+                            occ.start_line + 1,
+                            occ.start_char,
+                        )
+                    )
                     if owner is None:
-                        defined[occ.symbol] = _Target(symbol_id(d.relative_path, TOPLEVEL), "toplevel", empty)
+                        defined[occ.symbol] = _Target(
+                            symbol_id(d.relative_path, TOPLEVEL),
+                            "toplevel",
+                            empty,
+                        )
                     else:
-                        own = (owner.name_line, owner.name_col) == (occ.start_line + 1, occ.start_char)
+                        own = (owner.name_line, owner.name_col) == (
+                            occ.start_line + 1,
+                            occ.start_char,
+                        )
                         defined[occ.symbol] = _Target(owner.id, owner.kind, own)
 
         seen: set[tuple[str, str, str, str]] = set()
@@ -321,7 +399,11 @@ class ScipGraph:
             key = (user, used, kind, path)
             if only_exact and not exact(user):
                 return
-            if user != used and not used.startswith(user + ".") and key not in seen:
+            if (
+                user != used
+                and not used.startswith(user + ".")
+                and key not in seen
+            ):
                 seen.add(key)
                 graph.edges.append(Edge(user, used, kind, path, "scip"))
 
@@ -333,15 +415,29 @@ class ScipGraph:
         for d in docs:
             for impl, target in d.implementations:
                 if impl in defined and target in defined:
-                    edge(defined[impl].id, defined[target].id, IMPLEMENTS, path_of(defined[impl].id))
-        methods: dict[tuple[str, str], list[str]] = defaultdict(list)  # (Trait, method) -> symbols
+                    edge(
+                        defined[impl].id,
+                        defined[target].id,
+                        IMPLEMENTS,
+                        path_of(defined[impl].id),
+                    )
+        methods: dict[tuple[str, str], list[str]] = defaultdict(
+            list
+        )  # (Trait, method) -> symbols
         for sym in defined:
             if m := _METHOD.search(sym):
                 methods[(m[1], m[2])].append(sym)
         for sym in defined:
             if m := _RUST_TRAIT_IMPL.search(sym):
-                for target in methods.get((m[1], m[2]), []):  # same-named traits: link all (safe side)
-                    edge(defined[sym].id, defined[target].id, IMPLEMENTS, path_of(defined[sym].id))
+                for target in methods.get(
+                    (m[1], m[2]), []
+                ):  # same-named traits: link all (safe side)
+                    edge(
+                        defined[sym].id,
+                        defined[target].id,
+                        IMPLEMENTS,
+                        path_of(defined[sym].id),
+                    )
 
         # Pass 2: references -> typed edges user -> used.
         for d in docs:
@@ -351,9 +447,17 @@ class ScipGraph:
                 if occ.is_definition or occ.symbol not in defined:
                     continue  # external symbols (stdlib, packages) and locals are skipped
                 target = defined[occ.symbol]
-                owner = innermost(containers[d.relative_path], occ.start_line + 1, occ.start_char)
-                user = owner.id if owner else symbol_id(d.relative_path, TOPLEVEL)
-                if occ.roles & IMPORT_ROLE or (occ.start_line + 1) in imports.get(d.relative_path, ()):
+                owner = innermost(
+                    containers[d.relative_path],
+                    occ.start_line + 1,
+                    occ.start_char,
+                )
+                user = (
+                    owner.id if owner else symbol_id(d.relative_path, TOPLEVEL)
+                )
+                if occ.roles & IMPORT_ROLE or (
+                    occ.start_line + 1
+                ) in imports.get(d.relative_path, ()):
                     kind = IMPORT
                 elif not target.own:
                     kind = MEMBER
