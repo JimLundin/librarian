@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Callable, Mapping
 lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
@@ -22,19 +22,11 @@ lazy from librarian.core.check import Decision
 PAYLOAD: Final = TypeAdapter(Payload)
 
 
-def _decode(text: str) -> Payload | None:
+def _decode(text: str) -> Payload:
     try:
         return PAYLOAD.validate_json(text)
     except ValidationError:
-        return None
-
-
-def _request(text: str, env: Mapping[str, str]) -> WriteRequest | None:
-    match _decode(text):
-        case None:
-            return None
-        case payload:
-            return write_request(payload, env.get(AGENT_ENV), str(Path.cwd()))
+        return Payload()
 
 
 def _decision(request: WriteRequest, env: Mapping[str, str]) -> Decision | None:
@@ -60,8 +52,9 @@ def run(
     stdin: IO[str] = sys.stdin,
     stderr: IO[str] = sys.stderr,
     env: Mapping[str, str] = os.environ,
+    cwd: Callable[[], Path] = Path.cwd,
 ) -> int:
-    match _request(stdin.read(), env):
+    match write_request(_decode(stdin.read()), env.get(AGENT_ENV), str(cwd())):
         case None:
             return ALLOWED
         case request:
