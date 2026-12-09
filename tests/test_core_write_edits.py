@@ -1,0 +1,77 @@
+from pathlib import PurePath
+from typing import Final
+
+from ordered.types import FrozenList
+
+from librarian.core.writes import (
+    EditInput,
+    Payload,
+    ToolInput,
+    new_content,
+    write_request,
+)
+
+TEXT: Final = b"x x x\n"
+
+
+def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
+    tool_input = ToolInput(file_path="a.py", content="x")
+    payload = Payload(tool_name="Write", tool_input=tool_input, cwd="/repo")
+    request = write_request(payload, "agent", "/hook")
+    assert request is not None
+    assert request.target == PurePath("/repo/a.py")
+    assert request.cwd == "/repo"
+    assert request.tool_input == tool_input
+
+
+def test_an_empty_payload_cwd_falls_back_to_the_hook_cwd() -> None:
+    payload = Payload(
+        tool_name="MultiEdit",
+        tool_input=ToolInput(file_path="a.py"),
+        cwd="",
+        session_id="",
+    )
+    request = write_request(payload, "", "/hook")
+    assert request is not None
+    assert request.target == PurePath("/hook/a.py")
+    assert request.agent == "unknown-agent"
+
+
+def test_a_single_edit_replaces_one_match_or_every_match() -> None:
+    once = ToolInput(old_string="x", new_string="y", replace_all=False)
+    every = ToolInput(old_string="x", new_string="y", replace_all=True)
+    assert new_content("Edit", once, TEXT) == b"y x x\n"
+    assert new_content("Edit", every, TEXT) == b"y y y\n"
+
+
+def test_multi_edit_replaces_one_match_or_every_match() -> None:
+    edits = FrozenList((
+        EditInput(old_string="x", new_string="y"),
+        EditInput(old_string="x", new_string="z", replace_all=True),
+    ))
+    assert new_content("MultiEdit", ToolInput(edits=edits), TEXT) == b"y z z\n"
+
+
+def test_a_failed_edit_in_a_multi_edit_gives_nothing() -> None:
+    edits = FrozenList((
+        EditInput(old_string="q", new_string="y"),
+        EditInput(old_string="x", new_string="z"),
+    ))
+    assert new_content("MultiEdit", ToolInput(edits=edits), TEXT) is None
+
+
+def test_an_edit_ignores_a_list_of_edits() -> None:
+    edits = FrozenList((EditInput(old_string="x", new_string="y"),))
+    tool_input = ToolInput(old_string="x", new_string="z", edits=edits)
+    assert new_content("Edit", tool_input, TEXT) == b"z x x\n"
+
+
+def test_edits_keep_bytes_that_are_not_utf8() -> None:
+    raw = b"\xff x\n"
+    edit = ToolInput(old_string="x", new_string="y")
+    assert new_content("Edit", edit, raw) == b"\xff y\n"
+
+
+def test_write_encodes_the_content_as_utf8() -> None:
+    written = new_content("Write", ToolInput(content="é"), b"old")
+    assert written == "é".encode()
