@@ -36,6 +36,7 @@ DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 TSCONFIG: Final = "tsconfig.json"
+UV_LOCK: Final = "uv.lock"
 
 
 @final
@@ -252,6 +253,7 @@ class Librarian:
             self.checkout.tracked_files(),
             available(),
             has_tsconfig=self.checkout.has(TSCONFIG),
+            has_uv_lock=self.checkout.has(UV_LOCK),
         )
 
     def _record_index(self) -> IndexMeta:

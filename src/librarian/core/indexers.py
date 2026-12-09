@@ -10,6 +10,7 @@ lazy from librarian.core.scip import IndexMeta
 
 SEPARATOR: Final = ";;"
 INFER_TSCONFIG: Final = " --infer-tsconfig"
+UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 RUST_TOOLCHAIN: Final = "stable"
@@ -30,6 +31,7 @@ class Indexer:
     suffixes: FrozenOrderedSet[str]
     names: FrozenOrderedSet[str]
     needs_tsconfig: bool
+    runs_in_uv: bool
 
     def matches(self, path: str) -> bool:
         pure = PurePosixPath(path)
@@ -53,6 +55,7 @@ INDEXERS: Final = FrozenList((
         FrozenOrderedSet((".py", ".pyi")),
         FrozenOrderedSet(),
         needs_tsconfig=False,
+        runs_in_uv=True,
     ),
     Indexer(
         "typescript",
@@ -62,6 +65,7 @@ INDEXERS: Final = FrozenList((
         FrozenOrderedSet((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")),
         FrozenOrderedSet(),
         needs_tsconfig=True,
+        runs_in_uv=False,
     ),
     Indexer(
         "rust",
@@ -73,6 +77,7 @@ INDEXERS: Final = FrozenList((
         FrozenOrderedSet(),
         FrozenOrderedSet(("Cargo.toml",)),
         needs_tsconfig=False,
+        runs_in_uv=False,
     ),
 ))
 
@@ -85,10 +90,14 @@ def wanted(files: Sequence[str]) -> FrozenList[Indexer]:
     )
 
 
-def command_for(indexer: Indexer, *, has_tsconfig: bool) -> str:
-    if indexer.needs_tsconfig and not has_tsconfig:
-        return indexer.command + INFER_TSCONFIG
-    return indexer.command
+def command_for(
+    indexer: Indexer, *, has_tsconfig: bool, has_uv_lock: bool
+) -> str:
+    prefix = UV_RUN if indexer.runs_in_uv and has_uv_lock else ""
+    suffix = (
+        INFER_TSCONFIG if indexer.needs_tsconfig and not has_tsconfig else ""
+    )
+    return prefix + indexer.command + suffix
 
 
 def plan(
@@ -96,6 +105,7 @@ def plan(
     installed: FrozenOrderedSet[Tool],
     *,
     has_tsconfig: bool,
+    has_uv_lock: bool,
 ) -> IndexPlan:
     present = wanted(files)
     ready = FrozenList(
@@ -104,7 +114,10 @@ def plan(
     return IndexPlan(
         FrozenList(step for indexer in ready for step in indexer.setup),
         FrozenList(
-            command_for(indexer, has_tsconfig=has_tsconfig) for indexer in ready
+            command_for(
+                indexer, has_tsconfig=has_tsconfig, has_uv_lock=has_uv_lock
+            )
+            for indexer in ready
         ),
         FrozenList(indexer for indexer in present if indexer not in ready),
     )

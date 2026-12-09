@@ -77,24 +77,49 @@ def test_indexers_match_by_suffix_or_file_name() -> None:
 
 
 def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
-    assert command_for(TYPESCRIPT, has_tsconfig=True) == TYPESCRIPT.command
-    assert command_for(TYPESCRIPT, has_tsconfig=False) == (
+    assert (
+        command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=False)
+        == TYPESCRIPT.command
+    )
+    assert command_for(TYPESCRIPT, has_tsconfig=False, has_uv_lock=False) == (
         f"{TYPESCRIPT.command} --infer-tsconfig"
     )
-    assert command_for(PYTHON, has_tsconfig=False) == PYTHON.command
+    assert (
+        command_for(PYTHON, has_tsconfig=False, has_uv_lock=False)
+        == PYTHON.command
+    )
+
+
+def test_python_runs_in_the_uv_environment_only_beside_a_uv_lock() -> None:
+    assert command_for(PYTHON, has_tsconfig=True, has_uv_lock=True) == (
+        f"uv run --frozen --all-packages {PYTHON.command}"
+    )
+    assert (
+        command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=True)
+        == TYPESCRIPT.command
+    )
+    assert (
+        command_for(RUST, has_tsconfig=True, has_uv_lock=True) == RUST.command
+    )
 
 
 def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
     files = ("src/a.py", "app.ts", "Cargo.toml")
     assert plan(
-        files, FrozenOrderedSet((Tool.RUSTUP,)), has_tsconfig=True
+        files,
+        FrozenOrderedSet((Tool.RUSTUP,)),
+        has_tsconfig=True,
+        has_uv_lock=False,
     ) == IndexPlan(
         RUST.setup,
         FrozenList((RUST.command,)),
         FrozenList((PYTHON, TYPESCRIPT)),
     )
     assert plan(
-        files, FrozenOrderedSet((Tool.NPX,)), has_tsconfig=True
+        files,
+        FrozenOrderedSet((Tool.NPX,)),
+        has_tsconfig=True,
+        has_uv_lock=False,
     ) == IndexPlan(
         FrozenList(),
         FrozenList((PYTHON.command, TYPESCRIPT.command)),
