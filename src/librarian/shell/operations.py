@@ -6,6 +6,7 @@ lazy from pathlib import Path, PurePath
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import AUTO_INTENT, Decision, decide, needed
+from librarian.core.codemap import CodeMap
 from librarian.core.diff import Change, diff_source
 from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
 from librarian.core.graph import Impact, affected_tests, reads_to_claim
@@ -231,6 +232,41 @@ class Librarian:
             self.repository.head_commit(),
             self.repository.contents(self.index.indexed_paths()),
         )
+
+    def _index_now(self) -> None:
+        if self.index.built() is None:
+            _ = self.build_index()
+
+    def _committed_changes(self, base: str) -> FrozenList[Change]:
+        repository = self.repository
+        return FrozenList(
+            change
+            for path in graphed(repository.changed_paths(base))
+            for change in diff_source(
+                path,
+                repository.read_revision(path, base),
+                repository.read_revision(path),
+            )
+        )
+
+    def _changes_since(self, base: str | None) -> FrozenList[Change]:
+        match base:
+            case None:
+                return FrozenList()
+            case _:
+                return self._committed_changes(self.repository.merge_base(base))
+
+    def codemap(self, base: str | None = None) -> CodeMap:
+        self._index_now()
+        changes = self._changes_since(base)
+        impact = self.impact(FrozenList(change.symbol_id for change in changes))
+        symbols = self.graph.symbols()
+        edges = FrozenList(
+            edge
+            for symbol in symbols
+            for edge in self.graph.edges_from(symbol.id)
+        )
+        return CodeMap(base, symbols, edges, changes, impact)
 
     def build_index(self) -> IndexPlan:
         chosen = self._plan_index()

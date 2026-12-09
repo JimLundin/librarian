@@ -8,6 +8,7 @@ lazy from collections.abc import Sequence
 
 from pydantic import Field, TypeAdapter
 
+from librarian.core.codemap import page, summary
 from librarian.core.leases import AGENT_ENV, agent_name
 from librarian.core.writes import report
 from librarian.shell.front import hook
@@ -63,10 +64,27 @@ class McpCommand:
         return OK
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class MapCommand:
+    command: Literal["map"]
+    repo: str
+    base: str | None
+    summary: bool
+
+    def run(self, librarian: Librarian) -> int:
+        codemap = librarian.codemap(self.base)
+        _ = sys.stdout.write(
+            summary(codemap) if self.summary else page(codemap)
+        )
+        return OK
+
+
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 type Command = Annotated[
-    HookCommand | GateCommand | McpCommand, Field(discriminator="command")
+    HookCommand | GateCommand | McpCommand | MapCommand,
+    Field(discriminator="command"),
 ]
 COMMAND: Final = TypeAdapter[Command](Command)
 
@@ -90,6 +108,18 @@ def build_parser() -> argparse.ArgumentParser:
     found = sub.add_parser("gate", help="pre-commit check of staged changes")
     _ = found.add_argument("--agent")
     _ = found.add_argument("--no-notify", action="store_true")
+
+    drawn = sub.add_parser(
+        "map", help="write an HTML map of the codebase to stdout for CI"
+    )
+    _ = drawn.add_argument(
+        "--base", help="mark the symbols changed since this revision"
+    )
+    _ = drawn.add_argument(
+        "--summary",
+        action="store_true",
+        help="write a Markdown summary instead of the HTML",
+    )
     return parser
 
 

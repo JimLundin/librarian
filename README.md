@@ -2,11 +2,12 @@
 
 Symbol-level leases for parallel coding agents, part of Orchestra. Agents claim functions, classes and methods in one of four modes (read, body, signature, add), and edits that conflict with another agent's lease are refused.
 
-Install with `uv tool install .` (add `--with mcp` for the MCP server). Librarian has three entry points, one for each program that calls it:
+Install with `uv tool install .` (add `--with mcp` for the MCP server). Librarian has four entry points, one for each program that calls it:
 
 - `librarian mcp` runs the MCP server that agents use to claim, renew and release leases and to read the symbol graph. Start one per agent with `LIBRARIAN_AGENT` set.
 - `librarian hook` is Claude Code's PreToolUse hook for Write, Edit and MultiEdit. It refuses an edit that conflicts with another agent's lease.
 - `librarian gate --agent <name>` is git's pre-commit hook. It checks the staged changes against the leases, notifies agents whose code depends on a changed contract, and rebuilds a stale index in the background.
+- `librarian map --base <rev>` is for CI. It builds the index if there is none, then writes an HTML map of the symbol graph to stdout that marks the symbols changed since `<rev>`, their dependents and the affected tests. With `--summary` it writes them as Markdown for the job summary.
 
 The first graph query starts building a SCIP index in the background for exact references; until it lands, references are matched by name. Librarian fetches scip-python and scip-typescript through npx and rust-analyzer through rustup; without them, names are all there is. Expired leases are dropped whenever leases are read or claimed.
 

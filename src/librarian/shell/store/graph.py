@@ -335,6 +335,15 @@ class GraphStore:
             )
         return FrozenOrderedDict((target.id, target.kind) for target in found)
 
+    def symbols(self) -> FrozenList[NamedTarget]:
+        with connect(self.path) as db:
+            return fetch(
+                db,
+                TARGETS,
+                "SELECT id, kind FROM graph_symbols WHERE kind != ? ORDER BY path, id",
+                (SymbolKind.FILE.value,),
+            )
+
     def kind_of(self, symbol_id: str) -> SymbolKind | None:
         return self.kinds((symbol_id,)).get(symbol_id)
 

@@ -9,6 +9,7 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import (
     GIT_STATUS_WT_NEW,
     Blob,
+    Commit,
     Index,
     IndexEntry,
     Oid,
@@ -141,6 +142,30 @@ class RepositoryStore:
             if untracked and flags & GIT_STATUS_WT_NEW
         )
         return FrozenList(sorted(FrozenOrderedSet((*tracked, *new))))
+
+    def merge_base(self, revision: str) -> str:
+        repository = self.repository
+        base = repository.revparse_single(revision).peel(Commit).id
+        return str(repository.merge_base(base, repository.head.target))
+
+    def changed_paths(self, base: str) -> FrozenList[str]:
+        repository = self.repository
+        deltas = (
+            repository
+            .revparse_single(base)
+            .peel(Tree)
+            .diff_to_tree(repository.head.peel(Tree))
+            .deltas
+        )
+        return FrozenList(
+            sorted(
+                FrozenOrderedSet(
+                    path
+                    for delta in deltas
+                    for path in (delta.old_file.path, delta.new_file.path)
+                )
+            )
+        )
 
     def head_commit(self) -> str | None:
         repository = self.repository
