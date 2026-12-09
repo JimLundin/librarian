@@ -19,6 +19,7 @@ from pygit2 import (
 )
 
 from librarian.core.sync import FileStat
+from librarian.core.tree import FileTree, InvalidPath, file_tree, parse_paths
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
@@ -124,6 +125,13 @@ class Checkout:
 
     def _indexed(self) -> FrozenList[str]:
         return FrozenList(self._entries())
+
+    def tree(self) -> FileTree | InvalidPath:
+        match parse_paths(self._indexed()):
+            case InvalidPath() as invalid:
+                return invalid
+            case paths:
+                return file_tree(paths)
 
     def staged_paths(self) -> FrozenList[str]:
         index = self._index()

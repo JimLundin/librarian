@@ -1,0 +1,167 @@
+from typing import Final
+lazy from collections.abc import Sequence
+lazy from pathlib import Path
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from ordered.types import FrozenList
+
+from librarian.core.tree import (
+    ROOT,
+    Directory,
+    Fault,
+    FileTree,
+    InvalidPath,
+    InvalidSegment,
+    Language,
+    NotADirectory,
+    NotAFile,
+    RepoPath,
+    Role,
+    Segment,
+    Untracked,
+    classify,
+    file_tree,
+    parse_path,
+    parse_paths,
+    parse_segment,
+)
+from librarian.shell.infrastructure.checkout import Checkout
+from tests.support import init, stage
+
+TRACKED: Final = FrozenList((
+    "checks/src/checks/cli.py",
+    "packages/rust/src/lib.rs",
+    "packages/rust/Cargo.toml",
+    "README.md",
+))
+SEGMENTS: Final = st.text(min_size=1).filter(
+    lambda text: "/" not in text and text not in {".", ".."}
+)
+
+
+def _path(text: str) -> RepoPath:
+    parsed = parse_path(text)
+    assert isinstance(parsed, RepoPath)
+    return parsed
+
+
+def _children(path: RepoPath) -> FrozenList[str]:
+    found = _tree().directory(path)
+    assert isinstance(found, Directory)
+    return FrozenList(str(child.path) for child in found.children)
+
+
+def _tree() -> FileTree:
+    parsed = parse_paths(TRACKED)
+    assert not isinstance(parsed, InvalidPath)
+    return file_tree(parsed)
+
+
+@given(st.lists(SEGMENTS, min_size=1))
+def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
+    path = RepoPath(FrozenList(Segment(segment) for segment in segments))
+    assert parse_path(str(path)) == path
+
+
+@pytest.mark.parametrize(
+    ("text", "fault"),
+    [
+        ("", Fault.EMPTY),
+        (".", Fault.CURRENT),
+        ("..", Fault.PARENT),
+        ("a/b", Fault.SEPARATOR),
+    ],
+)
+def test_a_segment_rejects_what_is_not_one_name(
+    text: str, fault: Fault
+) -> None:
+    assert parse_segment(text) == InvalidSegment(text, fault)
+
+
+def test_a_path_names_its_invalid_segment() -> None:
+    assert parse_path("a/../b") == InvalidPath(
+        "a/../b", InvalidSegment("..", Fault.PARENT)
+    )
+
+
+def test_an_invalid_path_names_its_text_and_fault() -> None:
+    assert str(parse_path("a//b")) == "'a//b' has a bad segment '' (empty)"
+
+
+@pytest.mark.parametrize(
+    ("text", "language", "role"),
+    [
+        ("src/librarian/core/tree.py", Language.PYTHON, Role.SOURCE),
+        ("tools/build.py", Language.PYTHON, Role.SOURCE),
+        ("tests/test_tree.py", Language.PYTHON, Role.TEST),
+        ("pkg/test_unit.py", Language.PYTHON, Role.TEST),
+        ("tests/conftest.py", Language.PYTHON, Role.TEST),
+        ("crates/core/src/lib.rs", Language.RUST, Role.SOURCE),
+        ("crates/core/tests/round.rs", Language.RUST, Role.TEST),
+        ("crates/core/src/parse_test.rs", Language.RUST, Role.TEST),
+        ("web/src/app.ts", Language.TYPESCRIPT, Role.SOURCE),
+        ("web/src/app.test.ts", Language.TYPESCRIPT, Role.TEST),
+        ("web/__tests__/app.tsx", Language.TYPESCRIPT, Role.TEST),
+        ("README.md", Language.MARKDOWN, Role.DOC),
+        ("docs/guide.txt", Language.OTHER, Role.DOC),
+        ("src/librarian/py.typed", Language.OTHER, Role.SOURCE),
+        ("pyproject.toml", Language.TOML, Role.CONFIG),
+        ("crates/core/Cargo.toml", Language.TOML, Role.CONFIG),
+        (".gitignore", Language.OTHER, Role.CONFIG),
+    ],
+)
+def test_the_classifier_assigns_each_role(
+    text: str, language: Language, role: Role
+) -> None:
+    assert str(classify(_path(text))) == f"{text} ({language} {role})"
+
+
+def test_directory_finds_a_tracked_directory() -> None:
+    assert _children(_path("packages/rust")) == (
+        "packages/rust/Cargo.toml",
+        "packages/rust/src",
+    )
+
+
+def test_file_finds_a_tracked_file() -> None:
+    path = _path("checks/src/checks/cli.py")
+    assert _tree().file(path) == classify(path)
+
+
+def test_the_root_holds_the_top_level() -> None:
+    assert _children(ROOT) == ("README.md", "checks", "packages")
+
+
+def test_lookups_name_an_untracked_path() -> None:
+    path = _path("packages/python")
+    tree = _tree()
+    assert (tree.directory(path), tree.file(path)) == (
+        Untracked(path),
+        Untracked(path),
+    )
+
+
+def test_lookups_name_a_path_of_the_wrong_kind() -> None:
+    directory = _path("packages/rust")
+    file = _path("README.md")
+    tree = _tree()
+    assert (tree.file(directory), tree.directory(file)) == (
+        NotAFile(directory),
+        NotADirectory(file),
+    )
+
+
+def test_a_checkout_builds_the_tree_of_its_tracked_files(
+    tmp_path: Path,
+) -> None:
+    init(tmp_path)
+    for text in (*TRACKED, "untracked.py"):
+        target = tmp_path / text
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _ = target.write_text(text, encoding="utf-8")
+    stage(tmp_path, *TRACKED)
+    checkout = Checkout.at(tmp_path)
+    assert checkout is not None
+    assert checkout.tree() == _tree()
