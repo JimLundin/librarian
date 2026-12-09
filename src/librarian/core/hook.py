@@ -49,39 +49,54 @@ class WriteRequest:
 def write_request(
     payload: Payload, agent: str | None, cwd: str
 ) -> WriteRequest | None:
-    tool = payload.get("tool_name", "")
-    tool_input = payload.get("tool_input", ToolInput())
-    file_path = tool_input.get("file_path")
-    if tool not in WRITE_TOOLS or not file_path:
-        return None
-    where = payload.get("cwd") or cwd
-    return WriteRequest(
-        tool,
-        PurePath(where) / file_path,
-        where,
-        agent or payload.get("session_id") or UNKNOWN_AGENT,
-        tool_input,
-    )
+    match payload:
+        case {
+            "tool_name": tool,
+            "tool_input": {"file_path": file_path} as tool_input,
+        } if tool in WRITE_TOOLS and file_path:
+            where = payload.get("cwd") or cwd
+            return WriteRequest(
+                tool,
+                PurePath(where) / file_path,
+                where,
+                agent or payload.get("session_id") or UNKNOWN_AGENT,
+                tool_input,
+            )
+        case _:
+            return None
 
 
 def _apply(text: str | None, edit: EditInput) -> str | None:
-    old = edit.get("old_string", "")
-    if text is None or old not in text:
-        return None
-    new = edit.get("new_string", "")
-    count = -1 if edit.get("replace_all", False) else 1
-    return text.replace(old, new, count)
+    match text, edit:
+        case str(), {"old_string": old, "new_string": new} if old in text:
+            return text.replace(old, new, -1 if edit.get("replace_all") else 1)
+        case _:
+            return None
 
 
 def _edits(tool: str, tool_input: ToolInput) -> Sequence[EditInput]:
-    return tool_input.get("edits", ()) if tool == MULTI_EDIT else (tool_input,)
+    match tool_input:
+        case {"edits": edits} if tool == MULTI_EDIT:
+            return edits
+        case _ if tool == MULTI_EDIT:
+            return ()
+        case _:
+            return (tool_input,)
+
+
+def _written(tool_input: ToolInput) -> bytes | None:
+    match tool_input:
+        case {"content": content}:
+            return content.encode()
+        case _:
+            return None
 
 
 def new_content(
     tool: str, tool_input: ToolInput, current: bytes | None
 ) -> bytes | None:
     if tool == WRITE:
-        return tool_input.get("content", "").encode()
+        return _written(tool_input)
     if current is None:
         return None
     text: str | None = current.decode(errors="surrogateescape")

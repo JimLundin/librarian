@@ -13,7 +13,6 @@ TIMEOUT = 60
 @contextmanager
 def connect(path: Path) -> Generator[sqlite3.Connection]:
     db = sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
-    db.row_factory = sqlite3.Row
     _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
     try:
         yield db
@@ -39,8 +38,12 @@ def fetch[T](
     sql: str,
     parameters: Parameters = (),
 ) -> FrozenList[T]:
-    rows: list[sqlite3.Row] = db.execute(sql, parameters).fetchall()
-    return adapter.validate_python(FrozenList(map(dict, rows)))
+    cursor = db.execute(sql, parameters)
+    columns = FrozenList(name for name, *_ in cursor.description)
+    rows: list[Sequence[object]] = cursor.fetchall()
+    return adapter.validate_python(
+        FrozenList(dict(zip(columns, row, strict=True)) for row in rows)
+    )
 
 
 def one[T](

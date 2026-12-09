@@ -8,12 +8,13 @@ from ordered.types import FrozenList
 
 from librarian.core.diff import diff_source
 from librarian.core.edges import CONTRACT_KINDS, EdgeKind
-from librarian.core.leases import AGENT_ENV, Lease, Mode, Request, agent_name
+from librarian.core.leases import AGENT_ENV, Mode, Request, agent_name
 from librarian.core.symbols import extract
 from librarian.core.views import (
     ClaimView,
     EdgeView,
     ImpactView,
+    LeaseView,
     ReadSuggestion,
     Released,
     Renewed,
@@ -21,6 +22,7 @@ from librarian.core.views import (
     claim_view,
     edge_views,
     impact_view,
+    lease_views,
     suggested_reads,
     symbol_views,
 )
@@ -102,11 +104,11 @@ class Tools:
     ) -> Released:
         return Released(released=self.store.release(_who(agent), symbols))
 
-    def who_owns(self, symbol: str) -> Listed[Lease]:
-        return FrozenList(self.store.who_owns(symbol))
+    def who_owns(self, symbol: str) -> Listed[LeaseView]:
+        return lease_views(self.store.who_owns(symbol))
 
-    def my_leases(self, agent: str | None = None) -> Listed[Lease]:
-        return FrozenList(self.store.leases_for(_who(agent)))
+    def my_leases(self, agent: str | None = None) -> Listed[LeaseView]:
+        return lease_views(self.store.leases_for(_who(agent)))
 
     def notices(self, agent: str | None = None) -> Listed[str]:
         return FrozenList(

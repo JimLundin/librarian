@@ -10,9 +10,19 @@ from librarian.core.symbols import DECLARATIONS, Symbol
 lazy from librarian.core.wire import Listed
 
 
+class LeaseView(TypedDict):
+    id: int
+    agent: str
+    symbol: str
+    mode: str
+    intent: str
+    base_commit: str | None
+    expires_at: float
+
+
 class ClaimView(TypedDict):
     ok: bool
-    granted: Listed[Lease]
+    granted: Listed[LeaseView]
     conflicts: Listed[str]
     error: str | None
 
@@ -53,10 +63,25 @@ class ImpactView(TypedDict):
     tests: Listed[str]
 
 
+def lease_views(leases: Sequence[Lease]) -> Listed[LeaseView]:
+    return FrozenList(
+        LeaseView(
+            id=lease.id,
+            agent=lease.agent,
+            symbol=lease.symbol_id,
+            mode=lease.mode.value,
+            intent=lease.intent,
+            base_commit=lease.base_commit,
+            expires_at=lease.expires_at,
+        )
+        for lease in leases
+    )
+
+
 def claim_view(result: ClaimResult) -> ClaimView:
     return ClaimView(
         ok=result.ok,
-        granted=FrozenList(result.granted),
+        granted=lease_views(result.granted),
         conflicts=FrozenList(str(conflict) for conflict in result.conflicts),
         error=result.error,
     )

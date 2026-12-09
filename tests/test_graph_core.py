@@ -1,0 +1,94 @@
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core.edges import (
+    Edge,
+    EdgeKind,
+    Evidence,
+    kind_for_target,
+    parse_kinds,
+)
+from librarian.core.graph import (
+    NamedTarget,
+    edges_from_names,
+    is_test,
+    start_walk,
+    step,
+)
+from librarian.core.indexers import INDEXERS, command_for, configured, wanted
+from librarian.core.symbols import SymbolKind
+
+PYTHON, TYPESCRIPT, RUST = INDEXERS
+
+
+def test_a_target_kind_names_the_edge_kind() -> None:
+    assert kind_for_target(SymbolKind.FUNCTION) is EdgeKind.CALL
+    assert kind_for_target(SymbolKind.CLASS) is EdgeKind.TYPE
+    assert kind_for_target(SymbolKind.TOPLEVEL) is EdgeKind.REF
+    assert kind_for_target(None) is EdgeKind.REF
+
+
+def test_kinds_parse_from_a_comma_list() -> None:
+    assert parse_kinds("call,type") == FrozenList((
+        EdgeKind.CALL,
+        EdgeKind.TYPE,
+    ))
+    assert parse_kinds(None) is None
+
+
+def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
+    targets = FrozenList((
+        NamedTarget("b.py::helper", SymbolKind.FUNCTION),
+        NamedTarget("b.py::Model", SymbolKind.CLASS),
+        NamedTarget("a.py::run", SymbolKind.FUNCTION),
+    ))
+    model = Edge(
+        "a.py::run", "b.py::Model", EdgeKind.TYPE, "a.py", Evidence.NAME
+    )
+    helper = Edge(
+        "a.py::run", "b.py::helper", EdgeKind.CALL, "a.py", Evidence.NAME
+    )
+    assert edges_from_names("a.py::run", targets, None) == FrozenList((
+        model,
+        helper,
+    ))
+    calls = edges_from_names("a.py::run", targets, (EdgeKind.CALL,))
+    assert calls == FrozenList((helper,))
+
+
+def test_a_walk_of_depth_zero_goes_nowhere() -> None:
+    assert not start_walk(("a",), 0).frontier
+    assert start_walk(("a",), 1).frontier == FrozenList(("a",))
+
+
+def test_a_step_reaches_new_users_and_remembers_them() -> None:
+    uses = FrozenOrderedDict({
+        "a": FrozenList((Edge("b", "a", EdgeKind.CALL, "b.py"),))
+    })
+    walk = step(start_walk(("a", "z"), None), uses, None)
+    assert walk.reached == FrozenOrderedDict({"b": 1})
+    assert walk.seen == FrozenOrderedSet(("a", "z", "b"))
+    assert walk.frontier == FrozenList(("b",))
+
+
+def test_the_path_ends_at_the_first_separator() -> None:
+    assert is_test("tests/a.py::helper")
+    assert is_test("a.py::test_total")
+    assert not is_test("a.py::helpers::test_total")
+
+
+def test_indexers_match_by_suffix_or_file_name() -> None:
+    assert wanted(("src/a.py", "Cargo.toml")) == FrozenList((PYTHON, RUST))
+    assert wanted(("app.ts",)) == FrozenList((TYPESCRIPT,))
+    assert not wanted(("README.md",))
+
+
+def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
+    assert command_for(TYPESCRIPT, has_tsconfig=True) == TYPESCRIPT.command
+    assert command_for(TYPESCRIPT, has_tsconfig=False) == (
+        f"{TYPESCRIPT.command} --infer-tsconfig"
+    )
+    assert command_for(PYTHON, has_tsconfig=False) == PYTHON.command
+
+
+def test_configured_commands_split_on_the_separator() -> None:
+    assert configured(" a x ;; ;;b") == FrozenList(("a x", "b"))

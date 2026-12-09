@@ -42,7 +42,7 @@ CONTRACT_KINDS = FrozenList(
 )
 
 
-TARGET_KINDS = FrozenOrderedDict({
+TARGET_KINDS = FrozenOrderedDict[SymbolKind | None, EdgeKind]({
     SymbolKind.FUNCTION: EdgeKind.CALL,
     SymbolKind.CLASS: EdgeKind.TYPE,
     SymbolKind.CONTRACT: EdgeKind.TYPE,
@@ -59,7 +59,7 @@ class Edge:
 
 
 def kind_for_target(target: SymbolKind | None) -> EdgeKind:
-    return TARGET_KINDS.get(target, EdgeKind.REF) if target else EdgeKind.REF
+    return TARGET_KINDS.get(target, EdgeKind.REF)
 
 
 def parse_kinds(value: str | None) -> FrozenList[EdgeKind] | None:
