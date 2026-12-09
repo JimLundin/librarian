@@ -218,18 +218,24 @@ reserving early, not a hard requirement.
 
 ## Roadmap
 
-- **v1:** Python, symbol leases, hook, gate, MCP, heuristic graph.
-- **v2 (this):** SCIP-backed reference graph with freshness fallback;
-  `dependents` and `suggest_reads` (read leases derived from what code calls).
+Done:
+
+- **v1:** Python; symbol leases; hook, gate and MCP server; name-based graph.
+- **v2:** SCIP-backed reference graph; `dependents` and `suggest_reads`.
 - **v2.1:** TypeScript / JavaScript and Rust; multi-language indexing;
   implementations as dependents.
-- **v3.0 (this):** persistent typed graph in SQLite, per-symbol exactness,
+- **v3.0 (current):** persistent typed graph in SQLite, per-symbol exactness,
   incremental sync, transitive `impact` and `affected_tests`.
-- **v2.2:** Go spec; optional auto-claim of read leases in the hook; split
-  imports out of `<toplevel>`.
-- **next:** a lease/graph service for agents on separate machines; feed the
-  graph to the Composer (conflict-aware task split) and Rehearsal (run only
-  `affected_tests` for the overlap of two agents' changes).
+
+Next:
+
+- A lease and graph service, so agents on separate machines or containers
+  share one store (only `leases.py` and `graphdb.py` change).
+- Split imports out of `<toplevel>`, so two agents adding imports to one file
+  don't conflict.
+- Go support; optional auto-claim of read leases in the hook.
+- Feed the graph to the Composer (conflict-aware task split) and Rehearsal
+  (run only `affected_tests` for the overlap of two agents' changes).
 
 ## Known limits
 
