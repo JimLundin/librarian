@@ -1,16 +1,38 @@
+import os
+import sys
 from dataclasses import dataclass, field
 from enum import StrEnum, auto
 from hashlib import sha256
-from pathlib import PurePosixPath
-from typing import Final, final
-lazy from collections.abc import Callable, Sequence
+from itertools import accumulate
+from os import fspath
+from pathlib import Path, PurePosixPath
+from shlex import join
+from shutil import which
+from subprocess import run
+from tempfile import TemporaryDirectory
+from time import perf_counter
+from typing import Final, Literal, TypedDict, final
+lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from pydantic import JsonValue, TypeAdapter
+from pygit2 import (
+    Blob,
+    IndexEntry,
+    Repository,
+    Signature,
+    Tree,
+    discover_repository,
+    init_repository,
+)
+lazy from ordered.types import OrderedSet
 
+from librarian.core.indexers import INDEXERS, command_for
 from librarian.core.keys import (
     CheckName,
     Digest,
     InputName,
+    Key,
     Part,
     Reads,
     Scope,
@@ -23,8 +45,13 @@ from librarian.core.selection import (
     ImportGraph,
     Imports,
     Minus,
+    Named,
     OfLanguage,
     OfRole,
+    Prefix,
+    Prefixed,
+    Suffix,
+    Suffixed,
     Under,
     Union,
     select,
@@ -37,11 +64,263 @@ from librarian.core.tree import (
     Language,
     RepoPath,
     Role,
+    Segment,
     parse_path,
 )
+from librarian.core.wire import Listed
+from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.interfaces.library import Keys
 lazy from librarian.core.selection import Selection
 
+SOURCE: Final = Path.home() / "projects" / "standards"
 WHOLE: Final = "."
+GOLDEN: Final = (
+    Path(__file__).resolve().parent.parent / "tests/data/standards_golden.json"
+)
+SCRATCH: Final = ".scratch"
+AUTHOR: Final = Signature("golden", "golden@example.com")
+TIMEOUT: Final = 300
+LIST_PARTS: Final = (
+    "import json, sys\n"
+    "from checks.gates.shared import parts_of\n"
+    "print(json.dumps(list(parts_of(sys.argv[1]))))\n"
+)
+
+
+@final
+@dataclass(frozen=True, slots=True, order=True)
+class Pair:
+    check: str
+    scope: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Change:
+    name: str
+    path: str
+    tracked: bool
+    line: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Measured:
+    change: Change
+    rekeyed: Listed[Pair]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Golden:
+    commit: str
+    pairs: Listed[Pair]
+    changes: Listed[Measured]
+
+
+class UnitRecord(TypedDict, extra_items=JsonValue):
+    record: Literal["unit"]
+    unit: str
+    scope: str
+    key: str | None
+
+
+class RunRecord(TypedDict, extra_items=JsonValue):
+    record: Literal["run"]
+
+
+type Verified = FrozenOrderedDict[Pair, str | None]
+type PartPaths = Listed[str]
+
+CHANGES: Final = FrozenList((
+    Change("cli", "checks/src/checks/cli.py", tracked=True, line="# re-key\n"),
+    Change(
+        "rust-tests",
+        "packages/rust/tests/test_cargo.py",
+        tracked=True,
+        line="# re-key\n",
+    ),
+    Change(
+        "untracked",
+        "checks/src/checks/untracked.py",
+        tracked=False,
+        line="UNTRACKED = 1\n",
+    ),
+))
+RECORD: Final = TypeAdapter[UnitRecord | RunRecord](UnitRecord | RunRecord)
+PART_PATHS: Final = TypeAdapter[PartPaths](PartPaths)
+GOLDEN_DATA: Final = TypeAdapter[Golden](Golden)
+
+
+def _write_tree(repository: Repository, tree: Tree, into: Path) -> None:
+    into.mkdir(parents=True, exist_ok=True)
+    for item in tree:
+        name = item.name or ""
+        match repository.get(item.id):
+            case Tree() as sub:
+                _write_tree(repository, sub, into / name)
+            case Blob() as blob:
+                _ = (into / name).write_bytes(blob.data)
+            case _:
+                raise ValueError(name)
+
+
+def pinned(source: Path) -> str:
+    return str(Repository(str(source)).head.target)
+
+
+def materialise(source: Path, commit: str, into: Path) -> Path:
+    repository = Repository(str(source))
+    _write_tree(repository, repository.revparse_single(commit).peel(Tree), into)
+    copy = init_repository(into)
+    copy.index.add_all()
+    copy.index.write()
+    _ = copy.create_commit(
+        "HEAD", AUTHOR, AUTHOR, commit, copy.index.write_tree(), []
+    )
+    return into
+
+
+def scratch_environment(root: Path) -> FrozenOrderedDict[str, str]:
+    scratch = root / SCRATCH
+    temporary = scratch / "tmp"
+    temporary.mkdir(parents=True, exist_ok=True)
+    return FrozenOrderedDict({
+        "XDG_CACHE_HOME": str(scratch / "cache"),
+        "TMPDIR": str(temporary),
+        "TEMP": str(temporary),
+        "TMP": str(temporary),
+    })
+
+
+def _environment(root: Path) -> FrozenOrderedDict[str, str]:
+    return FrozenOrderedDict({**os.environ, **scratch_environment(root)})
+
+
+def _run_python(root: Path, *arguments: str) -> str:
+    argv = (
+        "timeout",
+        str(TIMEOUT),
+        "uv",
+        "run",
+        "--frozen",
+        "-q",
+        "--all-packages",
+        "--project",
+        str(root / "checks"),
+        "python",
+        "-I",
+        *arguments,
+    )
+    done = run(
+        argv,
+        cwd=root,
+        env=_environment(root),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=False,
+    )
+    return done.stdout
+
+
+def parts(root: Path) -> FrozenList[str]:
+    return PART_PATHS.validate_json(
+        _run_python(root, "-c", LIST_PARTS, str(root))
+    )
+
+
+def ordered(found: Sequence[str]) -> FrozenList[str]:
+    return FrozenList((
+        *(part for part in found if part != WHOLE),
+        *(part for part in found if part == WHOLE),
+    ))
+
+
+def _ran(record: UnitRecord | RunRecord) -> int:
+    match record:
+        case {"record": "run"}:
+            return 1
+        case _:
+            return 0
+
+
+def _records(
+    found: Sequence[str], output: str
+) -> Iterator[tuple[Pair, str | None]]:
+    named = FrozenOrderedDict(enumerate(ordered(found)))
+    last = max(len(named) - 1, 0)
+    records = FrozenList(
+        RECORD.validate_json(line) for line in output.splitlines()
+    )
+    runs = FrozenOrderedDict(
+        enumerate(accumulate((_ran(record) for record in records), initial=0))
+    )
+    for position, record in enumerate(records):
+        match record:
+            case {"record": "unit", "unit": unit, "scope": scope, "key": key}:
+                part = named.get(min(runs.get(position, 0), last), WHOLE)
+                yield Pair(unit, f"{part}:{scope}"), key
+            case _:
+                pass
+
+
+def verified(root: Path) -> Verified:
+    return FrozenOrderedDict(
+        _records(parts(root), _run_python(root, "-m", "checks", "verify"))
+    )
+
+
+def apply(root: Path, change: Change) -> bytes | None:
+    target = root / change.path
+    original = target.read_bytes() if change.tracked else None
+    with target.open("a", encoding="utf-8") as written:
+        _ = written.write(change.line)
+    return original
+
+
+def revert(root: Path, change: Change, original: bytes | None) -> None:
+    target = root / change.path
+    match original:
+        case None:
+            target.unlink()
+        case _:
+            _ = target.write_bytes(original)
+
+
+def rekeyed(before: Verified, after: Verified) -> FrozenList[Pair]:
+    pairs = FrozenOrderedSet((*before, *after))
+    return FrozenList(
+        sorted(pair for pair in pairs if before.get(pair) != after.get(pair))
+    )
+
+
+def measured(root: Path, before: Verified, change: Change) -> Measured:
+    original = apply(root, change)
+    after = verified(root)
+    revert(root, change, original)
+    return Measured(change, rekeyed(before, after))
+
+
+def golden(root: Path, commit: str) -> Golden:
+    before = verified(root)
+    return Golden(
+        commit,
+        FrozenList(
+            sorted(pair for pair, key in before.items() if key is not None)
+        ),
+        FrozenList(measured(root, before, change) for change in CHANGES),
+    )
+
+
+def written(source: Path, commit: str) -> Golden:
+    with TemporaryDirectory() as work:
+        root = materialise(source, commit, Path(work) / "copy")
+        data = golden(root, commit)
+    _ = GOLDEN.write_bytes(GOLDEN_DATA.dump_json(data, indent=2) + b"\n")
+    return data
+
+
 RUNNER: Final = "checks/src/checks/runtime/runner.py"
 PACKAGE: Final = "checks/src/checks/runtime/package.py"
 SHARED: Final = "checks/src/checks/gates/shared.py"
@@ -58,20 +337,23 @@ TYPESCRIPT_GATE: Final = (
 CORE: Final = "checks"
 ORDERED: Final = "python/ordered"
 TESTKIT: Final = "packages/testkit"
-PYPROJECT: Final = "pyproject.toml"
+PYPROJECT: Final = Segment("pyproject.toml")
 EXCEPTIONS: Final = "exceptions.toml"
 SUITES_FILE: Final = "checks.toml"
 LOCK: Final = "uv.lock"
 PINS_FILE: Final = "tools.env"
-CONFIG: Final = "sgconfig.yml"
-GLOSSARY: Final = "GLOSSARY.md"
+CONFIG: Final = Segment("sgconfig.yml")
+GLOSSARY: Final = Segment("GLOSSARY.md")
+SVG: Final = Suffix(".svg")
+RULE: Final = Suffix(".yml")
+CASE: Final = Suffix("-test.yml")
 SCRIPT: Final = "#!"
 NOTHING: Final[Selection] = Union(FrozenList())
 NO_LINKS: Final = ImportGraph(FrozenOrderedDict(), FrozenOrderedDict())
 JAVASCRIPT: Final = FrozenList(
-    f"**/*.{extension}" for extension in ("js", "mjs", "cjs", "jsx")
+    Suffix(f".{extension}") for extension in ("js", "mjs", "cjs", "jsx")
 )
-UNREAD: Final = FrozenList(("**/LICENSE*", "**/COPYING*"))
+UNREAD: Final = FrozenList((Prefix("LICENSE"), Prefix("COPYING")))
 STANDARD_LANGUAGES: Final = FrozenOrderedDict[str, FrozenList[str]]((
     ("python", FrozenList((".py", ".pyw"))),
     ("rust", FrozenList((".rs",))),
@@ -143,7 +425,7 @@ class Suite:
     folder: str
     under: FrozenList[str]
     exactly: FrozenList[str] = field(default_factory=FrozenList[str])
-    globbed: FrozenList[str] = field(default_factory=FrozenList[str])
+    named: FrozenList[Segment] = field(default_factory=FrozenList[Segment])
     tools: FrozenList[str] = field(default_factory=FrozenList[str])
 
 
@@ -248,7 +530,7 @@ SUITES: Final = FrozenOrderedDict[str, Suite]((
             WHOLE,
             FrozenList((CORE, TESTKIT, ORDERED)),
             FrozenList((LOCK, PINS_FILE)),
-            FrozenList((f"**/{PYPROJECT}",)),
+            FrozenList((PYPROJECT,)),
             tools=FrozenList(("ACTIONLINT", "SHELLCHECK")),
         ),
     ),
@@ -303,23 +585,6 @@ def _both(base: Selection, other: Selection) -> Selection:
 
 def _files(standing: Standing, selection: Selection) -> FrozenOrderedSet[File]:
     return select(selection, standing.tree, NO_LINKS)
-
-
-def _relative(folder: str, file: File) -> PurePosixPath:
-    whole = PurePosixPath(*file.path.parts)
-    return whole if folder == WHOLE else whole.relative_to(folder)
-
-
-def _globbed(
-    standing: Standing, folder: str, globs: Sequence[str]
-) -> Selection:
-    return Union(
-        FrozenList(
-            Exactly(file)
-            for file in _files(standing, _under(standing, folder))
-            if any(_relative(folder, file).full_match(glob) for glob in globs)
-        )
-    )
 
 
 def _nested(folder: str) -> FrozenList[str]:
@@ -437,15 +702,14 @@ def _reads(
     )
 
 
-def _named(file: File, name: str) -> bool:
-    return next(reversed(file.path.parts), None) == name
+def _parent(file: File) -> str:
+    return str(PurePosixPath(*file.path.parts).parent)
 
 
 def _configs(standing: Standing, folder: str) -> FrozenList[str]:
     return FrozenList(
-        str(PurePosixPath(*file.path.parts).parent)
-        for file in _files(standing, _owned(standing, folder))
-        if _named(file, CONFIG)
+        _parent(file)
+        for file in _files(standing, Named(_owned(standing, folder), CONFIG))
     )
 
 
@@ -480,7 +744,10 @@ def _python_rules(standing: Standing, folder: Folder) -> Selection:
 def _typescript_rules(standing: Standing, folder: Folder) -> Selection:
     return _union(
         OfLanguage(_under(standing, folder.path), Language.TYPESCRIPT),
-        _globbed(standing, folder.path, JAVASCRIPT),
+        *(
+            Suffixed(_under(standing, folder.path), suffix)
+            for suffix in JAVASCRIPT
+        ),
         _exactly(standing, _inside(folder.path, EXCEPTIONS)),
     )
 
@@ -508,7 +775,7 @@ def _unused(side: Side) -> Callable[[Standing, Folder], Selection]:
         return _union(
             _python_inputs(standing, folder.path),
             _callers(standing, folder, side),
-            _globbed(standing, WHOLE, (f"**/{PYPROJECT}",)),
+            Named(_under(standing, WHOLE), PYPROJECT),
         )
 
     return files
@@ -534,9 +801,9 @@ def _glossary_of(standing: Standing, folder: str) -> File | None:
 
 def _glossaries(standing: Standing, folder: str, own: File) -> FrozenList[str]:
     return FrozenList(
-        str(PurePosixPath(*file.path.parts).parent)
-        for file in _files(standing, _owned(standing, folder))
-        if file != own and _named(file, GLOSSARY)
+        _parent(file)
+        for file in _files(standing, Named(_owned(standing, folder), GLOSSARY))
+        if file != own
     )
 
 
@@ -549,7 +816,7 @@ def _glossary(standing: Standing, folder: Folder) -> Selection:
                 Minus(
                     _union(
                         OfLanguage(owned, Language.MARKDOWN),
-                        _both(owned, _globbed(standing, WHOLE, ("**/*.svg",))),
+                        Suffixed(owned, SVG),
                     ),
                     Union(
                         FrozenList(
@@ -823,9 +1090,8 @@ def _mutated(standing: Standing, folder: Folder, module: str) -> Templated:
         OfLanguage(_under(standing, folder.path), Language.MARKDOWN),
         _under(standing, _inside(folder.path, "docs")),
         _under(standing, _inside(folder.path, ".github")),
-        _globbed(standing, folder.path, UNREAD),
+        *(Prefixed(_under(standing, folder.path), prefix) for prefix in UNREAD),
     )
-    keyed = Minus(tests, _globbed(standing, folder.path, ("**/conftest.py",)))
     target = _exactly(standing, _inside(folder.path, module))
     return Templated(
         CheckName("mutation"),
@@ -834,7 +1100,7 @@ def _mutated(standing: Standing, folder: Folder, module: str) -> Templated:
             standing,
             folder,
             _union(
-                Minus(_whole(standing, folder), _union(sources, keyed, unread)),
+                Minus(_whole(standing, folder), _union(sources, tests, unread)),
                 target,
                 Imports(target, within=sources),
                 OfRole(ImportedBy(target, within=python), Role.TEST),
@@ -852,21 +1118,9 @@ def _case_of(rule: PurePosixPath) -> str:
 def _rule_case(standing: Standing, folder: Folder, rule: str) -> Templated:
     path = PurePosixPath(_inside(folder.path, rule))
     config = str(path.parent.parent)
-    rules = FrozenList(
-        PurePosixPath(*file.path.parts)
-        for file in _files(
-            standing, _globbed(standing, config, ("rules/*.yml",))
-        )
-    )
-    named = Union(
-        FrozenList(
-            found
-            for each in rules
-            for found in (
-                _exactly(standing, str(each)),
-                _exactly(standing, _case_of(each)),
-            )
-        )
+    named = _union(
+        Suffixed(_under(standing, f"{config}/rules"), RULE),
+        Suffixed(_under(standing, f"{config}/tests"), CASE),
     )
     return Templated(
         CheckName("rule-cases"),
@@ -902,7 +1156,10 @@ def _suite(standing: Standing, name: str, suite: Suite) -> Templated | None:
                     _union(
                         *(_under(standing, found) for found in suite.under),
                         *(_exactly(standing, found) for found in suite.exactly),
-                        _globbed(standing, WHOLE, suite.globbed),
+                        *(
+                            Named(_under(standing, WHOLE), name)
+                            for name in suite.named
+                        ),
                     ),
                     _code(
                         standing,
@@ -930,3 +1187,283 @@ def template(standing: Standing, check: str, scope: str) -> Templated | None:
             return _project(standing, folder, check)
         case _:
             return None
+
+
+PYTHON_INDEXER: Final = next(
+    indexer for indexer in INDEXERS if indexer.language == "python"
+)
+USAGE: Final = (
+    "usage: standards_agreement.py golden [source [commit]] | compare\n"
+)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class State:
+    head: str
+    status: FrozenOrderedDict[str, int]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Pass:
+    keys: FrozenOrderedDict[Pair, Key]
+    missing: FrozenList[Pair]
+    graph: float
+    keying: float
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Timings:
+    index: float
+    graph: float
+    keying: float
+
+
+@final
+class CopyError(Exception):
+    def __init__(self, root: Path, missing: str) -> None:
+        super().__init__(f"{missing} at {root}")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Compared:
+    differences: FrozenList[str]
+    timings: Timings
+
+
+def recorded() -> Golden:
+    return GOLDEN_DATA.validate_json(GOLDEN.read_bytes())
+
+
+def _state(source: Path) -> State:
+    repository = Repository(str(source))
+    return State(
+        str(repository.head.target),
+        FrozenOrderedDict(sorted(repository.status().items())),
+    )
+
+
+def _tool_pins(root: Path) -> FrozenOrderedDict[Tool, Version]:
+    text = (root / PINS_FILE).read_text(encoding="utf-8")
+    return FrozenOrderedDict[Tool, Version](
+        (Tool(name), Version(value))
+        for line in text.splitlines()
+        for name, _, value in (line.partition("="),)
+        if value
+    )
+
+
+def _shebang(root: Path, path: str) -> bool:
+    with (root / path).open("rb") as read:
+        return read.readline().startswith(SCRIPT.encode())
+
+
+def _listing(entries: Iterable[object]) -> FrozenOrderedDict[str, int]:
+    return FrozenOrderedDict[str, int](
+        (fspath(entry.path), int(entry.mode))
+        for entry in entries
+        if isinstance(entry, IndexEntry)
+    )
+
+
+def _file_modes(root: Path) -> FrozenOrderedDict[RepoPath, str]:
+    listing = _listing(Repository(str(root)).index)
+    return FrozenOrderedDict[RepoPath, str](
+        (path, f"{mode:o} {_shebang(root, text)}")
+        for text, mode in listing.items()
+        if isinstance(path := parse_path(text), RepoPath)
+    )
+
+
+def _opened(root: Path) -> Keys:
+    match Keys.at(root):
+        case Keys() as keys:
+            return keys
+        case found:
+            raise CopyError(root, f"no key session ({found})")
+
+
+def _pass(root: Path, pairs: Sequence[Pair]) -> Pass:
+    started = perf_counter()
+    keys = _opened(root)
+    loaded = perf_counter()
+    standing = Standing(keys.tree, _tool_pins(root), _file_modes(root))
+    found = FrozenOrderedDict(
+        (pair, template(standing, pair.check, pair.scope)) for pair in pairs
+    )
+    keyed = FrozenOrderedDict(
+        (pair, keys.key(made.check, made.scope, made.reads))
+        for pair, made in found.items()
+        if made is not None
+    )
+    return Pass(
+        keyed,
+        FrozenList(pair for pair, made in found.items() if made is None),
+        loaded - started,
+        perf_counter() - loaded,
+    )
+
+
+def _rekeyed(before: Pass, after: Pass) -> FrozenOrderedSet[Pair]:
+    return FrozenOrderedSet(
+        pair for pair, key in before.keys.items() if after.keys.get(pair) != key
+    )
+
+
+def _changed(
+    root: Path, pairs: Sequence[Pair], change: Change
+) -> tuple[Pass, Change]:
+    original = apply(root, change)
+    after = _pass(root, pairs)
+    revert(root, change, original)
+    return after, change
+
+
+def _indexer(root: Path) -> str:
+    settings = (
+        f"{name}={value}" for name, value in scratch_environment(root).items()
+    )
+    command = command_for(PYTHON_INDEXER, has_tsconfig=False, has_uv_lock=True)
+    return f"{join(('env', *settings))} {command}"
+
+
+def _indexed(root: Path) -> float:
+    started = perf_counter()
+    librarian = Librarian.at(root, {INDEXER_ENV: _indexer(root)})
+    if librarian is None:
+        raise CopyError(root, "no checkout")
+    _ = librarian.build_index()
+    if librarian.index.built() is None:
+        raise CopyError(root, "no SCIP index")
+    return perf_counter() - started
+
+
+def _copy(source: Path, commit: str, work: Path) -> Path:
+    bare = Path(init_repository(work / "bare.git", bare=True).path)
+    objects = Path(Repository(str(source)).path) / "objects"
+    _ = (bare / "objects" / "info" / "alternates").write_text(
+        f"{objects}\n", encoding="utf-8"
+    )
+    return materialise(bare, commit, work / "copy")
+
+
+def _differences(
+    measured_change: Measured, librarian: OrderedSet[Pair]
+) -> FrozenList[str]:
+    change = measured_change.change
+    standards = (
+        FrozenOrderedSet(measured_change.rekeyed)
+        if change.tracked
+        else FrozenOrderedSet[Pair]()
+    )
+    return FrozenList((
+        *(
+            f"{change.name}: only the standards re-key {only.check} {only.scope}"
+            for only in sorted(standards - librarian)
+        ),
+        *(
+            f"{change.name}: only librarian re-keys {extra.check} {extra.scope}"
+            for extra in sorted(librarian - standards)
+        ),
+    ))
+
+
+def _compared_at(root: Path, golden: Golden) -> Compared:
+    index = _indexed(root)
+    before = _pass(root, golden.pairs)
+    after = FrozenOrderedDict(
+        (change.name, found)
+        for found, change in (
+            _changed(root, golden.pairs, change) for change in CHANGES
+        )
+    )
+    passes = (before, *after.values())
+    differences = FrozenList((
+        *(f"no template: {pair.check} {pair.scope}" for pair in before.missing),
+        *(
+            line
+            for measured_change in golden.changes
+            if (found := after.get(measured_change.change.name)) is not None
+            for line in _differences(measured_change, _rekeyed(before, found))
+        ),
+    ))
+    return Compared(
+        differences,
+        Timings(
+            index,
+            sum(found.graph for found in passes),
+            sum(found.keying for found in passes),
+        ),
+    )
+
+
+def _unavailable(source: Path, commit: str) -> str | None:
+    if which("npx") is None:
+        return "npx is not on PATH to build the SCIP index"
+    if discover_repository(str(source)) is None:
+        return f"no standards checkout at {source}"
+    if Repository(str(source)).get(commit) is None:
+        return f"the standards checkout lacks commit {commit}"
+    return None
+
+
+def compared(source: Path, golden: Golden) -> Compared:
+    before = _state(source)
+    with TemporaryDirectory() as work:
+        root = _copy(source, golden.commit, Path(work))
+        found = _compared_at(root, golden)
+    unchanged = _state(source) == before
+    return Compared(
+        FrozenList((
+            *found.differences,
+            *(() if unchanged else ("the standards checkout changed",)),
+        )),
+        found.timings,
+    )
+
+
+def _report(found: Compared) -> int:
+    timings = found.timings
+    lines = (
+        *found.differences,
+        f"index build: {timings.index:.1f} s",
+        f"graph load: {timings.graph:.1f} s",
+        f"keying: {timings.keying:.1f} s",
+        "differences found" if found.differences else "equal",
+    )
+    _ = sys.stdout.write("".join(f"{line}\n" for line in lines))
+    return 1 if found.differences else 0
+
+
+def _compare(source: Path) -> int:
+    golden = recorded()
+    match _unavailable(source, golden.commit):
+        case str() as reason:
+            _ = sys.stderr.write(f"{reason}\n")
+            return 2
+        case _:
+            return _report(compared(source, golden))
+
+
+def main(arguments: Sequence[str]) -> int:
+    match arguments:
+        case ["golden", source, commit]:
+            _ = written(Path(source), commit)
+        case ["golden", source]:
+            _ = written(Path(source), pinned(Path(source)))
+        case ["golden"]:
+            _ = written(SOURCE, pinned(SOURCE))
+        case ["compare"]:
+            return _compare(SOURCE)
+        case _:
+            _ = sys.stderr.write(USAGE)
+            return 2
+    return 0
+
+
+if __name__ == "__main__":
+    _, *given = sys.argv
+    raise SystemExit(main(given))
