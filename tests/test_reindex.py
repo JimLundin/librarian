@@ -17,7 +17,9 @@ EMPTY: Final = "sh -c ': > \"$0\"' {output}"
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(tmp_path / "index.scip", tmp_path / "indexers")
+    return IndexFiles(
+        tmp_path / "index.scip", tmp_path / "indexers", tmp_path / "scip-python"
+    )
 
 
 def _source(
@@ -81,7 +83,7 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList())
+    plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList(), None)
     with files.lock_path.open("ab") as other:
         fcntl.flock(other, fcntl.LOCK_EX)
         assert files.build(tmp_path, plan, lambda: BUILT) is None

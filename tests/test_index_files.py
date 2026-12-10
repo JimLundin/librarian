@@ -10,20 +10,24 @@ import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import IndexPlan, Tool
+from librarian.core.indexers import IndexPlan, PyrightConfig, Tool
 from librarian.core.scip import NO_CONTENTS, IndexMeta
 from librarian.shell.application import INDEXER_ENV
-from librarian.shell.infrastructure.index import IndexFiles, available
+from librarian.shell.infrastructure.index import CONFIG, IndexFiles, available
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, librarian_at, settled
 
 ECHO: Final = 'sh -c \'printf %s "$0" > "$1"\' {project} {output}'
 WHERE: Final = 'sh -c \'printf %s "$PWD" > "$0"\' {output}'
+IN_WORKDIR: Final = 'sh -c \'printf %s "$0" > "$1"\' {workdir} {output}'
+SEARCH: Final = 'sh -c \'printf "%s\\n" "$PWD/src" /elsewhere\''
 SETUP: Final = "sh -c 'printf %s \"$npm_config_cache:$HOME\" > setup.txt'"
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(tmp_path / "out" / "index.scip", tmp_path / "cache")
+    return IndexFiles(
+        tmp_path / "out" / "index.scip", tmp_path / "cache", tmp_path / "work"
+    )
 
 
 def _project(tmp_path: Path) -> Path:
@@ -33,7 +37,9 @@ def _project(tmp_path: Path) -> Path:
 
 
 def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
-    return IndexPlan(FrozenList(setup), FrozenList(commands), FrozenList())
+    return IndexPlan(
+        FrozenList(setup), FrozenList(commands), FrozenList(), None
+    )
 
 
 def _recorded(files: IndexFiles) -> IndexMeta:
@@ -45,11 +51,15 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
     default = IndexFiles.beside(database, None)
     assert default == IndexFiles(
-        tmp_path / "db" / "index.scip", tmp_path / "db" / "indexers"
+        tmp_path / "db" / "index.scip",
+        tmp_path / "db" / "indexers",
+        tmp_path / "db" / "scip-python",
     )
     assert IndexFiles.beside(database, "").path == default.path
     chosen = IndexFiles.beside(database, str(tmp_path / "x.scip"))
-    assert chosen == IndexFiles(tmp_path / "x.scip", default.cache)
+    assert chosen == IndexFiles(
+        tmp_path / "x.scip", default.cache, default.workdir
+    )
 
 
 def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
@@ -137,6 +147,27 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
         "index.scip.lock",
     ]
     assert not files.busy()
+
+
+def test_a_build_links_the_checkout_beside_a_pyright_config(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    chosen = IndexPlan(
+        FrozenList(), FrozenList((IN_WORKDIR,)), FrozenList(), SEARCH
+    )
+    _ = files.build(root, chosen, lambda: _recorded(files))
+    work = (tmp_path / "work").resolve()
+    assert files.path.read_bytes() == str(work).encode()
+    assert (work / "checkout").resolve() == root.resolve()
+    assert CONFIG.validate_json(
+        (work / "pyrightconfig.json").read_bytes()
+    ) == PyrightConfig(
+        pythonVersion="3.12",
+        include=FrozenList(("checkout",)),
+        extraPaths=FrozenList(("checkout", "checkout/src")),
+    )
 
 
 def test_a_build_without_commands_runs_and_records_nothing(

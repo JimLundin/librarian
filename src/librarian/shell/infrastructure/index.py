@@ -1,13 +1,13 @@
 import fcntl
 import os
-import shlex
 import shutil
-import subprocess
 import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+from shlex import quote, split
+from subprocess import PIPE, run
 from typing import Final, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
@@ -15,7 +15,13 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter, ValidationError
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import Tool
+from librarian.core.indexers import (
+    CHECKOUT_LINK,
+    PYRIGHT_CONFIG,
+    PyrightConfig,
+    Tool,
+    pyright_config,
+)
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -32,6 +38,7 @@ from librarian.shell.infrastructure.shared.files import (
 lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
+CONFIG: Final = TypeAdapter(PyrightConfig)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
@@ -42,9 +49,20 @@ LAUNCH: Final = (
 
 
 def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
-    _ = subprocess.run(
-        arguments, cwd=cwd, check=True, env={**os.environ, **environment}
-    )
+    _ = run(arguments, cwd=cwd, check=True, env={**os.environ, **environment})
+
+
+def _captured(
+    *arguments: str, cwd: Path, environment: Mapping[str, str]
+) -> str:
+    return run(
+        arguments,
+        cwd=cwd,
+        check=True,
+        stdout=PIPE,
+        text=True,
+        env={**os.environ, **environment},
+    ).stdout
 
 
 def _launch(
@@ -94,12 +112,14 @@ def available() -> FrozenOrderedSet[Tool]:
 class IndexFiles:
     path: Path
     cache: Path
+    workdir: Path
 
     @classmethod
     def beside(cls, database: Path, override: str | None) -> IndexFiles:
         return cls(
             Path(override) if override else database.with_name("index.scip"),
             database.with_name("indexers"),
+            database.with_name("scip-python"),
         )
 
     @property
@@ -183,10 +203,11 @@ class IndexFiles:
     def _run(self, root: Path, command: str, number: int) -> Path:
         part = self.path.with_name(f"{self.path.name}.part{number}")
         _stream(
-            *shlex.split(
+            *split(
                 command.format(
-                    project=shlex.quote(root.name),
-                    output=shlex.quote(str(part)),
+                    project=quote(root.name),
+                    output=quote(str(part)),
+                    workdir=quote(str(self.workdir.resolve())),
                 )
             ),
             cwd=root,
@@ -195,7 +216,31 @@ class IndexFiles:
         return part
 
     def _prepare(self, root: Path, command: str) -> None:
-        _stream(*shlex.split(command), cwd=root, environment=self.environment)
+        _stream(*split(command), cwd=root, environment=self.environment)
+
+    def _search_paths(self, root: Path, command: str | None) -> FrozenList[str]:
+        match command:
+            case None:
+                return FrozenList()
+            case _:
+                return FrozenList(
+                    _captured(
+                        *split(command), cwd=root, environment=self.environment
+                    ).splitlines()
+                )
+
+    def _configure(self, root: Path, command: str | None) -> None:
+        checkout = root.resolve()
+        link = self.workdir / CHECKOUT_LINK
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(checkout, target_is_directory=True)
+        config = pyright_config(
+            PurePosixPath(checkout), self._search_paths(root, command)
+        )
+        _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
+            CONFIG.dump_json(config)
+        )
 
     def build(
         self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
@@ -215,6 +260,7 @@ class IndexFiles:
 
     def _build(self, root: Path, plan: IndexPlan) -> None:
         _ = FrozenList(self._prepare(root, command) for command in plan.setup)
+        self._configure(root, plan.search_paths)
         parts = FrozenList(
             self._run(root, command, number)
             for number, command in enumerate(plan.commands)

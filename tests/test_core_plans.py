@@ -87,7 +87,7 @@ def test_the_cap_admits_exactly_its_count_and_refuses_one_more() -> None:
 
 def test_given_commands_make_a_plan_with_nothing_else() -> None:
     assert given(("a", "b")) == IndexPlan(
-        FrozenList(), FrozenList(("a", "b")), FrozenList()
+        FrozenList(), FrozenList(("a", "b")), FrozenList(), None
     )
 
 

@@ -1,12 +1,13 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
-from typing import Final, final
+from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
 lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.wire import Listed
 
 SEPARATOR: Final = ";;"
 INFER_TSCONFIG: Final = " --infer-tsconfig"
@@ -14,6 +15,11 @@ UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 RUST_TOOLCHAIN: Final = "stable"
+CHECKOUT_LINK: Final = "checkout"
+PYRIGHT_CONFIG: Final = "pyrightconfig.json"
+TYPED_PYTHON: Final = "3.12"
+SITE_PACKAGES: Final = "site-packages"
+SEARCH_PATHS: Final = 'python -I -c "import sys; print(*sys.path, sep=chr(10))"'
 
 
 class Tool(StrEnum):
@@ -44,6 +50,13 @@ class IndexPlan:
     setup: FrozenList[str]
     commands: FrozenList[str]
     missing: FrozenList[Indexer]
+    search_paths: str | None
+
+
+class PyrightConfig(TypedDict, closed=True):
+    pythonVersion: str
+    include: Listed[str]
+    extraPaths: Listed[str]
 
 
 INDEXERS: Final = FrozenList((
@@ -51,7 +64,7 @@ INDEXERS: Final = FrozenList((
         "python",
         Tool.NPX,
         FrozenList(),
-        f"npx --yes {SCIP_PYTHON} index . --project-name {{project}} --output {{output}} --quiet",
+        f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --output {{output}} --quiet",
         FrozenOrderedSet((".py", ".pyi")),
         FrozenOrderedSet(),
         needs_tsconfig=False,
@@ -100,6 +113,35 @@ def command_for(
     return prefix + indexer.command + suffix
 
 
+def search_paths_command(
+    indexers: Sequence[Indexer], *, has_uv_lock: bool
+) -> str | None:
+    in_uv = has_uv_lock and any(indexer.runs_in_uv for indexer in indexers)
+    return UV_RUN + SEARCH_PATHS if in_uv else None
+
+
+def _linked(root: PurePosixPath, path: PurePosixPath) -> bool:
+    return path.is_relative_to(root) and path.name != SITE_PACKAGES
+
+
+def pyright_config(
+    root: PurePosixPath, search_paths: Sequence[str]
+) -> PyrightConfig:
+    linked = FrozenOrderedSet((
+        CHECKOUT_LINK,
+        *(
+            str(PurePosixPath(CHECKOUT_LINK, path.relative_to(root)))
+            for path in map(PurePosixPath, search_paths)
+            if _linked(root, path)
+        ),
+    ))
+    return {
+        "pythonVersion": TYPED_PYTHON,
+        "include": FrozenList((CHECKOUT_LINK,)),
+        "extraPaths": FrozenList(linked),
+    }
+
+
 def plan(
     files: Sequence[str],
     installed: FrozenOrderedSet[Tool],
@@ -120,11 +162,12 @@ def plan(
             for indexer in ready
         ),
         FrozenList(indexer for indexer in present if indexer not in ready),
+        search_paths_command(ready, has_uv_lock=has_uv_lock),
     )
 
 
 def given(commands: Sequence[str]) -> IndexPlan:
-    return IndexPlan(FrozenList(), FrozenList(commands), FrozenList())
+    return IndexPlan(FrozenList(), FrozenList(commands), FrozenList(), None)
 
 
 def missing_message(indexer: Indexer) -> str:

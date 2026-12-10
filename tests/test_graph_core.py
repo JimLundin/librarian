@@ -1,3 +1,5 @@
+from pathlib import PurePosixPath
+
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
@@ -10,11 +12,15 @@ from librarian.core.graph import (
 )
 from librarian.core.indexers import (
     INDEXERS,
+    SEARCH_PATHS,
     IndexPlan,
+    PyrightConfig,
     Tool,
     command_for,
     configured,
     plan,
+    pyright_config,
+    search_paths_command,
     wanted,
 )
 from librarian.core.symbols import SymbolKind
@@ -114,6 +120,7 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
         RUST.setup,
         FrozenList((RUST.command,)),
         FrozenList((PYTHON, TYPESCRIPT)),
+        None,
     )
     assert plan(
         files,
@@ -124,6 +131,38 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
         FrozenList(),
         FrozenList((PYTHON.command, TYPESCRIPT.command)),
         FrozenList((RUST,)),
+        None,
+    )
+
+
+def test_python_reads_its_search_paths_only_in_the_uv_environment() -> None:
+    assert search_paths_command((RUST, PYTHON), has_uv_lock=True) == (
+        f"uv run --frozen --all-packages {SEARCH_PATHS}"
+    )
+    assert search_paths_command((PYTHON,), has_uv_lock=False) is None
+    assert search_paths_command((RUST,), has_uv_lock=True) is None
+    assert (
+        plan(
+            ("a.py",), FrozenOrderedSet(), has_tsconfig=False, has_uv_lock=True
+        ).search_paths
+        is None
+    )
+
+
+def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
+    assert pyright_config(
+        PurePosixPath("/repo"),
+        (
+            "/usr/lib/python3.15",
+            "/repo/.venv/lib/python3.15/site-packages",
+            "/repo/packages/a/src",
+            "/repo",
+            "/repository/src",
+        ),
+    ) == PyrightConfig(
+        pythonVersion="3.12",
+        include=FrozenList(("checkout",)),
+        extraPaths=FrozenList(("checkout", "checkout/packages/a/src")),
     )
 
 

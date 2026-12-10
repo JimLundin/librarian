@@ -36,7 +36,11 @@ def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
         found,
         store,
         GraphStore.open(tmp_path / "graph.db"),
-        IndexFiles(tmp_path / "index.scip", tmp_path / "indexers"),
+        IndexFiles(
+            tmp_path / "index.scip",
+            tmp_path / "indexers",
+            tmp_path / "scip-python",
+        ),
         "",
     )
 
