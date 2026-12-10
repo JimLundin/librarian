@@ -1,12 +1,20 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from typing import Final, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.symbols import SymbolKind, WireId
+from librarian.core.symbols import (
+    Class,
+    Contract,
+    File,
+    Function,
+    TopLevel,
+    WireId,
+)
 from librarian.core.tree import WirePath
+lazy from librarian.core.symbols import Symbol
 
 
 class EdgeKind(StrEnum):
@@ -29,13 +37,6 @@ CONTRACT_KINDS: Final = FrozenList(
 )
 
 
-TARGET_KINDS: Final = FrozenOrderedDict[SymbolKind | None, EdgeKind]({
-    SymbolKind.FUNCTION: EdgeKind.CALL,
-    SymbolKind.CLASS: EdgeKind.TYPE,
-    SymbolKind.CONTRACT: EdgeKind.TYPE,
-})
-
-
 @final
 @dataclass(frozen=True, slots=True)
 class Edge:
@@ -46,8 +47,16 @@ class Edge:
     evidence: Evidence = Evidence.SCIP
 
 
-def kind_for_target(target: SymbolKind | None) -> EdgeKind:
-    return TARGET_KINDS.get(target, EdgeKind.REF)
+def kind_for_target(target: Symbol | None) -> EdgeKind:
+    match target:
+        case Function():
+            return EdgeKind.CALL
+        case Class() | Contract():
+            return EdgeKind.TYPE
+        case TopLevel() | File() | None:
+            return EdgeKind.REF
+        case _:
+            assert_never(target)
 
 
 def of_kinds(

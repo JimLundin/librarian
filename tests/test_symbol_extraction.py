@@ -1,21 +1,26 @@
 from hashlib import sha256
 from typing import Final
 
+import pytest
 from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.names import references
 from librarian.core.symbols import (
+    Class,
+    File,
+    Function,
     Name,
     Position,
     QualName,
     Span,
-    Symbol,
     SymbolId,
-    SymbolKind,
+    TopLevel,
     extract,
     import_lines,
+    innermost,
     parse_symbol_id,
+    scope_of,
 )
 from tests.support import entry, repo_path
 from tests.support import symbol as sid
@@ -75,18 +80,16 @@ def joined(*parts: bytes) -> Digest:
     return digest(b"\n".join(parts))
 
 
-def symbol(
+def function(
     qualname: str,
-    kind: SymbolKind,
     parent: SymbolId | None,
-    span: tuple[Position, Position, Position | None],
+    span: tuple[Position, Position, Position],
     hashes: tuple[Digest, Digest],
-) -> Symbol:
+) -> Function:
     start, end, name_at = span
     signature, body = hashes
-    return Symbol(
+    return Function(
         id=sid(f"a.py::{qualname}"),
-        kind=kind,
         parent=parent,
         span=Span(start, end),
         name_at=name_at,
@@ -97,41 +100,35 @@ def symbol(
 
 def test_python_symbols_have_exact_spans_and_hashes() -> None:
     assert FrozenList(extract(PY_PATH, PY.encode()).values()) == FrozenList((
-        symbol(
+        function(
             "A.m",
-            SymbolKind.FUNCTION,
             sid("a.py::A"),
             (Position(13, 4), Position(14, 28), Position(13, 8)),
             (digest(b"defm(self):"), joined(b"return self.n().o(p)")),
         ),
-        symbol(
-            "A",
-            SymbolKind.CLASS,
-            None,
-            (Position(8, 0), Position(14, 28), Position(9, 6)),
-            (digest(b"@decoclassA(B):"), joined(b"z = 1", b"w = 2")),
+        Class(
+            id=sid("a.py::A"),
+            parent=None,
+            span=Span(Position(8, 0), Position(14, 28)),
+            name_at=Position(9, 6),
+            signature=digest(b"@decoclassA(B):"),
+            body=joined(b"z = 1", b"w = 2"),
         ),
-        symbol(
+        function(
             "f",
-            SymbolKind.FUNCTION,
             None,
             (Position(17, 0), Position(17, 13), Position(17, 4)),
             (digest(b"deff():"), joined(b"pass")),
         ),
-        symbol(
-            "<toplevel>",
-            SymbolKind.TOPLEVEL,
-            None,
-            (Position(1, 0), Position(20, 0), None),
-            (
-                Digest(""),
-                joined(
-                    b'"""doc"""',
-                    b"import os",
-                    b"from x import (\n    y,\n)",
-                    b"print(f())",
-                    b"handlers[0]()",
-                ),
+        TopLevel(
+            path=PY_PATH,
+            span=Span(Position(1, 0), Position(20, 0)),
+            body=joined(
+                b'"""doc"""',
+                b"import os",
+                b"from x import (\n    y,\n)",
+                b"print(f())",
+                b"handlers[0]()",
             ),
         ),
     ))
@@ -141,31 +138,22 @@ def test_unknown_language_is_one_whole_file_symbol() -> None:
     source = b"a: 1\nb: 2\n"
     found = extract(repo_path("notes.yaml"), source)
     assert FrozenList(found.values()) == FrozenList((
-        Symbol(
-            id=sid("notes.yaml::*"),
-            kind=SymbolKind.FILE,
-            parent=None,
-            span=Span(Position(1, 0), Position(3, 0)),
-            name_at=None,
-            signature=Digest(""),
-            body=digest(source),
-        ),
+        File(path=repo_path("notes.yaml"), content=digest(source)),
     ))
-    assert entry(found, sid("notes.yaml::*")).scope == sid("notes.yaml::")
+    assert scope_of(entry(found, sid("notes.yaml::*"))) == sid("notes.yaml::")
 
 
-def test_contains_includes_both_ends() -> None:
-    found = symbol(
+def test_a_declaration_contains_both_ends() -> None:
+    found = function(
         "f",
-        SymbolKind.FUNCTION,
         None,
-        (Position(2, 4), Position(5, 1), None),
+        (Position(2, 4), Position(5, 1), Position(2, 8)),
         (Digest(""), Digest("")),
     )
-    assert found.contains(Position(2, 4))
-    assert found.contains(Position(5, 1))
-    assert not found.contains(Position(2, 3))
-    assert not found.contains(Position(5, 2))
+    assert innermost((found,), Position(2, 4)) == found
+    assert innermost((found,), Position(5, 1)) == found
+    assert innermost((found,), Position(2, 3)) is None
+    assert innermost((found,), Position(5, 2)) is None
 
 
 def test_import_lines_cover_each_import_line() -> None:
@@ -194,8 +182,14 @@ def test_rust_impl_names_unwrap_generic_reference_and_scoped_types() -> None:
         RUST_SLICE_IMPL,
         sid("lib.rs::<toplevel>"),
     ))
-    impl = entry(found, sid("lib.rs::impl Wrap"))
-    assert impl.span == Span(Position(1, 0), Position(3, 1))
+    match entry(found, sid("lib.rs::impl Wrap")):
+        case Class(span=span, name_at=name_at):
+            assert (span, name_at) == (
+                Span(Position(1, 0), Position(3, 1)),
+                Position(1, 0),
+            )
+        case other:
+            pytest.fail(f"impl Wrap is not a class: {other}")
 
 
 def test_a_name_may_hold_the_id_separator() -> None:
@@ -207,7 +201,9 @@ def test_a_name_may_hold_the_id_separator() -> None:
 
 def test_trailing_attribute_is_toplevel_body() -> None:
     toplevel = entry(extract(RS_PATH, RS.encode()), sid("lib.rs::<toplevel>"))
-    assert toplevel.body == joined(b"#[cfg(test)]")
+    assert toplevel == TopLevel(
+        RS_PATH, Span(Position(1, 0), Position(7, 0)), joined(b"#[cfg(test)]")
+    )
 
 
 def test_rust_reference_through_generic_method_call() -> None:
@@ -225,23 +221,25 @@ def test_later_declarator_spans_only_itself() -> None:
         sid("b.ts::N"),
         sid("b.ts::<toplevel>"),
     ))
-    assert entry(found, sid("b.ts::q")) == Symbol(
+    assert entry(found, sid("b.ts::q")) == Function(
         id=sid("b.ts::q"),
-        kind=SymbolKind.FUNCTION,
         parent=None,
         span=Span(Position(1, 19), Position(1, 48)),
         name_at=Position(1, 19),
         signature=digest(b"q=function()"),
         body=joined(b"{ return 2; }"),
     )
-    assert entry(found, sid("b.ts::p")).span.start == Position(1, 0)
+    match entry(found, sid("b.ts::p")):
+        case Function(span=span):
+            assert span.start == Position(1, 0)
+        case other:
+            pytest.fail(f"b.ts::p is not a function: {other}")
 
 
 def test_namespace_statement_is_a_class_scope() -> None:
     found = extract(TS_PATH, TS.encode())
-    namespace = entry(found, sid("b.ts::N"))
-    assert (namespace.kind, namespace.span.start) == (
-        SymbolKind.CLASS,
-        Position(2, 0),
-    )
-    assert entry(found, sid("b.ts::N.inner")).parent == sid("b.ts::N")
+    match entry(found, sid("b.ts::N")), entry(found, sid("b.ts::N.inner")):
+        case Class(span=span), Function(parent=parent):
+            assert (span.start, parent) == (Position(2, 0), sid("b.ts::N"))
+        case other:
+            pytest.fail(f"b.ts::N is not a class holding a function: {other}")

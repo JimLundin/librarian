@@ -28,7 +28,7 @@ lazy from librarian.core.claims import ClaimPlan
 lazy from librarian.core.holds import AgentName, Commit
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "2"
+SCHEMA_VERSION: Final = "3"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,

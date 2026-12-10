@@ -7,7 +7,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import NameUse, edges_to
 from librarian.core.indexers import IndexPlan, given
-from librarian.core.symbols import Position, Span, Symbol, SymbolId, SymbolKind
+from librarian.core.symbols import Function, Position, Span, SymbolId
 from tests.support import repo_path, symbol
 
 F: Final = symbol("a.py::f")
@@ -18,13 +18,12 @@ GONE: Final = symbol("a.py::Gone")
 NEW: Final = symbol("a.py::New")
 
 
-def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Symbol:
-    return Symbol(
+def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Function:
+    return Function(
         id=sid,
-        kind=SymbolKind.FUNCTION,
         parent=parent,
         span=Span(Position(1, 0), Position(2, 0)),
-        name_at=None,
+        name_at=Position(1, 4),
         signature=Digest("h"),
         body=Digest(body),
     )
@@ -44,7 +43,7 @@ def test_name_uses_point_at_the_symbol_from_their_path() -> None:
         NameUse(U, repo_path("b.py")),
         NameUse(F, repo_path("a.py")),
     ))
-    assert edges_to(F, (), uses, SymbolKind.FUNCTION, None) == FrozenList((
+    assert edges_to(F, (), uses, _symbol(F, NEW, "1"), None) == FrozenList((
         Edge(U, F, EdgeKind.CALL, repo_path("b.py"), Evidence.NAME),
     ))
 

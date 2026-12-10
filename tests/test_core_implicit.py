@@ -36,8 +36,8 @@ from librarian.core.scip import (
     names_of,
     qualified_class,
 )
-from librarian.core.symbols import Position, Span, SymbolId, SymbolKind
-from tests.support import repo_path, symbol, symbols
+from librarian.core.symbols import Position, Span, SymbolId
+from tests.support import class_named, function_named, repo_path, symbols
 
 
 def span(line: int, start: int, end: int) -> Span:
@@ -133,20 +133,24 @@ CALLEE: Final = span(9, 4, 9)
 LOCAL: Final = span(9, 12, 15)
 
 
-def target(name: str, kind: SymbolKind = SymbolKind.FUNCTION) -> Target:
-    return Target(symbol(f"a.py::{name}"), kind, own=True)
+def target(name: str) -> Target:
+    return Target(function_named(f"a.py::{name}"), own=True)
+
+
+def class_target(name: str) -> Target:
+    return Target(class_named(f"a.py::{name}"), own=True)
 
 
 CLASSES: Final = Classes(
     FrozenOrderedDict({
-        BASE: target("Base", SymbolKind.CLASS),
+        BASE: class_target("Base"),
         f"{BASE}__init__().": target("Base.__init__"),
         f"{BASE}__repr__().": target("Base.__repr__"),
-        CHILD: target("Child", SymbolKind.CLASS),
+        CHILD: class_target("Child"),
         f"{CHILD}__post_init__().": target("Child.__post_init__"),
-        LABEL: target("Label", SymbolKind.CLASS),
+        LABEL: class_target("Label"),
         f"{LABEL}__str__().": target("Label.__str__"),
-        NOTE: target("Note", SymbolKind.CLASS),
+        NOTE: class_target("Note"),
         f"{NOTE}__str__().": target("Note.__str__"),
         f"{NOTE}__repr__().": target("Note.__repr__"),
         FUNCTION: target("build"),
@@ -450,12 +454,12 @@ QUIET: Final = f"{SOURCE_MODULE}Quiet#"
 SEQUENCE: Final = "scip-python python python-stdlib 3.12 typing/Sequence#"
 UNION_CLASSES: Final = Classes(
     FrozenOrderedDict({
-        RUNNER: target("Runner", SymbolKind.CLASS),
+        RUNNER: class_target("Runner"),
         f"{RUNNER}run().": target("Runner.run"),
-        HOOK: target("Hook", SymbolKind.CLASS),
+        HOOK: class_target("Hook"),
         f"{HOOK}run().": target("Hook.run"),
-        GATE: target("Gate", SymbolKind.CLASS),
-        QUIET: target("Quiet", SymbolKind.CLASS),
+        GATE: class_target("Gate"),
+        QUIET: class_target("Quiet"),
         FUNCTION: target("build"),
     }),
     FrozenOrderedDict({GATE: FrozenOrderedSet((RUNNER,))}),

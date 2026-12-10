@@ -3,13 +3,7 @@ from pathlib import PurePosixPath
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
-from librarian.core.graph import (
-    NamedTarget,
-    edges_from_names,
-    is_test,
-    start_walk,
-    step,
-)
+from librarian.core.graph import edges_from_names, is_test, start_walk, step
 from librarian.core.indexers import (
     INDEXERS,
     SEARCH_PATHS,
@@ -23,24 +17,32 @@ from librarian.core.indexers import (
     search_paths_command,
     wanted,
 )
-from librarian.core.symbols import SymbolKind
-from tests.support import repo_path, symbol, symbols
+from librarian.core.symbols import TopLevel
+from tests.support import (
+    class_named,
+    function_named,
+    repo_path,
+    symbol,
+    symbols,
+)
 
 PYTHON, TYPESCRIPT, RUST = INDEXERS
 
 
 def test_a_target_kind_names_the_edge_kind() -> None:
-    assert kind_for_target(SymbolKind.FUNCTION) is EdgeKind.CALL
-    assert kind_for_target(SymbolKind.CLASS) is EdgeKind.TYPE
-    assert kind_for_target(SymbolKind.TOPLEVEL) is EdgeKind.REF
+    helper, model = function_named("b.py::f"), class_named("b.py::M")
+    toplevel = TopLevel(repo_path("b.py"), model.span, model.body)
+    assert kind_for_target(helper) is EdgeKind.CALL
+    assert kind_for_target(model) is EdgeKind.TYPE
+    assert kind_for_target(toplevel) is EdgeKind.REF
     assert kind_for_target(None) is EdgeKind.REF
 
 
 def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
     targets = FrozenList((
-        NamedTarget(symbol("b.py::helper"), SymbolKind.FUNCTION),
-        NamedTarget(symbol("b.py::Model"), SymbolKind.CLASS),
-        NamedTarget(symbol("a.py::run"), SymbolKind.FUNCTION),
+        function_named("b.py::helper"),
+        class_named("b.py::Model"),
+        function_named("a.py::run"),
     ))
     run, path = symbol("a.py::run"), repo_path("a.py")
     model = Edge(run, symbol("b.py::Model"), EdgeKind.TYPE, path, Evidence.NAME)

@@ -41,7 +41,7 @@ from librarian.core.selection import (
     import_graph,
     select,
 )
-from librarian.core.symbols import Position, Span, Symbol, SymbolKind
+from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
 from tests.support import repo_path, symbol, tracked_file
 
@@ -52,13 +52,12 @@ BOB: Final = Agent(AgentName("bob"))
 INTENT: Final = Intent("edit")
 
 
-def _symbol(text: str, kind: SymbolKind = SymbolKind.FUNCTION) -> Symbol:
-    return Symbol(
+def _symbol(text: str) -> Function:
+    return Function(
         id=symbol(text),
-        kind=kind,
         parent=None,
         span=Span(Position(1, 0), Position(2, 0)),
-        name_at=None,
+        name_at=Position(1, 4),
         signature=Digest("signature"),
         body=Digest("body"),
     )
@@ -67,7 +66,14 @@ def _symbol(text: str, kind: SymbolKind = SymbolKind.FUNCTION) -> Symbol:
 RUN: Final = _symbol("src/a.py::run")
 HELPER: Final = _symbol("src/b.py::helper")
 LEAF: Final = _symbol("src/b.py::leaf")
-MODEL: Final = _symbol("src/b.py::Model", SymbolKind.CLASS)
+MODEL: Final = Class(
+    id=symbol("src/b.py::Model"),
+    parent=None,
+    span=Span(Position(1, 0), Position(2, 0)),
+    name_at=Position(1, 6),
+    signature=Digest("signature"),
+    body=Digest("body"),
+)
 SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL))
 EDGES: Final = FrozenList((
     Edge(RUN.id, HELPER.id, EdgeKind.CALL, RUN.id.path),
@@ -255,7 +261,7 @@ def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
 
 @given(st.sampled_from(SYMBOLS), st.text(min_size=1))
 def test_a_hold_does_not_drift_when_only_a_body_changes(
-    target: Symbol, digest: str
+    target: Function | Class, digest: str
 ) -> None:
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
     hold = _hold(widened(_claim(ALICE, RUN, Aspect.BODY), One(target)))

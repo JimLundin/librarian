@@ -28,11 +28,11 @@ from librarian.core.selection import (
     symbols_of,
 )
 from librarian.core.symbols import (
+    Function,
     Position,
     Span,
     Symbol,
     SymbolId,
-    SymbolKind,
     extract,
 )
 from librarian.core.tree import File, InvalidPath, file_tree
@@ -56,13 +56,12 @@ CALLS: Final = FrozenOrderedSet((EdgeKind.CALL,))
 CALLS_AND_TYPES: Final = FrozenOrderedSet((EdgeKind.CALL, EdgeKind.TYPE))
 
 
-def _symbol(text: str) -> Symbol:
-    return Symbol(
+def _symbol(text: str) -> Function:
+    return Function(
         id=symbol(text),
-        kind=SymbolKind.FUNCTION,
         parent=None,
         span=Span(Position(1, 0), Position(2, 0)),
-        name_at=None,
+        name_at=Position(1, 4),
         signature=Digest("s"),
         body=Digest("b"),
     )

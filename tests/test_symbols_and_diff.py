@@ -4,7 +4,7 @@ from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import proposed
 from librarian.core.diff import ChangeKind
-from librarian.core.symbols import SymbolId, extract
+from librarian.core.symbols import Function, SymbolId, extract, scope_of
 from tests.support import BILLING, entry, repo_path, symbol, symbols
 
 P: Final = repo_path("billing.py")
@@ -29,12 +29,13 @@ def test_extracts_functions_classes_and_methods() -> None:
             "billing.py::<toplevel>",
         )
     )
-    assert entry(found, symbol("billing.py::Invoice.amount")).parent == symbol(
-        "billing.py::Invoice"
-    )
+    assert scope_of(
+        entry(found, symbol("billing.py::Invoice.amount"))
+    ) == symbol("billing.py::Invoice")
     total = entry(found, symbol("billing.py::total"))
+    assert isinstance(total, Function)
     assert total.parent is None
-    assert total.scope == symbol("billing.py::")
+    assert scope_of(total) == symbol("billing.py::")
 
 
 def test_body_change_is_not_a_signature_change() -> None:

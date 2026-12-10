@@ -10,9 +10,17 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.digests import Digest
 from librarian.core.holds import AgentName, Aspect, Intent
 from librarian.core.selection import files_of, select
-from librarian.core.symbols import SymbolId, parse_symbol_id
+from librarian.core.symbols import (
+    Class,
+    Function,
+    Position,
+    Span,
+    SymbolId,
+    parse_symbol_id,
+)
 from librarian.core.tree import (
     Directory,
     File,
@@ -128,6 +136,28 @@ def symbol(text: str) -> SymbolId:
 
 def symbols(*texts: str) -> FrozenList[SymbolId]:
     return FrozenList(map(symbol, texts))
+
+
+def function_named(text: str) -> Function:
+    return Function(
+        symbol(text),
+        None,
+        Span(Position(1, 0), Position(2, 0)),
+        Position(1, 4),
+        Digest("signature"),
+        Digest("body"),
+    )
+
+
+def class_named(text: str) -> Class:
+    return Class(
+        symbol(text),
+        None,
+        Span(Position(1, 0), Position(2, 0)),
+        Position(1, 6),
+        Digest("signature"),
+        Digest("body"),
+    )
 
 
 def claim(

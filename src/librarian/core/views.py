@@ -6,9 +6,10 @@ from ordered.types import FrozenList
 from librarian.core.claims import describe, target_id
 from librarian.core.edges import Edge, Evidence
 from librarian.core.graph import nearest_first
-from librarian.core.symbols import DECLARATIONS, Symbol
+from librarian.core.symbols import declarations, kind_of
 lazy from librarian.core.claims import ClaimResult, Held
 lazy from librarian.core.graph import Impact
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.wire import Listed
 
 
@@ -100,11 +101,10 @@ def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
     return FrozenList(
         SymbolView(
             id=str(symbol.id),
-            kind=symbol.kind.value,
+            kind=kind_of(symbol).value,
             lines=(symbol.span.start.line, symbol.span.end.line),
         )
-        for symbol in symbols
-        if symbol.kind in DECLARATIONS
+        for symbol in declarations(symbols)
     )
 
 

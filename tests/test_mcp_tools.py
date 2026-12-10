@@ -164,6 +164,20 @@ def test_widened_reads_conflict_with_signature_writes(repo: Path) -> None:
     ) == FrozenList((f"{TOTAL}: b changes its signature, which you read",))
 
 
+def test_an_aspect_the_kind_lacks_is_refused(repo: Path) -> None:
+    tools = _tools(repo)
+    assert tools.claim(_writes(Aspect.MEMBERS, TOTAL)) == {
+        "ok": False,
+        "granted": FrozenList(),
+        "conflicts": FrozenList(),
+        "error": f"{TOTAL} is a function and has no members to write",
+    }
+    assert tools.claim(_writes(Aspect.SIGNATURE, TOPLEVEL)).get("error") == (
+        f"{TOPLEVEL} is a toplevel and has no signature to write"
+    )
+    assert tools.my_holds() == FrozenList()
+
+
 def test_unknown_symbols_are_refused(repo: Path) -> None:
     missing = "billing.py::missing"
     tools = _tools(repo)

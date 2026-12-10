@@ -14,8 +14,9 @@ from librarian.core.edges import (
     of_kinds,
 )
 from librarian.core.selection import FileImport
-from librarian.core.symbols import SymbolId, SymbolKind, WireId
+from librarian.core.symbols import Function, SymbolId, WireId
 from librarian.core.tree import WirePath
+lazy from librarian.core.symbols import Symbol
 
 NO_INDEX: Final = "none"
 TEST_PATH: Final = re.compile(
@@ -34,17 +35,9 @@ class NameUse:
 
 @final
 @dataclass(frozen=True, slots=True)
-class NamedTarget:
-    id: WireId
-    kind: SymbolKind
-
-
-@final
-@dataclass(frozen=True, slots=True)
 class NameLink:
-    src: WireId
-    id: WireId
-    kind: SymbolKind
+    src: SymbolId
+    target: Symbol
 
 
 @final
@@ -74,7 +67,7 @@ def edges_to(
     symbol_id: SymbolId,
     scip: Sequence[Edge],
     names: Sequence[NameUse],
-    target: SymbolKind | None,
+    target: Symbol | None,
     kinds: Sequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     kind = kind_for_target(target)
@@ -94,27 +87,24 @@ def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
     return FrozenList(
         Edge(
             link.src,
-            link.id,
-            kind_for_target(link.kind),
+            link.target.id,
+            kind_for_target(link.target),
             link.src.path,
             Evidence.NAME,
         )
         for link in links
-        if link.id != link.src
+        if link.target.id != link.src
     )
 
 
 def edges_from_names(
     symbol_id: SymbolId,
-    targets: Sequence[NamedTarget],
+    targets: Sequence[Symbol],
     kinds: Sequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     return of_kinds(
         name_edges(
-            FrozenList(
-                NameLink(symbol_id, target.id, target.kind)
-                for target in targets
-            )
+            FrozenList(NameLink(symbol_id, target) for target in targets)
         ),
         kinds,
     )
@@ -161,13 +151,21 @@ def is_test(symbol_id: SymbolId) -> bool:
     )
 
 
-def affected_tests(
-    kinds: Mapping[SymbolId, SymbolKind],
-) -> FrozenList[SymbolId]:
+def _is_test(symbol: Symbol) -> bool:
+    match symbol:
+        case Function(id=symbol_id):
+            return is_test(symbol_id)
+        case _:
+            return False
+
+
+def affected_tests(symbols: Sequence[Symbol]) -> FrozenList[SymbolId]:
     return FrozenList(
-        sid
-        for sid, kind in sorted(kinds.items())
-        if kind is SymbolKind.FUNCTION and is_test(sid)
+        sorted(
+            FrozenOrderedSet(
+                symbol.id for symbol in symbols if _is_test(symbol)
+            )
+        )
     )
 
 

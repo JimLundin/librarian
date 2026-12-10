@@ -2,7 +2,7 @@ import json
 import sqlite3
 from dataclasses import dataclass
 from itertools import chain
-from typing import Final, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
@@ -19,7 +19,6 @@ from librarian.core.edges import (
 )
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
 from librarian.core.graph import (
-    NamedTarget,
     NameLink,
     NameUse,
     SymbolImport,
@@ -40,13 +39,19 @@ from librarian.core.scip import (
 )
 from librarian.core.selection import FileImport
 from librarian.core.symbols import (
-    DECLARATIONS,
+    Class,
+    Contract,
+    File,
+    Function,
     Position,
     Span,
-    Symbol,
     SymbolId,
     SymbolKind,
+    TopLevel,
     WireId,
+    body_of,
+    kind_of,
+    signature_of,
 )
 from librarian.core.sync import (
     StoredFile,
@@ -72,9 +77,10 @@ from librarian.shell.infrastructure.shared.database import (
     one,
     transaction,
 )
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "6"
+SCHEMA_VERSION: Final = "7"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -99,10 +105,10 @@ CREATE TABLE IF NOT EXISTS graph_symbols (
     header_hash TEXT NOT NULL,
     body_hash   TEXT NOT NULL,
     parent      TEXT,
-    start_line  INTEGER NOT NULL,
-    start_column INTEGER NOT NULL,
-    end_line    INTEGER NOT NULL,
-    end_column  INTEGER NOT NULL,
+    start_line  INTEGER,
+    start_column INTEGER,
+    end_line    INTEGER,
+    end_column  INTEGER,
     name_line   INTEGER,
     name_column INTEGER,
     exact       INTEGER NOT NULL
@@ -153,6 +159,11 @@ CREATE TABLE IF NOT EXISTS graph_fixture_edges (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_fixture_edges_dst ON graph_fixture_edges(dst);
 """
+DECLARATIONS: Final = json.dumps([
+    SymbolKind.FUNCTION.value,
+    SymbolKind.CLASS.value,
+    SymbolKind.CONTRACT.value,
+])
 DROP: Final = """
 DROP TABLE IF EXISTS graph_files;
 DROP TABLE IF EXISTS graph_meta;
@@ -180,15 +191,21 @@ class Exactness:
 
 
 @final
+class SymbolRowError(ValueError):
+    def __init__(self, symbol_id: SymbolId) -> None:
+        super().__init__(f"{symbol_id} has a stored row its kind can't have")
+
+
+@final
 @dataclass(frozen=True, slots=True)
 class SymbolRow:
     id: WireId
     kind: SymbolKind
     parent: WireId | None
-    start_line: int
-    start_column: int
-    end_line: int
-    end_column: int
+    start_line: int | None
+    start_column: int | None
+    end_line: int | None
+    end_column: int | None
     name_line: int | None
     name_column: int | None
     signature: Digest
@@ -203,25 +220,109 @@ class SymbolRow:
                 return None
 
     @property
+    def span(self) -> Span | None:
+        match (
+            self.start_line,
+            self.start_column,
+            self.end_line,
+            self.end_column,
+        ):
+            case (int() as line, int() as column, int() as end, int() as last):
+                return Span(Position(line, column), Position(end, last))
+            case _:
+                return None
+
+    @property
     def symbol(self) -> Symbol:
-        return Symbol(
-            id=self.id,
-            kind=self.kind,
-            parent=self.parent,
-            span=Span(
-                Position(self.start_line, self.start_column),
-                Position(self.end_line, self.end_column),
-            ),
-            name_at=self.name_at,
-            signature=self.signature,
-            body=self.body,
-        )
+        match self.kind, self.span, self.name_at:
+            case SymbolKind.FUNCTION, Span() as span, Position() as name_at:
+                return Function(
+                    self.id,
+                    self.parent,
+                    span,
+                    name_at,
+                    self.signature,
+                    self.body,
+                )
+            case SymbolKind.CLASS, Span() as span, Position() as name_at:
+                return Class(
+                    self.id,
+                    self.parent,
+                    span,
+                    name_at,
+                    self.signature,
+                    self.body,
+                )
+            case SymbolKind.CONTRACT, Span() as span, Position() as name_at:
+                return Contract(
+                    self.id, self.parent, span, name_at, self.signature
+                )
+            case SymbolKind.TOPLEVEL, Span() as span, _:
+                return TopLevel(self.id.path, span, self.body)
+            case SymbolKind.FILE, _, _:
+                return File(self.id.path, self.body)
+            case _:
+                raise SymbolRowError(self.id)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class NamePair:
+    src: WireId
+    target: WireId
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Placement:
+    parent: SymbolId | None
+    span: Span | None
+    name_at: Position | None
+
+
+UNPLACED: Final = Placement(None, None, None)
+
+
+def _placement(symbol: Symbol) -> Placement:
+    match symbol:
+        case (
+            Function(parent=parent, span=span, name_at=name_at)
+            | Class(parent=parent, span=span, name_at=name_at)
+            | Contract(parent=parent, span=span, name_at=name_at)
+        ):
+            return Placement(parent, span, name_at)
+        case TopLevel(span=span):
+            return Placement(None, span, None)
+        case File():
+            return UNPLACED
+        case _:
+            assert_never(symbol)
+
+
+def _row(path: RepoPath, symbol: Symbol) -> FrozenList[str | int | None]:
+    placement = _placement(symbol)
+    parent, span, name_at = placement.parent, placement.span, placement.name_at
+    return FrozenList((
+        str(symbol.id),
+        str(path),
+        symbol.id.name,
+        kind_of(symbol).value,
+        signature_of(symbol),
+        body_of(symbol),
+        str(parent) if parent is not None else None,
+        span.start.line if span is not None else None,
+        span.start.column if span is not None else None,
+        span.end.line if span is not None else None,
+        span.end.column if span is not None else None,
+        name_at.line if name_at is not None else None,
+        name_at.column if name_at is not None else None,
+    ))
 
 
 type SymbolRows = Listed[SymbolRow]
 SYMBOL_ROWS: Final = TypeAdapter[SymbolRows](SymbolRows)
-type NameLinkRows = Listed[NameLink]
-NAME_LINKS: Final = TypeAdapter[NameLinkRows](NameLinkRows)
+type NamePairRows = Listed[NamePair]
+NAME_PAIRS: Final = TypeAdapter[NamePairRows](NamePairRows)
 type EdgeRows = Listed[Edge]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
 type SymbolImportRows = Listed[SymbolImport]
@@ -234,8 +335,6 @@ type FixtureRequestRows = Listed[FixtureRequest]
 FIXTURE_REQUESTS: Final = TypeAdapter[FixtureRequestRows](FixtureRequestRows)
 type NameUseRows = Listed[NameUse]
 NAME_USES: Final = TypeAdapter[NameUseRows](NameUseRows)
-type NamedTargetRows = Listed[NamedTarget]
-TARGETS: Final = TypeAdapter[NamedTargetRows](NamedTargetRows)
 type StoredFileRows = Listed[StoredFile]
 STORED: Final = TypeAdapter[StoredFileRows](StoredFileRows)
 type SymbolHashesRows = Listed[SymbolHashes]
@@ -252,6 +351,25 @@ def _paths(paths: Iterable[str]) -> str:
 
 def _ids(symbol_ids: Iterable[SymbolId]) -> str:
     return _paths(str(symbol_id) for symbol_id in symbol_ids)
+
+
+def _symbols(
+    db: sqlite3.Connection, sql: str, parameters: Sequence[str] = ()
+) -> FrozenList[Symbol]:
+    return FrozenList(
+        row.symbol for row in fetch(db, SYMBOL_ROWS, sql, parameters)
+    )
+
+
+def _by_id(
+    db: sqlite3.Connection, symbol_ids: Sequence[SymbolId]
+) -> FrozenOrderedDict[SymbolId, Symbol]:
+    found = _symbols(
+        db,
+        "SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.id IN (SELECT value FROM json_each(?))",
+        (_ids(symbol_ids),),
+    )
+    return FrozenOrderedDict((symbol.id, symbol) for symbol in found)
 
 
 def _meta(db: sqlite3.Connection, key: str) -> str | None:
@@ -340,21 +458,7 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_symbols VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)",
         (
-            (
-                str(symbol.id),
-                str(path),
-                symbol.name,
-                symbol.kind.value,
-                symbol.signature,
-                symbol.body,
-                str(symbol.parent) if symbol.parent is not None else None,
-                symbol.span.start.line,
-                symbol.span.start.column,
-                symbol.span.end.line,
-                symbol.span.end.column,
-                symbol.name_at.line if symbol.name_at is not None else None,
-                symbol.name_at.column if symbol.name_at is not None else None,
-            )
+            _row(path, symbol)
             for path, contents in found
             for symbol in contents.symbols
         ),
@@ -531,29 +635,22 @@ class GraphStore:
             )
         return found.exact
 
-    def kinds(
+    def symbols_by_id(
         self, symbol_ids: Sequence[SymbolId]
-    ) -> FrozenOrderedDict[SymbolId, SymbolKind]:
+    ) -> FrozenOrderedDict[SymbolId, Symbol]:
         with connect(self.path) as db:
-            found = fetch(
-                db,
-                TARGETS,
-                "SELECT id, kind FROM graph_symbols WHERE id IN (SELECT value FROM json_each(?))",
-                (_ids(symbol_ids),),
-            )
-        return FrozenOrderedDict((target.id, target.kind) for target in found)
+            return _by_id(db, symbol_ids)
 
-    def symbols(self) -> FrozenList[NamedTarget]:
+    def symbols(self) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            return fetch(
+            return _symbols(
                 db,
-                TARGETS,
-                "SELECT id, kind FROM graph_symbols WHERE kind != ? ORDER BY path, id",
+                "SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE s.kind != ? ORDER BY s.path, s.id",
                 (SymbolKind.FILE.value,),
             )
 
-    def kind_of(self, symbol_id: SymbolId) -> SymbolKind | None:
-        return self.kinds((symbol_id,)).get(symbol_id)
+    def symbol(self, symbol_id: SymbolId) -> Symbol | None:
+        return self.symbols_by_id((symbol_id,)).get(symbol_id)
 
     def edges_to(
         self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
@@ -575,7 +672,7 @@ class GraphStore:
             symbol_id,
             (*scip, *self._fixture_uses(FIXTURE_USES_TO, symbol_id)),
             names,
-            self.kind_of(symbol_id),
+            self.symbol(symbol_id),
             kinds,
         )
 
@@ -597,13 +694,12 @@ class GraphStore:
                 (str(symbol_id),),
             )
 
-    def _named_targets(self, symbol_id: SymbolId) -> FrozenList[NamedTarget]:
+    def _named_targets(self, symbol_id: SymbolId) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            return fetch(
+            return _symbols(
                 db,
-                TARGETS,
-                "SELECT s.id, s.kind FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
-                (str(symbol_id), _paths(kind.value for kind in DECLARATIONS)),
+                "SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
+                (str(symbol_id), DECLARATIONS),
             )
 
     def edges_from(
@@ -622,12 +718,10 @@ class GraphStore:
 
     def stored_symbols(self) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            rows = fetch(
+            return _symbols(
                 db,
-                SYMBOL_ROWS,
-                "SELECT id, kind, parent, start_line, start_column, end_line, end_column, name_line, name_column, header_hash AS signature, body_hash AS body FROM graph_symbols ORDER BY path, start_line, start_column, id",
+                "SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s ORDER BY s.path, s.start_line, s.start_column, s.id",
             )
-        return FrozenList(row.symbol for row in rows)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
@@ -636,18 +730,24 @@ class GraphStore:
                 EDGES,
                 "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1",
             )
-            named = fetch(
+            pairs = fetch(
                 db,
-                NAME_LINKS,
-                "SELECT n.src, s.id, s.kind FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
-                (_paths(kind.value for kind in DECLARATIONS),),
+                NAME_PAIRS,
+                "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
+                (DECLARATIONS,),
             )
+            targets = _by_id(db, FrozenList(pair.target for pair in pairs))
             fixtures = fetch(
                 db,
                 EDGES,
                 FIXTURE_USES,
                 (EdgeKind.CALL.value, Evidence.FIXTURE.value),
             )
+        named = FrozenList(
+            NameLink(pair.src, target)
+            for pair in pairs
+            if (target := targets.get(pair.target)) is not None
+        )
         return FrozenList(chain(scip, name_edges(named), fixtures))
 
     def file_imports(self) -> FrozenList[FileImport]:
@@ -662,7 +762,7 @@ class GraphStore:
                 db,
                 SYMBOL_IMPORTS,
                 "SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
-                (_paths(kind.value for kind in DECLARATIONS),),
+                (DECLARATIONS,),
             )
             imported = fetch(
                 db,

@@ -222,7 +222,8 @@ class Librarian:
     ) -> Impact:
         graph = self._current()
         reach = graph.impact(symbols, depth)
-        return Impact(reach, affected_tests(graph.kinds((*symbols, *reach))))
+        found = graph.symbols_by_id((*symbols, *reach))
+        return Impact(reach, affected_tests(FrozenList(found.values())))
 
     def keys(self) -> KeySession | InvalidPath:
         match self.checkout.tree():

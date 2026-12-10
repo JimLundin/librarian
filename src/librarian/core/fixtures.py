@@ -9,15 +9,15 @@ from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.languages import PYTHON, parse, spec_for, text
 from librarian.core.selection import conftests
 from librarian.core.symbols import (
+    Function,
     Position,
-    Symbol,
     SymbolId,
-    SymbolKind,
     WireId,
     extract,
     start_of,
 )
 from librarian.core.tree import File, FileTree, NotAFile, RepoPath, Untracked
+lazy from librarian.core.symbols import Symbol
 
 FIXTURE_DECORATORS: Final = FrozenOrderedSet(("pytest.fixture", "fixture"))
 TEST_FUNCTION: Final = "test"
@@ -52,7 +52,7 @@ class FixtureSites:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Function:
+class FunctionSyntax:
     id: SymbolId
     name: str
     node: Node
@@ -122,27 +122,35 @@ def _parameters(function: Node) -> FrozenList[str]:
 
 
 def _declared(
-    root: Node, named: Mapping[Position, Symbol]
-) -> FrozenList[Function]:
+    root: Node, named: Mapping[Position, Function]
+) -> FrozenList[FunctionSyntax]:
     return FrozenList(
-        Function(found.id, found.name, node)
+        FunctionSyntax(found.id, found.id.name, node)
         for node in _functions(root)
         if (name := node.child_by_field_name("name")) is not None
         and (found := named.get(start_of(name))) is not None
     )
 
 
-def _requests_fixtures(function: Function) -> bool:
+def _requests_fixtures(function: FunctionSyntax) -> bool:
     return function.name.startswith(TEST_FUNCTION) or _is_fixture(function.node)
+
+
+def _function(symbol: Symbol) -> Function | None:
+    match symbol:
+        case Function():
+            return symbol
+        case _:
+            return None
 
 
 def fixture_sites(path: RepoPath, source: bytes) -> FixtureSites:
     if spec_for(str(path)) is not PYTHON:
         return NO_SITES
     named = FrozenOrderedDict(
-        (symbol.name_at, symbol)
+        (function.name_at, function)
         for symbol in extract(path, source).values()
-        if symbol.kind is SymbolKind.FUNCTION and symbol.name_at is not None
+        if (function := _function(symbol)) is not None
     )
     functions = _declared(parse(PYTHON, source).root_node, named)
     return FixtureSites(

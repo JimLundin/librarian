@@ -26,7 +26,7 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import Key
 from librarian.core.selection import Union
-from librarian.core.symbols import Position, Span, Symbol, SymbolKind
+from librarian.core.symbols import Function, Position, Span, TopLevel
 from librarian.core.views import (
     HoldView,
     Hop,
@@ -57,16 +57,15 @@ NAMED: Final = Edge(
 )
 
 
-def _symbol_of(kind: SymbolKind) -> Symbol:
-    return Symbol(
-        id=symbol("a.py::f"),
-        kind=kind,
-        parent=None,
-        span=Span(Position(2, 0), Position(4, 8)),
-        name_at=None,
-        signature=Digest("h"),
-        body=Digest("b"),
-    )
+SPAN: Final = Span(Position(2, 0), Position(4, 8))
+FUNCTION: Final = Function(
+    id=symbol("a.py::f"),
+    parent=None,
+    span=SPAN,
+    name_at=Position(2, 4),
+    signature=Digest("h"),
+    body=Digest("b"),
+)
 
 
 def test_a_claim_view_carries_the_result() -> None:
@@ -100,7 +99,7 @@ HELD: Final = Held(
     AgentName("ann"),
     Terms(
         FrozenList((
-            Edit(_symbol_of(SymbolKind.FUNCTION), Aspect.BODY),
+            Edit(FUNCTION, Aspect.BODY),
             Edit(Module(repo_path("a.py")), Aspect.MEMBERS),
         )),
         FrozenList((Module(repo_path("b.py")),)),
@@ -126,8 +125,8 @@ REFUSED: Final = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
 
 def test_symbol_views_list_declarations_only() -> None:
     found = symbol_views((
-        _symbol_of(SymbolKind.FUNCTION),
-        _symbol_of(SymbolKind.TOPLEVEL),
+        FUNCTION,
+        TopLevel(repo_path("a.py"), SPAN, Digest("b")),
     ))
     assert found == FrozenList((
         {"id": "a.py::f", "kind": "function", "lines": (2, 4)},

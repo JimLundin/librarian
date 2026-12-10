@@ -5,7 +5,14 @@ lazy from collections.abc import Mapping
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.symbols import Symbol, SymbolId, extract
+from librarian.core.symbols import (
+    SymbolId,
+    body_of,
+    extract,
+    scope_of,
+    signature_of,
+)
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 
 
@@ -35,30 +42,30 @@ class Change:
 
 
 def _modification(before: Symbol, after: Symbol) -> ChangeKind | None:
-    if before.signature != after.signature:
+    if signature_of(before) != signature_of(after):
         return ChangeKind.SIGNATURE
-    if before.body != after.body:
+    if body_of(before) != body_of(after):
         return ChangeKind.BODY
     return None
 
 
 def _modified(sid: SymbolId, before: Symbol, after: Symbol) -> Change | None:
     kind = _modification(before, after)
-    return Change(sid, kind, after.scope) if kind is not None else None
+    return Change(sid, kind, scope_of(after)) if kind is not None else None
 
 
 def _change(
     sid: SymbolId, before: Symbol | None, after: Symbol | None
 ) -> Change | None:
     match before, after:
-        case None, Symbol():
-            return Change(sid, ChangeKind.ADDED, after.scope)
-        case Symbol(), None:
-            return Change(sid, ChangeKind.REMOVED, before.scope)
-        case Symbol(), Symbol():
-            return _modified(sid, before, after)
-        case _:
+        case None, None:
             return None
+        case None, added:
+            return Change(sid, ChangeKind.ADDED, scope_of(added))
+        case removed, None:
+            return Change(sid, ChangeKind.REMOVED, scope_of(removed))
+        case _, _:
+            return _modified(sid, before, after)
 
 
 def diff_symbols(

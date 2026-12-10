@@ -1,10 +1,29 @@
 from typing import Annotated, Final, get_args
+lazy from collections.abc import Mapping
 
 from ordered.types import FrozenList
-from pydantic import GetCoreSchemaHandler, GetPydanticSchema
+from pydantic import (
+    GetCoreSchemaHandler,
+    GetPydanticSchema,
+    JsonValue,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+)
 from pydantic_core import core_schema
 
+from librarian.core.symbols import (
+    Class,
+    Contract,
+    File,
+    Function,
+    SymbolKind,
+    TopLevel,
+    kind_of,
+)
+lazy from librarian.core.symbols import Symbol
+
 NOT_LISTED: Final = "Listed takes exactly one item type"
+SERIALIZED: Final = TypeAdapter(dict[str, JsonValue])
 
 
 def _item(listed: object) -> object:
@@ -28,3 +47,39 @@ def _listed_schema(
 
 
 type Listed[T] = Annotated[FrozenList[T], GetPydanticSchema(_listed_schema)]
+
+
+def _tag(value: object) -> str | None:
+    match value:
+        case {"kind": str() as kind}:
+            return kind
+        case Function() | Class() | Contract() | TopLevel() | File():
+            return kind_of(value).value
+        case _:
+            return None
+
+
+def _tagged(
+    value: Symbol, handler: SerializerFunctionWrapHandler
+) -> Mapping[str, JsonValue]:
+    fields = SERIALIZED.validate_python(handler(value))
+    return {"kind": kind_of(value).value, **fields}
+
+
+def _symbol_schema(
+    _source: object, handler: GetCoreSchemaHandler
+) -> core_schema.CoreSchema:
+    return core_schema.tagged_union_schema(
+        {
+            SymbolKind.FUNCTION.value: handler.generate_schema(Function),
+            SymbolKind.CLASS.value: handler.generate_schema(Class),
+            SymbolKind.CONTRACT.value: handler.generate_schema(Contract),
+            SymbolKind.TOPLEVEL.value: handler.generate_schema(TopLevel),
+            SymbolKind.FILE.value: handler.generate_schema(File),
+        },
+        _tag,
+        serialization=core_schema.wrap_serializer_function_ser_schema(_tagged),
+    )
+
+
+type WireSymbol = Annotated[Symbol, GetPydanticSchema(_symbol_schema)]

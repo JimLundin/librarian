@@ -8,10 +8,10 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.claims import Edit, Module, describe
 from librarian.core.diff import Change, ChangeKind, diff_symbols, source_symbols
 from librarian.core.holds import Aspect, Intent
-from librarian.core.symbols import Symbol
+from librarian.core.symbols import File, TopLevel, scope_of
 lazy from librarian.core.claims import ClaimResult, Target
 lazy from librarian.core.holds import Conflict
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import RepoPath
 
 AUTO_INTENT: Final = Intent("auto-claimed by write hook")
@@ -38,11 +38,19 @@ class Proposed:
 
 
 def _scope(symbol: Symbol, symbols: Mapping[SymbolId, Symbol]) -> Target:
-    match symbols.get(symbol.scope):
-        case Symbol() as parent:
-            return parent
-        case _:
+    match symbols.get(scope_of(symbol)):
+        case None:
             return Module(symbol.id.path)
+        case parent:
+            return parent
+
+
+def _outline(symbol: Symbol) -> Aspect:
+    match symbol:
+        case TopLevel() | File():
+            return Aspect.BODY
+        case _:
+            return Aspect.SIGNATURE
 
 
 def required(
@@ -55,16 +63,16 @@ def required(
         before.get(change.symbol_id),
         after.get(change.symbol_id),
     ):
-        case ChangeKind.ADDED, _, Symbol() as added:
+        case ChangeKind.ADDED, _, added if added is not None:
             return FrozenList((
                 Edit(_scope(added, after), Aspect.MEMBERS),
-                Edit(added, Aspect.SIGNATURE),
+                Edit(added, _outline(added)),
             ))
-        case ChangeKind.REMOVED, Symbol() as removed, _:
-            return FrozenList((Edit(removed, Aspect.SIGNATURE),))
-        case ChangeKind.SIGNATURE, _, Symbol() as changed:
+        case ChangeKind.REMOVED, removed, _ if removed is not None:
+            return FrozenList((Edit(removed, _outline(removed)),))
+        case ChangeKind.SIGNATURE, _, changed if changed is not None:
             return FrozenList((Edit(changed, Aspect.SIGNATURE),))
-        case ChangeKind.BODY, _, Symbol() as changed:
+        case ChangeKind.BODY, _, changed if changed is not None:
             return FrozenList((Edit(changed, Aspect.BODY),))
         case _:
             return FrozenList()

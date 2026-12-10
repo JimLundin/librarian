@@ -84,6 +84,17 @@ def test_an_addition_needs_its_scope_members_and_its_signature() -> None:
     ))
 
 
+def test_a_new_file_needs_its_module_members_and_its_body() -> None:
+    notes = repo_path("notes.yaml")
+    assert FrozenList(
+        (str(target_id(edit.target)), edit.aspect)
+        for edit in proposed(notes, None, b"a: 1\n").edits
+    ) == FrozenList((
+        ("notes.yaml::", Aspect.MEMBERS),
+        ("notes.yaml::*", Aspect.BODY),
+    ))
+
+
 def test_an_unchanged_source_proposes_nothing() -> None:
     assert proposed(A, SOURCE, SOURCE) == Proposed(FrozenList(), FrozenList())
 

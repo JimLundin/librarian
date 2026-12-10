@@ -6,15 +6,16 @@ from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.diff import ChangeKind
 from librarian.core.graph import affected_tests, nearest_first
+from librarian.core.symbols import kind_of
 from librarian.core.views import EdgeView, Hop, edge_views
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.graph import Impact, NamedTarget
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.graph import Impact
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.wire import Listed
 
 CYTOSCAPE: Final = (
@@ -123,7 +124,7 @@ LEGEND: Final = (
 @dataclass(frozen=True, slots=True)
 class CodeMap:
     base: str | None
-    symbols: FrozenList[NamedTarget]
+    symbols: FrozenList[Symbol]
     edges: FrozenList[Edge]
     changes: FrozenList[Change]
     impact: Impact
@@ -185,18 +186,14 @@ def groups(files: Sequence[str]) -> FrozenList[MapGroup]:
     return FrozenList(map(_group, (*_directories(files), *files)))
 
 
-def _symbols(symbols: Sequence[NamedTarget]) -> FrozenList[MapSymbol]:
-    tests = FrozenOrderedSet(
-        affected_tests(
-            FrozenOrderedDict((symbol.id, symbol.kind) for symbol in symbols)
-        )
-    )
+def _symbols(symbols: Sequence[Symbol]) -> FrozenList[MapSymbol]:
+    tests = FrozenOrderedSet(affected_tests(symbols))
     return FrozenList(
         MapSymbol(
             id=str(symbol.id),
             name=str(symbol.id.qualname),
             file=str(symbol.id.path),
-            kind=symbol.kind.value,
+            kind=kind_of(symbol).value,
             test=symbol.id in tests,
         )
         for symbol in symbols
@@ -204,7 +201,7 @@ def _symbols(symbols: Sequence[NamedTarget]) -> FrozenList[MapSymbol]:
 
 
 def drawn_edges(
-    symbols: Sequence[NamedTarget], edges: Sequence[Edge]
+    symbols: Sequence[Symbol], edges: Sequence[Edge]
 ) -> FrozenList[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
     return FrozenList(

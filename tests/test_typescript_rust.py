@@ -7,7 +7,7 @@ from librarian.core.check import proposed
 from librarian.core.diff import ChangeKind
 from librarian.core.languages import spec_for
 from librarian.core.names import references
-from librarian.core.symbols import SymbolId, SymbolKind, extract
+from librarian.core.symbols import Contract, SymbolId, extract, scope_of
 from tests.support import edit, entry, repo_path, symbol
 lazy from librarian.shell.application import Librarian
 
@@ -104,8 +104,8 @@ def test_ts_symbols() -> None:
         symbol("app.ts::Item"),
         symbol("app.ts::Id"),
     )) <= FrozenOrderedSet(syms)
-    assert entry(syms, symbol("app.ts::Item")).kind is SymbolKind.CONTRACT
-    assert entry(syms, symbol("app.ts::Invoice.amount")).parent == symbol(
+    assert isinstance(entry(syms, symbol("app.ts::Item")), Contract)
+    assert scope_of(entry(syms, symbol("app.ts::Invoice.amount"))) == symbol(
         "app.ts::Invoice"
     )
 
@@ -186,8 +186,8 @@ def test_rust_symbols() -> None:
         symbol("lib.rs::Priced.twice"),
         symbol("lib.rs::total"),
     )) <= FrozenOrderedSet(syms)
-    assert entry(syms, symbol("lib.rs::Invoice")).kind is SymbolKind.CONTRACT
-    assert entry(syms, symbol("lib.rs::Invoice.amount")).parent == symbol(
+    assert isinstance(entry(syms, symbol("lib.rs::Invoice")), Contract)
+    assert scope_of(entry(syms, symbol("lib.rs::Invoice.amount"))) == symbol(
         "lib.rs::impl Invoice"
     )
 

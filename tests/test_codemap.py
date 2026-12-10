@@ -20,12 +20,12 @@ from librarian.core.codemap import (
 )
 from librarian.core.diff import Change, ChangeKind
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.graph import Impact, NamedTarget
-from librarian.core.symbols import SymbolKind
+from librarian.core.graph import Impact
 from librarian.core.views import Hop, edge_views
 from tests.support import (
     BILLING,
     commit,
+    function_named,
     librarian_at,
     make_repo,
     repo_path,
@@ -36,8 +36,8 @@ from tests.support import (
 
 MAP_DATA: Final = TypeAdapter(MapData)
 SOURCE: Final = repo_path("a/b.py")
-TOTAL: Final = NamedTarget(symbol("a/b.py::total"), SymbolKind.FUNCTION)
-TEST: Final = NamedTarget(symbol("tests/t.py::test_total"), SymbolKind.FUNCTION)
+TOTAL: Final = function_named("a/b.py::total")
+TEST: Final = function_named("tests/t.py::test_total")
 CALL: Final = Edge(TEST.id, TOTAL.id, EdgeKind.CALL, repo_path("tests/t.py"))
 NAMED: Final = Edge(TOTAL.id, TEST.id, EdgeKind.REF, SOURCE, Evidence.NAME)
 STRAY: Final = Edge(TOTAL.id, symbol("c.py::gone"), EdgeKind.CALL, SOURCE)

@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from enum import StrEnum, auto
 from hashlib import sha256
 from itertools import chain
-from typing import Annotated, Final, NewType, final, override
-lazy from collections.abc import Sequence
+from typing import Annotated, Final, NewType, assert_never, final, override
+lazy from collections.abc import Callable, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import PlainSerializer, PlainValidator
@@ -11,13 +11,14 @@ from tree_sitter import Node
 
 from librarian.core.digests import Digest
 from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
-from librarian.core.tree import InvalidPath, RepoPath, parse_path
+from librarian.core.tree import InvalidPath, RepoPath, WirePath, parse_path
 
 Name = NewType("Name", str)
 
 ID_SEPARATOR: Final = "::"
 QUALIFIER: Final = "."
 NO_NAME: Final = Name("")
+NO_DIGEST: Final = Digest("")
 RUST_TYPE_WRAPPERS: Final = FrozenOrderedSet((
     "generic_type",
     "scoped_type_identifier",
@@ -36,13 +37,6 @@ class SymbolKind(StrEnum):
 class IdFault(StrEnum):
     SEPARATOR = auto()
     NAME = auto()
-
-
-DECLARATIONS: Final = FrozenOrderedSet((
-    SymbolKind.FUNCTION,
-    SymbolKind.CLASS,
-    SymbolKind.CONTRACT,
-))
 
 
 @final
@@ -127,34 +121,61 @@ class Span:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Symbol:
+class Function:
     id: WireId
-    kind: SymbolKind
     parent: WireId | None
     span: Span
-    name_at: Position | None
+    name_at: Position
     signature: Digest
     body: Digest
 
-    def contains(self, position: Position) -> bool:
-        return self.span.start <= position <= self.span.end
+
+@final
+@dataclass(frozen=True, slots=True)
+class Class:
+    id: WireId
+    parent: WireId | None
+    span: Span
+    name_at: Position
+    signature: Digest
+    body: Digest
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Contract:
+    id: WireId
+    parent: WireId | None
+    span: Span
+    name_at: Position
+    signature: Digest
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TopLevel:
+    path: WirePath
+    span: Span
+    body: Digest
 
     @property
-    def name(self) -> Name:
-        return self.id.name
+    def id(self) -> SymbolId:
+        return SymbolId(self.path, TOPLEVEL)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class File:
+    path: WirePath
+    content: Digest
 
     @property
-    def scope(self) -> SymbolId:
-        match self.parent:
-            case SymbolId() as parent:
-                return parent
-            case _:
-                return module_id(self.id.path)
+    def id(self) -> SymbolId:
+        return SymbolId(self.path, WHOLE_FILE)
 
-    @property
-    def size(self) -> Position:
-        start, end = self.span.start, self.span.end
-        return Position(end.line - start.line, end.column - start.column)
+
+type Declaration = Function | Class | Contract
+type Symbol = Declaration | TopLevel | File
 
 
 @final
@@ -170,10 +191,25 @@ class Scope:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Declaration:
+class Header:
+    id: SymbolId
+    parent: SymbolId | None
+    span: Span
+    name_at: Position
+    start: Node
+
+
+type Build = Callable[
+    [Scope, DeclarationSyntax, Header, LanguageSpec, bytes], FrozenList[Symbol]
+]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DeclarationSyntax:
     name: Name
     child_prefix: Name
-    kind: SymbolKind
+    build: Build
     node: Node
     body: Node | None
     name_node: Node | None
@@ -240,6 +276,60 @@ type WireId = Annotated[
 ]
 
 
+def kind_of(symbol: Symbol) -> SymbolKind:
+    match symbol:
+        case Function():
+            return SymbolKind.FUNCTION
+        case Class():
+            return SymbolKind.CLASS
+        case Contract():
+            return SymbolKind.CONTRACT
+        case TopLevel():
+            return SymbolKind.TOPLEVEL
+        case File():
+            return SymbolKind.FILE
+        case _:
+            assert_never(symbol)
+
+
+def signature_of(symbol: Symbol) -> Digest:
+    match symbol:
+        case (
+            Function(signature=signature)
+            | Class(signature=signature)
+            | Contract(signature=signature)
+        ):
+            return signature
+        case TopLevel() | File():
+            return NO_DIGEST
+        case _:
+            assert_never(symbol)
+
+
+def body_of(symbol: Symbol) -> Digest:
+    match symbol:
+        case Function(body=body) | Class(body=body) | TopLevel(body=body):
+            return body
+        case File(content=content):
+            return content
+        case Contract():
+            return NO_DIGEST
+        case _:
+            assert_never(symbol)
+
+
+def scope_of(symbol: Symbol) -> SymbolId:
+    match symbol:
+        case (
+            Function(parent=SymbolId() as parent)
+            | Class(parent=SymbolId() as parent)
+            | Contract(parent=SymbolId() as parent)
+        ):
+            return parent
+        case _:
+            return module_id(symbol.id.path)
+
+
 def start_of(node: Node) -> Position:
     return Position(node.start_point.row + 1, node.start_point.column)
 
@@ -264,54 +354,59 @@ def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
     return FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
 
 
-def _whole(
-    path: RepoPath,
-    qualname: QualName,
-    kind: SymbolKind,
-    end: Position,
-    body: bytes,
-) -> Symbol:
-    return Symbol(
-        id=SymbolId(path, qualname),
-        kind=kind,
-        parent=None,
-        span=Span(Position(1, 0), end),
-        name_at=None,
-        signature=Digest(""),
-        body=_hash(body),
-    )
-
-
 def extract(
     path: RepoPath, source: bytes
 ) -> FrozenOrderedDict[SymbolId, Symbol]:
     spec = spec_for(str(path))
-    end = Position(source.count(b"\n") + 1, 0)
     if spec is None:
-        return keyed((_whole(path, WHOLE_FILE, SymbolKind.FILE, end, source),))
+        return keyed((File(path, _hash(source)),))
     found = _scope(
         Scope(path, MODULE, None),
         parse(spec, source).root_node.children,
         spec,
         source,
     )
-    toplevel = _whole(
-        path, TOPLEVEL, SymbolKind.TOPLEVEL, end, b"\n".join(found.loose)
+    end = Position(source.count(b"\n") + 1, 0)
+    toplevel = TopLevel(
+        path, Span(Position(1, 0), end), _hash(b"\n".join(found.loose))
     )
     return keyed((*found.symbols, toplevel))
 
 
-def innermost(symbols: Sequence[Symbol], position: Position) -> Symbol | None:
+def _contains(declaration: Declaration, position: Position) -> bool:
+    return declaration.span.start <= position <= declaration.span.end
+
+
+def _size(declaration: Declaration) -> Position:
+    start, end = declaration.span.start, declaration.span.end
+    return Position(end.line - start.line, end.column - start.column)
+
+
+def innermost(
+    symbols: Sequence[Declaration], position: Position
+) -> Declaration | None:
     return min(
-        (symbol for symbol in symbols if symbol.contains(position)),
-        key=lambda symbol: symbol.size,
+        (symbol for symbol in symbols if _contains(symbol, position)),
+        key=_size,
         default=None,
     )
 
 
-def declarations(symbols: Sequence[Symbol]) -> FrozenList[Symbol]:
+def _declaration(symbol: Symbol) -> Declaration | None:
+    match symbol:
+        case Function() | Class() | Contract():
+            return symbol
+        case TopLevel() | File():
+            return None
+        case _:
+            assert_never(symbol)
+
+
+def declarations(symbols: Sequence[Symbol]) -> FrozenList[Declaration]:
     return FrozenList(
-        symbol for symbol in symbols if symbol.kind in DECLARATIONS
+        declaration
+        for symbol in symbols
+        if (declaration := _declaration(symbol)) is not None
     )
 
 
@@ -368,12 +463,12 @@ def _run(scope: Scope, run: Run, spec: LanguageSpec, source: bytes) -> Found:
             chain.from_iterable(
                 _declared(
                     scope,
-                    declaration,
+                    syntax,
                     (first, run.node) if index == 0 else None,
                     spec,
                     source,
                 )
-                for index, declaration in enumerate(found)
+                for index, syntax in enumerate(found)
             )
         ),
         FrozenList(),
@@ -382,49 +477,102 @@ def _run(scope: Scope, run: Run, spec: LanguageSpec, source: bytes) -> Found:
 
 def _declared(
     scope: Scope,
-    declaration: Declaration,
+    syntax: DeclarationSyntax,
     span: tuple[Node, Node] | None,
     spec: LanguageSpec,
     source: bytes,
 ) -> FrozenList[Symbol]:
-    start, end = span or (declaration.node, declaration.node)
-    sid = SymbolId(scope.path, scope.qualify(declaration.name))
-    body = _body(
-        Scope(scope.path, scope.qualify(declaration.child_prefix), sid),
-        declaration,
-        spec,
-        source,
+    start, end = span or (syntax.node, syntax.node)
+    header = Header(
+        SymbolId(scope.path, scope.qualify(syntax.name)),
+        scope.parent,
+        Span(start_of(start), end_of(end)),
+        start_of(syntax.name_node or syntax.node),
+        start,
     )
-    header = source[start.start_byte : _header_end(declaration)]
-    name_node = declaration.name_node
-    symbol = Symbol(
-        id=sid,
-        kind=declaration.kind,
-        parent=scope.parent,
-        span=Span(start_of(start), end_of(end)),
-        name_at=start_of(name_node) if name_node is not None else None,
-        signature=_hash(_normalize(header)),
-        body=_hash(b"\n".join(body.loose)),
-    )
-    return FrozenList((*body.symbols, symbol))
+    return syntax.build(scope, syntax, header, spec, source)
 
 
-def _header_end(declaration: Declaration) -> int:
-    body = declaration.body
-    if body is None or declaration.kind is SymbolKind.CONTRACT:
-        return declaration.node.end_byte
-    return body.start_byte
+def _signature(header: Header, end: int, source: bytes) -> Digest:
+    return _hash(_normalize(source[header.start.start_byte : end]))
 
 
-def _body(
-    nested: Scope, declaration: Declaration, spec: LanguageSpec, source: bytes
+def _header_end(syntax: DeclarationSyntax) -> int:
+    body = syntax.body
+    return body.start_byte if body is not None else syntax.node.end_byte
+
+
+def _function(
+    _scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    _spec: LanguageSpec,
+    source: bytes,
+) -> FrozenList[Symbol]:
+    body = syntax.body
+    return FrozenList((
+        Function(
+            header.id,
+            header.parent,
+            header.span,
+            header.name_at,
+            _signature(header, _header_end(syntax), source),
+            _hash(_bytes(source, body) if body is not None else b""),
+        ),
+    ))
+
+
+def _members(
+    scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    spec: LanguageSpec,
+    source: bytes,
 ) -> Found:
-    body = declaration.body
-    if body is None or declaration.kind is SymbolKind.CONTRACT:
+    body = syntax.body
+    if body is None:
         return Found(FrozenList(), FrozenList())
-    if declaration.kind is SymbolKind.CLASS:
-        return _scope(nested, body.children, spec, source)
-    return Found(FrozenList(), FrozenList((_bytes(source, body),)))
+    nested = Scope(scope.path, scope.qualify(syntax.child_prefix), header.id)
+    return _scope(nested, body.children, spec, source)
+
+
+def _class(
+    scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    spec: LanguageSpec,
+    source: bytes,
+) -> FrozenList[Symbol]:
+    members = _members(scope, syntax, header, spec, source)
+    return FrozenList((
+        *members.symbols,
+        Class(
+            header.id,
+            header.parent,
+            header.span,
+            header.name_at,
+            _signature(header, _header_end(syntax), source),
+            _hash(b"\n".join(members.loose)),
+        ),
+    ))
+
+
+def _contract(
+    _scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    _spec: LanguageSpec,
+    source: bytes,
+) -> FrozenList[Symbol]:
+    return FrozenList((
+        Contract(
+            header.id,
+            header.parent,
+            header.span,
+            header.name_at,
+            _signature(header, syntax.node.end_byte, source),
+        ),
+    ))
 
 
 def _only_named_child(node: Node) -> Node | None:
@@ -445,29 +593,31 @@ def _definition(child: Node, spec: LanguageSpec) -> Node:
             return child.child_by_field_name(field) or child
 
 
-def _kind(node: Node, spec: LanguageSpec) -> SymbolKind | None:
-    kinds = (
-        (SymbolKind.FUNCTION, spec.function_types),
-        (SymbolKind.CLASS, spec.class_types),
-        (SymbolKind.CONTRACT, spec.contract_types),
+def _builder(node: Node, spec: LanguageSpec) -> Build | None:
+    builders = FrozenList[tuple[Build, FrozenOrderedSet[str]]]((
+        (_function, spec.function_types),
+        (_class, spec.class_types),
+        (_contract, spec.contract_types),
+    ))
+    return next(
+        (build for build, types in builders if node.type in types), None
     )
-    return next((kind for kind, types in kinds if node.type in types), None)
 
 
 def _declarations(
     child: Node, spec: LanguageSpec, source: bytes
-) -> FrozenList[Declaration]:
+) -> FrozenList[DeclarationSyntax]:
     definition = _definition(child, spec)
-    kind = _kind(definition, spec)
-    if kind is None:
+    build = _builder(definition, spec)
+    if build is None:
         return _bound_functions(definition, spec, source)
-    named = _named(definition, kind, spec)
+    named = _named(definition, build, spec)
     return FrozenList((named,) if named is not None else ())
 
 
 def _named(
-    definition: Node, kind: SymbolKind, spec: LanguageSpec
-) -> Declaration | None:
+    definition: Node, build: Build, spec: LanguageSpec
+) -> DeclarationSyntax | None:
     name_node = definition.child_by_field_name(spec.name_field)
     names = _custom_names(definition, spec) or (
         (text(name_node), text(name_node)) if name_node is not None else None
@@ -475,10 +625,10 @@ def _named(
     if names is None:
         return None
     name, child_prefix = names
-    return Declaration(
+    return DeclarationSyntax(
         Name(name),
         Name(child_prefix),
-        kind,
+        build,
         definition,
         definition.child_by_field_name(spec.body_field),
         name_node,
@@ -519,7 +669,7 @@ def _declarators(node: Node, spec: LanguageSpec) -> FrozenList[Node]:
 
 def _bound_functions(
     node: Node, spec: LanguageSpec, source: bytes
-) -> FrozenList[Declaration]:
+) -> FrozenList[DeclarationSyntax]:
     return FrozenList(
         found
         for declarator in _declarators(node, spec)
@@ -529,7 +679,7 @@ def _bound_functions(
 
 def _bound_function(
     declarator: Node, spec: LanguageSpec, source: bytes
-) -> Declaration | None:
+) -> DeclarationSyntax | None:
     match (
         declarator.child_by_field_name(spec.value_field),
         declarator.child_by_field_name(spec.name_field),
@@ -538,10 +688,10 @@ def _bound_function(
             value.type in spec.fn_value_types
         ):
             name = Name(_bytes(source, name_node).decode())
-            return Declaration(
+            return DeclarationSyntax(
                 name,
                 name,
-                SymbolKind.FUNCTION,
+                _function,
                 declarator,
                 value.child_by_field_name(spec.body_field),
                 name_node,

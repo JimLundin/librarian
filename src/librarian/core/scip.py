@@ -33,20 +33,23 @@ from librarian.core.implicit import (
 )
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
-    TOPLEVEL,
+    Class,
+    Declaration,
     Position,
     Span,
-    Symbol,
     SymbolId,
-    SymbolKind,
+    TopLevel,
     WireId,
+    body_of,
     declarations,
     extract,
     import_lines,
     innermost,
+    signature_of,
 )
 from librarian.core.tree import RepoPath, WirePath, parse_path
-lazy from librarian.core.wire import Listed
+lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.wire import Listed, WireSymbol
 
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
@@ -162,7 +165,7 @@ class Document:
 class Snapshot:
     path: WirePath
     hash: str
-    symbols: Listed[Symbol]
+    symbols: Listed[WireSymbol]
     imports: Listed[int]
     implicit: Listed[ImplicitCall]
     dispatch: Dispatch
@@ -190,16 +193,28 @@ class SymbolHashes:
 @final
 @dataclass(frozen=True, slots=True)
 class Target:
-    id: SymbolId
-    kind: SymbolKind
+    symbol: Declaration | TopLevel
     own: bool
+
+    @property
+    def id(self) -> SymbolId:
+        return self.symbol.id
+
+    @property
+    def is_class(self) -> bool:
+        match self.symbol:
+            case Class():
+                return True
+            case _:
+                return False
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Container:
     path: RepoPath
-    symbols: FrozenList[Symbol]
+    symbols: FrozenList[Declaration]
+    toplevel: TopLevel
     snapshot: Snapshot
 
 
@@ -400,7 +415,7 @@ def index_meta(
 
 def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
     return FrozenList(
-        SymbolHashes(symbol.id, symbol.signature, symbol.body)
+        SymbolHashes(symbol.id, signature_of(symbol), body_of(symbol))
         for symbol in symbols
     )
 
@@ -422,24 +437,44 @@ def _containers(
     documents: Sequence[Document], snapshots: Mapping[str, Snapshot]
 ) -> FrozenOrderedDict[str, Container]:
     return FrozenOrderedDict(
-        (
-            doc.relative_path,
-            Container(snap.path, declarations(snap.symbols), snap),
-        )
+        (doc.relative_path, container)
         for doc in documents
-        if spec_for(doc.relative_path) is not None
-        and (snap := snapshots.get(doc.relative_path)) is not None
+        if (snap := _indexed(doc.relative_path, snapshots)) is not None
+        and (container := _container(snap)) is not None
     )
+
+
+def _indexed(path: str, snapshots: Mapping[str, Snapshot]) -> Snapshot | None:
+    return snapshots.get(path) if spec_for(path) is not None else None
+
+
+def _container(snap: Snapshot) -> Container | None:
+    match _toplevel(snap.symbols):
+        case TopLevel() as toplevel:
+            symbols = declarations(snap.symbols)
+            return Container(snap.path, symbols, toplevel, snap)
+        case None:
+            return None
+
+
+def _as_toplevel(symbol: Symbol) -> TopLevel | None:
+    match symbol:
+        case TopLevel():
+            return symbol
+        case _:
+            return None
+
+
+def _toplevel(symbols: Sequence[Symbol]) -> TopLevel | None:
+    return next(filter(None, map(_as_toplevel, symbols)), None)
 
 
 def _definition_target(container: Container, found: Occurrence) -> Target:
     empty = found.start == found.end
     owner = None if empty else innermost(container.symbols, found.start)
     if owner is None:
-        return Target(
-            SymbolId(container.path, TOPLEVEL), SymbolKind.TOPLEVEL, empty
-        )
-    return Target(owner.id, owner.kind, owner.name_at == found.start)
+        return Target(container.toplevel, empty)
+    return Target(owner, owner.name_at == found.start)
 
 
 def _is_named_definition(found: Occurrence) -> bool:
@@ -514,7 +549,7 @@ def _reference_kind(
         return EdgeKind.IMPORT
     if not target.own:
         return EdgeKind.MEMBER
-    return kind_for_target(target.kind)
+    return kind_for_target(target.symbol)
 
 
 def _reference_edges(
@@ -612,7 +647,7 @@ class Classes:
 
     def constructed(self, symbol: str) -> str | None:
         target = self.defined.get(symbol)
-        if target is None or target.kind is not SymbolKind.CLASS:
+        if target is None or not target.is_class:
             return None
         return symbol
 
@@ -909,7 +944,7 @@ def _document_typed_edges(
         Edge(
             _owner(container, at),
             target.id,
-            kind_for_target(target.kind),
+            kind_for_target(target.symbol),
             container.path,
         )
         for at, target in chain(implicit, accesses)
@@ -918,10 +953,10 @@ def _document_typed_edges(
 
 def _owner(container: Container, at: Position) -> SymbolId:
     match innermost(container.symbols, at):
-        case Symbol() as owner:
+        case None:
+            return container.toplevel.id
+        case owner:
             return owner.id
-        case _:
-            return SymbolId(container.path, TOPLEVEL)
 
 
 def _kept(edge: Edge) -> bool:

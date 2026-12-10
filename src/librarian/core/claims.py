@@ -22,9 +22,18 @@ from librarian.core.holds import (
     written,
 )
 from librarian.core.selection import Exactly, One, Union
-from librarian.core.symbols import MODULE, Symbol, module_id
+from librarian.core.symbols import (
+    MODULE,
+    Class,
+    Contract,
+    File,
+    Function,
+    TopLevel,
+    kind_of,
+    module_id,
+)
 from librarian.core.tree import WirePath, classify
-from librarian.core.wire import Listed
+from librarian.core.wire import Listed, WireSymbol
 lazy from librarian.core.holds import (
     Claim,
     Commit,
@@ -36,7 +45,7 @@ lazy from librarian.core.holds import (
 )
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree
 
 AGENT_ENV: Final = "LIBRARIAN_AGENT"
@@ -50,7 +59,7 @@ class Module:
     path: WirePath
 
 
-type Target = Symbol | Module
+type Target = WireSymbol | Module
 
 
 @final
@@ -91,6 +100,17 @@ class UnknownSymbol:
     @override
     def __str__(self) -> str:
         return f"{self.symbol} is not a symbol; to add it, claim the members of its scope"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class MissingAspect:
+    symbol: Symbol
+    aspect: Aspect
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.symbol.id} is a {kind_of(self.symbol)} and has no {self.aspect} to write"
 
 
 @final
@@ -190,6 +210,30 @@ def hold_of(held: Held, tree: FileTree) -> Hold:
     )
 
 
+def _aspects(symbol: Symbol) -> FrozenOrderedSet[Aspect]:
+    match symbol:
+        case Class():
+            return FrozenOrderedSet(Aspect)
+        case Function():
+            return FrozenOrderedSet((Aspect.BODY, Aspect.SIGNATURE))
+        case Contract():
+            return FrozenOrderedSet((Aspect.SIGNATURE,))
+        case TopLevel() | File():
+            return FrozenOrderedSet((Aspect.BODY,))
+        case _:
+            assert_never(symbol)
+
+
+def _missing(edit: Edit) -> MissingAspect | None:
+    match edit.target:
+        case Module():
+            return None
+        case symbol if edit.aspect in _aspects(symbol):
+            return None
+        case symbol:
+            return MissingAspect(symbol, edit.aspect)
+
+
 def _covers(held: Aspect, wanted: Aspect) -> bool:
     return held is Aspect.SIGNATURE or held is wanted
 
@@ -209,6 +253,9 @@ def plan_claim(
     live: Sequence[Held],
     cap: int,
 ) -> ClaimPlan:
+    missing = next(filter(None, map(_missing, terms.edits)), None)
+    if missing is not None:
+        return ClaimPlan(None, FrozenList(), str(missing))
     tree, graph = session.tree, session.graph
     holds = FrozenList(hold_of(held, tree) for held in live)
     mine = FrozenOrderedSet(

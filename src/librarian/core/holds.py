@@ -23,7 +23,7 @@ from librarian.core.selection import (
 )
 lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import SymbolId, module_id
+lazy from librarian.core.symbols import SymbolId, module_id, signature_of
 lazy from librarian.core.tree import FileTree
 
 AgentName = NewType("AgentName", str)
@@ -230,7 +230,8 @@ def fingerprint(claim: Claim, session: KeySession) -> Key:
     document = {
         "holder": _holder(claim.holder),
         "symbols": sorted(
-            (str(symbol.id), symbol.signature) for symbol in symbols_of(found)
+            (str(symbol.id), signature_of(symbol))
+            for symbol in symbols_of(found)
         ),
         "files": sorted(
             (str(file.path), digest)

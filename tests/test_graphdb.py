@@ -36,7 +36,7 @@ def test_sync_is_incremental(repo: Path) -> None:
     assert graph.refresh().files.parsed == 1
     (repo / "caller.py").unlink()
     assert graph.refresh().files.removed == 1
-    assert graph.graph.kind_of(symbol("caller.py::report")) is None
+    assert graph.graph.symbol(symbol("caller.py::report")) is None
 
 
 def test_touch_without_change_does_not_reparse(repo: Path) -> None:
@@ -143,7 +143,7 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     db.commit()
     db.close()
     graph = synced(repo)
-    assert graph.graph.kind_of(symbol("billing.py::total")) is not None
+    assert graph.graph.symbol(symbol("billing.py::total")) is not None
     with connect(path) as db:
         assert schema_version(db) == SCHEMA_VERSION
     (held,) = found.who_owns(symbol("billing.py::total"))

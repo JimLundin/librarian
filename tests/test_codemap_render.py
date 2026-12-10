@@ -20,11 +20,11 @@ from librarian.core.codemap import (
     summary,
 )
 from librarian.core.diff import Change, ChangeKind
-from librarian.core.graph import Impact, NamedTarget
-from librarian.core.symbols import Name, QualName, SymbolId, SymbolKind
-from tests.support import repo_path, symbol
+from librarian.core.graph import Impact
+from librarian.core.symbols import Class, Name, QualName, SymbolId
+from tests.support import class_named, function_named, repo_path, symbol
 
-TOTAL: Final = NamedTarget(symbol("a/b.py::total"), SymbolKind.FUNCTION)
+TOTAL: Final = function_named("a/b.py::total")
 MODULE: Final = symbol("a/b.py::")
 NO_IMPACT: Final = Impact(FrozenOrderedDict(), FrozenList())
 
@@ -100,7 +100,15 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     path: str, names: Sequence[str]
 ) -> None:
     qualname = QualName(FrozenList(Name(name) for name in names))
-    found = NamedTarget(SymbolId(repo_path(path), qualname), SymbolKind.CLASS)
+    model = class_named("a.py::Model")
+    found = Class(
+        SymbolId(repo_path(path), qualname),
+        None,
+        model.span,
+        model.name_at,
+        model.signature,
+        model.body,
+    )
     codemap = CodeMap(
         None, FrozenList((found,)), FrozenList(), FrozenList(), NO_IMPACT
     )
@@ -112,7 +120,7 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
                 id=str(found.id),
                 name=".".join(names),
                 file=path,
-                kind=SymbolKind.CLASS.value,
+                kind="class",
                 test=False,
             ),
         )),
