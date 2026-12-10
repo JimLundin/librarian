@@ -1,0 +1,12 @@
+{
+  "repo": "63140f3afa90218e336dd13297b2d7ed1ff300ff4e8686c445b869c321fa7538",
+  "commands": [
+    "uv run --frozen --all-packages npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --output {output} --quiet"
+  ],
+  "indexers": [
+    {
+      "name": "scip-python",
+      "version": "0.6.8"
+    }
+  ]
+}

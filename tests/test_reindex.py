@@ -9,7 +9,7 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta
 from librarian.shell.application import INDEXER_ENV
-from librarian.shell.infrastructure.index import IndexFiles
+from librarian.shell.infrastructure.index import IndexFiles, ProcessIndexer
 from tests.support import commit, librarian_at, stage, until
 
 BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
@@ -17,9 +17,7 @@ EMPTY: Final = "sh -c ': > \"$0\"' {output}"
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(
-        tmp_path / "index.scip", tmp_path / "indexers", tmp_path / "scip-python"
-    )
+    return IndexFiles(tmp_path / "index.scip")
 
 
 def _source(
@@ -86,7 +84,12 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList(), None)
     with files.lock_path.open("ab") as other:
         fcntl.flock(other, fcntl.LOCK_EX)
-        assert files.build(tmp_path, plan, lambda: BUILT) is None
+        assert (
+            files.build(
+                tmp_path, plan, ProcessIndexer.beside(tmp_path), lambda: BUILT
+            )
+            is None
+        )
     assert not files.busy()
 
 

@@ -8,7 +8,7 @@ from functools import partial
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from subprocess import PIPE, run
-from typing import Final, final
+from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -107,24 +107,89 @@ def available() -> FrozenOrderedSet[Tool]:
     return FrozenOrderedSet(tool for tool in Tool if shutil.which(tool))
 
 
+class Indexer(Protocol):
+    def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None: ...
+
+
 @final
 @dataclass(frozen=True, slots=True)
-class IndexFiles:
-    path: Path
+class ProcessIndexer:
     cache: Path
     workdir: Path
 
     @classmethod
-    def beside(cls, database: Path, override: str | None) -> IndexFiles:
+    def beside(cls, database: Path) -> ProcessIndexer:
         return cls(
-            Path(override) if override else database.with_name("index.scip"),
-            database.with_name("indexers"),
-            database.with_name("scip-python"),
+            database.with_name("indexers"), database.with_name("scip-python")
         )
 
     @property
     def environment(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(((NPM_CACHE, str(self.cache)),))
+
+    def _run(self, root: Path, output: Path, command: str, number: int) -> Path:
+        part = output.with_name(f"{output.name}.part{number}")
+        _stream(
+            *split(
+                command.format(
+                    project=quote(root.name),
+                    output=quote(str(part)),
+                    workdir=quote(str(self.workdir.resolve())),
+                )
+            ),
+            cwd=root,
+            environment=self.environment,
+        )
+        return part
+
+    def _prepare(self, root: Path, command: str) -> None:
+        _stream(*split(command), cwd=root, environment=self.environment)
+
+    def _search_paths(self, root: Path, command: str | None) -> FrozenList[str]:
+        match command:
+            case None:
+                return FrozenList()
+            case _:
+                return FrozenList(
+                    _captured(
+                        *split(command), cwd=root, environment=self.environment
+                    ).splitlines()
+                )
+
+    def _configure(self, root: Path, command: str | None) -> None:
+        checkout = root.resolve()
+        link = self.workdir / CHECKOUT_LINK
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        link.unlink(missing_ok=True)
+        link.symlink_to(checkout, target_is_directory=True)
+        config = pyright_config(
+            PurePosixPath(checkout), self._search_paths(root, command)
+        )
+        _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
+            CONFIG.dump_json(config)
+        )
+
+    def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None:
+        _ = FrozenList(self._prepare(root, command) for command in plan.setup)
+        self._configure(root, plan.search_paths)
+        parts = FrozenList(
+            self._run(root, output, command, number)
+            for number, command in enumerate(plan.commands)
+        )
+        _ = output.write_bytes(b"".join(part.read_bytes() for part in parts))
+        _ = FrozenList(part.unlink() for part in parts)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class IndexFiles:
+    path: Path
+
+    @classmethod
+    def beside(cls, database: Path, override: str | None) -> IndexFiles:
+        return cls(
+            Path(override) if override else database.with_name("index.scip")
+        )
 
     @property
     def meta_path(self) -> Path:
@@ -200,72 +265,28 @@ class IndexFiles:
         _ = self.meta_path.write_bytes(META.dump_json(meta))
         return meta
 
-    def _run(self, root: Path, command: str, number: int) -> Path:
-        part = self.path.with_name(f"{self.path.name}.part{number}")
-        _stream(
-            *split(
-                command.format(
-                    project=quote(root.name),
-                    output=quote(str(part)),
-                    workdir=quote(str(self.workdir.resolve())),
-                )
-            ),
-            cwd=root,
-            environment=self.environment,
-        )
-        return part
-
-    def _prepare(self, root: Path, command: str) -> None:
-        _stream(*split(command), cwd=root, environment=self.environment)
-
-    def _search_paths(self, root: Path, command: str | None) -> FrozenList[str]:
-        match command:
-            case None:
-                return FrozenList()
-            case _:
-                return FrozenList(
-                    _captured(
-                        *split(command), cwd=root, environment=self.environment
-                    ).splitlines()
-                )
-
-    def _configure(self, root: Path, command: str | None) -> None:
-        checkout = root.resolve()
-        link = self.workdir / CHECKOUT_LINK
-        self.workdir.mkdir(parents=True, exist_ok=True)
-        link.unlink(missing_ok=True)
-        link.symlink_to(checkout, target_is_directory=True)
-        config = pyright_config(
-            PurePosixPath(checkout), self._search_paths(root, command)
-        )
-        _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
-            CONFIG.dump_json(config)
-        )
-
     def build(
-        self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
+        self,
+        root: Path,
+        plan: IndexPlan,
+        indexer: Indexer,
+        record: Callable[[], IndexMeta],
     ) -> IndexMeta | None:
         with _exclusive(self.lock_path) as free:
             return (
-                self._built(root, plan, record)
+                self._built(root, plan, indexer, record)
                 if free and plan.commands
                 else None
             )
 
     def _built(
-        self, root: Path, plan: IndexPlan, record: Callable[[], IndexMeta]
+        self,
+        root: Path,
+        plan: IndexPlan,
+        indexer: Indexer,
+        record: Callable[[], IndexMeta],
     ) -> IndexMeta:
-        self._build(root, plan)
-        return record()
-
-    def _build(self, root: Path, plan: IndexPlan) -> None:
-        _ = FrozenList(self._prepare(root, command) for command in plan.setup)
-        self._configure(root, plan.search_paths)
-        parts = FrozenList(
-            self._run(root, command, number)
-            for number, command in enumerate(plan.commands)
-        )
         staging = self.path.with_suffix(".tmp")
-        _ = staging.write_bytes(b"".join(part.read_bytes() for part in parts))
-        _ = FrozenList(part.unlink() for part in parts)
+        indexer.index(root, plan, staging)
         _ = staging.replace(self.path)
+        return record()

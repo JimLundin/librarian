@@ -13,7 +13,12 @@ from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import IndexPlan, PyrightConfig, Tool
 from librarian.core.scip import NO_CONTENTS, IndexMeta
 from librarian.shell.application import INDEXER_ENV
-from librarian.shell.infrastructure.index import CONFIG, IndexFiles, available
+from librarian.shell.infrastructure.index import (
+    CONFIG,
+    IndexFiles,
+    ProcessIndexer,
+    available,
+)
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, librarian_at, settled
 
@@ -25,9 +30,11 @@ SETUP: Final = "sh -c 'printf %s \"$npm_config_cache:$HOME\" > setup.txt'"
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(
-        tmp_path / "out" / "index.scip", tmp_path / "cache", tmp_path / "work"
-    )
+    return IndexFiles(tmp_path / "out" / "index.scip")
+
+
+def _indexer(tmp_path: Path) -> ProcessIndexer:
+    return ProcessIndexer(tmp_path / "cache", tmp_path / "work")
 
 
 def _project(tmp_path: Path) -> Path:
@@ -50,15 +57,12 @@ def _recorded(files: IndexFiles) -> IndexMeta:
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
     default = IndexFiles.beside(database, None)
-    assert default == IndexFiles(
-        tmp_path / "db" / "index.scip",
-        tmp_path / "db" / "indexers",
-        tmp_path / "db" / "scip-python",
-    )
-    assert IndexFiles.beside(database, "").path == default.path
+    assert default == IndexFiles(tmp_path / "db" / "index.scip")
+    assert IndexFiles.beside(database, "") == default
     chosen = IndexFiles.beside(database, str(tmp_path / "x.scip"))
-    assert chosen == IndexFiles(
-        tmp_path / "x.scip", default.cache, default.workdir
+    assert chosen == IndexFiles(tmp_path / "x.scip")
+    assert ProcessIndexer.beside(database) == ProcessIndexer(
+        tmp_path / "db" / "indexers", tmp_path / "db" / "scip-python"
     )
 
 
@@ -68,7 +72,7 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     assert files.meta_path == out / "index.scip.json"
     assert files.lock_path == out / "index.scip.lock"
     assert files.log_path == out / "index.scip.log"
-    assert files.environment == FrozenOrderedDict((
+    assert _indexer(tmp_path).environment == FrozenOrderedDict((
         ("npm_config_cache", str(tmp_path / "cache")),
     ))
 
@@ -132,7 +136,10 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
     meta = files.build(
-        root, _plan(ECHO, WHERE, setup=(SETUP,)), lambda: _recorded(files)
+        root,
+        _plan(ECHO, WHERE, setup=(SETUP,)),
+        _indexer(tmp_path),
+        lambda: _recorded(files),
     )
     assert meta is not None
     assert files.built() == meta
@@ -157,7 +164,7 @@ def test_a_build_links_the_checkout_beside_a_pyright_config(
     chosen = IndexPlan(
         FrozenList(), FrozenList((IN_WORKDIR,)), FrozenList(), SEARCH
     )
-    _ = files.build(root, chosen, lambda: _recorded(files))
+    _ = files.build(root, chosen, _indexer(tmp_path), lambda: _recorded(files))
     work = (tmp_path / "work").resolve()
     assert files.path.read_bytes() == str(work).encode()
     assert (work / "checkout").resolve() == root.resolve()
@@ -176,7 +183,12 @@ def test_a_build_without_commands_runs_and_records_nothing(
     files = _files(tmp_path)
     root = _project(tmp_path)
     assert (
-        files.build(root, _plan(setup=(SETUP,)), lambda: _recorded(files))
+        files.build(
+            root,
+            _plan(setup=(SETUP,)),
+            _indexer(tmp_path),
+            lambda: _recorded(files),
+        )
         is None
     )
     assert not (root / "setup.txt").exists()
@@ -187,7 +199,10 @@ def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
     files = _files(tmp_path)
     with pytest.raises(Exception, match="non-zero exit status 1"):
         _ = files.build(
-            _project(tmp_path), _plan("false"), lambda: _recorded(files)
+            _project(tmp_path),
+            _plan("false"),
+            _indexer(tmp_path),
+            lambda: _recorded(files),
         )
     assert not files.path.exists()
 

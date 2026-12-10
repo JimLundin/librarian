@@ -47,7 +47,12 @@ from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
-from librarian.shell.infrastructure.index import IndexFiles, available
+from librarian.shell.infrastructure.index import (
+    Indexer,
+    IndexFiles,
+    ProcessIndexer,
+    available,
+)
 lazy from librarian.core.claims import Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -122,6 +127,7 @@ class Librarian:
     holds: HoldStore
     graph: GraphStore
     index: IndexFiles
+    indexer: Indexer
     indexers: str | None = None
 
     @classmethod
@@ -138,6 +144,7 @@ class Librarian:
                     HoldStore(path),
                     GraphStore.open(path),
                     IndexFiles.beside(path, environment.get(INDEX_ENV)),
+                    ProcessIndexer.beside(path),
                     environment.get(INDEXER_ENV),
                 )
 
@@ -415,6 +422,7 @@ class Librarian:
         _ = self.index.build(
             self.checkout.root,
             chosen,
+            self.indexer,
             partial(self._record_index, chosen.commands),
         )
         return chosen

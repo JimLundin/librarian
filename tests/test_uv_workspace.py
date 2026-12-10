@@ -83,7 +83,6 @@ def test_python_index_links_calls_between_workspace_packages(
     )
 
 
-@NEEDS_INDEXER
 def test_a_module_imported_from_its_package_links_it_and_its_packages(
     indexed_package: Librarian,
 ) -> None:
@@ -102,7 +101,6 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
     )
 
 
-@NEEDS_INDEXER
 def test_a_module_imported_under_an_alias_links_it(
     indexed_package: Librarian,
 ) -> None:

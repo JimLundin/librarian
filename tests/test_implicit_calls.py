@@ -3,7 +3,7 @@ from ordered.types import FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
 from librarian.shell.application import Librarian
-from tests.support import IMPLICIT_MODULE, NEEDS_INDEXER, symbol
+from tests.support import IMPLICIT_MODULE, symbol
 
 
 def _sid(qualname: str) -> SymbolId:
@@ -16,7 +16,6 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
     )
 
 
-@NEEDS_INDEXER
 @pytest.mark.parametrize(
     ("caller", "implicit"),
     [
@@ -72,21 +71,18 @@ def test_an_implicit_call_links_its_caller_to_the_implementation(
     assert _sid(implicit) in _uses(indexed_package, caller)
 
 
-@NEEDS_INDEXER
 def test_a_conversion_links_only_the_dunder_python_calls(
     indexed_package: Librarian,
 ) -> None:
     assert _sid("Plain.__repr__") not in _uses(indexed_package, "show")
 
 
-@NEEDS_INDEXER
 def test_a_name_whose_value_has_no_declared_type_links_nothing(
     indexed_package: Librarian,
 ) -> None:
     assert _sid("Plain.__str__") not in _uses(indexed_package, "opaque_value")
 
 
-@NEEDS_INDEXER
 def test_an_iterable_without_a_declared_element_type_links_nothing(
     indexed_package: Librarian,
 ) -> None:
