@@ -331,28 +331,15 @@ def inherited() -> Child:
     return Child(3)
 
 
-def show() -> str:
-    found = build()
-    return str(found)
-
-
-def rep() -> str:
-    found = build()
-    return repr(found)
-
-
-def fmt() -> str:
-    found = build()
-    return f"{found}"
-
-
-def fmt_repr() -> str:
-    found = build()
+def fmt_repr(found: Plain) -> str:
     return f"{found!r}"
 
 
-def fallback() -> str:
-    found = Shown()
+def fallback(found: Shown) -> str:
+    return str(found)
+
+
+def either_str(found: Plain | Shown) -> str:
     return str(found)
 
 
@@ -409,6 +396,34 @@ def comprehension_fmt(items: list[Plain]) -> list[str]:
     return [f"{each}" for each in items]
 
 
+type Plains = tuple[Plain, ...]
+
+
+def aliased_each(items: Plains) -> list[str]:
+    return [str(each) for each in items]
+
+
+def loop_each(items: Sequence[Plain]) -> str:
+    for each in items:
+        return repr(each)
+    return ""
+
+
+@dataclass
+class Shelf:
+    items: Sequence[Plain]
+
+    @property
+    def stacked(self) -> list[Plain]:
+        return list(self.items)
+
+    def field_each(self) -> list[str]:
+        return [str(each) for each in self.items]
+
+    def property_each(self) -> list[str]:
+        return [f"{each}" for each in self.stacked]
+
+
 class Failed(Exception):
     def __init__(self) -> None:
         super().__init__("failed")
@@ -458,6 +473,10 @@ COMMANDS = Adapter[Command](Command)
 def run_command() -> int:
     command = COMMANDS.validate(Hook())
     return command.run()
+
+
+def opaque_each(items: Adapter[Plain]) -> list[str]:
+    return [str(each) for each in items]
 
 
 def site_at(sites: list[Site]) -> list[int]:

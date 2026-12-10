@@ -6,7 +6,12 @@ from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from ordered.types import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+    OrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, kind_for_target
@@ -15,16 +20,16 @@ from librarian.core.implicit import (
     CONSTRUCTION_DUNDERS,
     Construction,
     Conversion,
+    DeclaredType,
     Dispatch,
     Dunder,
     ImplicitCall,
     Named,
     Receiver,
-    TypedName,
+    Rendering,
     TypeRef,
     dispatch,
     implicit_calls,
-    typed_names,
 )
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
@@ -55,7 +60,6 @@ OCCURRENCE_ROLES: Final = 3
 OCCURRENCE_SINGLE_LINE: Final = 8
 OCCURRENCE_MULTI_LINE: Final = 9
 INFO_SYMBOL: Final = 1
-INFO_DOCUMENTATION: Final = 3
 INFO_RELATIONSHIPS: Final = 4
 RELATIONSHIP_SYMBOL: Final = 1
 RELATIONSHIP_IS_IMPLEMENTATION: Final = 3
@@ -66,14 +70,29 @@ RUST_TRAIT_IMPL: Final = re.compile(
     r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$"
 )
 METHOD: Final = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
-TYPE_FENCE: Final = ("```python\n", "\n```")
-DISPLAYED_LABELS: Final = FrozenOrderedSet(("(variable)", "(constant)"))
-DECLARED_AS: Final = ": "
 PYTHON_SCHEME: Final = "scip-python"
 SYMBOL_FIELDS: Final = 4
 CLASS_SUFFIX: Final = "#"
 MODULE_SUFFIX: Final = "/"
-ASSIGNED: Final = " = "
+ITERABLE_FORMS: Final = FrozenOrderedSet((
+    "builtins.list",
+    "builtins.tuple",
+    "builtins.set",
+    "builtins.frozenset",
+    "builtins.dict",
+    "typing.Iterable",
+    "typing.Iterator",
+    "typing.Collection",
+    "typing.Sequence",
+    "typing.MutableSequence",
+    "typing.AbstractSet",
+    "typing.MutableSet",
+    "typing.Mapping",
+    "typing.MutableMapping",
+    "ordered.types.FrozenList",
+    "ordered.types.FrozenOrderedSet",
+    "ordered.types.FrozenOrderedDict",
+))
 
 
 class Wire(IntEnum):
@@ -132,33 +151,10 @@ class Implementation:
 
 @final
 @dataclass(frozen=True, slots=True)
-class QualifiedType:
-    name: str
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class DisplayedType:
-    name: str
-
-
-type TypeName = QualifiedType | DisplayedType
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class LocalType:
-    local: str
-    type_name: TypeName
-
-
-@final
-@dataclass(frozen=True, slots=True)
 class Document:
     relative_path: str
     occurrences: FrozenList[Occurrence]
     implementations: FrozenList[Implementation]
-    local_types: FrozenList[LocalType]
 
 
 @final
@@ -169,7 +165,6 @@ class Snapshot:
     symbols: Listed[Symbol]
     imports: Listed[int]
     implicit: Listed[ImplicitCall]
-    typed_names: Listed[TypedName]
     dispatch: Dispatch
 
 
@@ -344,28 +339,18 @@ def _implementations(info: bytes) -> FrozenList[Implementation]:
     )
 
 
-def _local_type(info: bytes) -> LocalType | None:
-    found = fields(info)
-    local = _text(found, INFO_SYMBOL)
-    type_name = _documented_type(_text(found, INFO_DOCUMENTATION))
-    if not local.startswith(LOCAL) or type_name is None:
-        return None
-    return LocalType(local, type_name)
-
-
 def document(buf: bytes) -> Document:
     found = fields(buf)
-    infos = _blobs(found, DOCUMENT_SYMBOLS)
     return Document(
         _text(found, DOCUMENT_PATH),
         FrozenList(
             occurrence(blob) for blob in _blobs(found, DOCUMENT_OCCURRENCES)
         ),
         FrozenList(
-            chain.from_iterable(_implementations(info) for info in infos)
-        ),
-        FrozenList(
-            typed for info in infos if (typed := _local_type(info)) is not None
+            chain.from_iterable(
+                _implementations(info)
+                for info in _blobs(found, DOCUMENT_SYMBOLS)
+            )
         ),
     )
 
@@ -387,7 +372,6 @@ def snapshot(path: RepoPath, source: bytes) -> Snapshot:
         FrozenList(extract(path, source).values()),
         FrozenList(import_lines(path, source)),
         FrozenList(implicit_calls(path, source)),
-        FrozenList(typed_names(path, source)),
         dispatch(path, source),
     )
 
@@ -559,36 +543,6 @@ def _dotted(names: Sequence[str]) -> str | None:
     return ".".join(names)
 
 
-def _fenced(documentation: str) -> str | None:
-    opening, closing = TYPE_FENCE
-    if not documentation.startswith(opening):
-        return None
-    inner = documentation.removeprefix(opening)
-    if not inner.endswith(closing):
-        return None
-    return inner.removesuffix(closing)
-
-
-def _displayed(hover: str) -> DisplayedType | None:
-    label, _, declaration = hover.partition(" ")
-    name, _, shown = declaration.partition(DECLARED_AS)
-    if label not in DISPLAYED_LABELS or not name.isidentifier():
-        return None
-    return DisplayedType(shown) if shown.isidentifier() else None
-
-
-def _documented_type(documentation: str) -> TypeName | None:
-    inner = _fenced(documentation)
-    if inner is None:
-        return None
-    displayed = _displayed(inner)
-    if displayed is not None:
-        return displayed
-    declared, _, _ = inner.partition(ASSIGNED)
-    qualified = _dotted(declared.split("."))
-    return QualifiedType(qualified) if qualified is not None else None
-
-
 def qualified_class(symbol: str) -> str | None:
     match symbol.split(" ", SYMBOL_FIELDS):
         case [scheme, _, _, _, descriptor] if scheme == PYTHON_SCHEME:
@@ -620,17 +574,6 @@ def module_name(symbol: str) -> str | None:
 class Classes:
     defined: FrozenOrderedDict[str, Target]
     bases: FrozenOrderedDict[str, FrozenOrderedSet[str]]
-    named: FrozenOrderedDict[str, str]
-    displayed: FrozenOrderedDict[str, str]
-
-    def class_named(self, type_name: TypeName) -> str | None:
-        match type_name:
-            case QualifiedType(name):
-                return self.named.get(name)
-            case DisplayedType(name):
-                return self.displayed.get(name)
-            case _:
-                assert_never(type_name)
 
     def lineage(self, cls: str) -> FrozenOrderedSet[str]:
         order: list[str] = []
@@ -657,6 +600,16 @@ class Classes:
     def implementation(self, cls: str, dunder: Dunder) -> Target | None:
         return self.member(cls, dunder.descriptor)
 
+    def rendering(self, cls: str, rendering: Rendering) -> Target | None:
+        return next(
+            (
+                target
+                for dunder in rendering.lookup
+                if (target := self.implementation(cls, dunder)) is not None
+            ),
+            None,
+        )
+
     def constructed(self, symbol: str) -> str | None:
         target = self.defined.get(symbol)
         if target is None or target.kind is not SymbolKind.CLASS:
@@ -664,50 +617,9 @@ class Classes:
         return symbol
 
 
-@final
-@dataclass(frozen=True, slots=True)
-class Sites:
-    symbols: FrozenOrderedDict[Span, str]
-    local_types: FrozenOrderedDict[str, TypeName]
-    declared_classes: FrozenOrderedDict[str, str]
-
-    def symbol_at(self, span: Span) -> str:
-        return self.symbols.get(span, "")
-
-    def class_of(self, span: Span, classes: Classes) -> str | None:
-        symbol = self.symbol_at(span)
-        declared = self.declared_classes.get(symbol)
-        if declared is not None:
-            return declared
-        local = self.local_types.get(symbol)
-        return classes.class_named(local) if local is not None else None
-
-
-def _shown(qualified: str) -> str:
-    _, _, name = qualified.rpartition(".")
-    return name
-
-
-def displayed_classes(named: Mapping[str, str]) -> FrozenOrderedDict[str, str]:
-    shown = group(
-        FrozenList((_shown(name), symbol) for name, symbol in named.items())
-    )
-    return FrozenOrderedDict(
-        (name, next(iter(symbols)))
-        for name, symbols in shown.items()
-        if len(symbols) == 1
-    )
-
-
 def _classes(
     documents: Sequence[Document], defined: Mapping[str, Target]
 ) -> Classes:
-    named = FrozenOrderedDict(
-        (name, symbol)
-        for symbol, target in defined.items()
-        if target.kind is SymbolKind.CLASS
-        and (name := qualified_class(symbol)) is not None
-    )
     return Classes(
         FrozenOrderedDict(defined),
         group(
@@ -717,8 +629,6 @@ def _classes(
                 for pair in doc.implementations
             )
         ),
-        named,
-        displayed_classes(named),
     )
 
 
@@ -732,184 +642,87 @@ def _spans(
     )
 
 
-def declared_classes(
-    typed_names: Sequence[TypedName],
-    occurrences: Sequence[Occurrence],
-    classes: Classes,
-) -> FrozenOrderedDict[str, str]:
-    defined = _spans(occurrences, definitions=True)
-    named = FrozenOrderedDict(
-        chain(defined.items(), _spans(occurrences, definitions=False).items())
-    )
-    return FrozenOrderedDict(
-        (declared, cls)
-        for typed in typed_names
-        if (declared := defined.get(typed.name)) is not None
-        and (cls := classes.constructed(named.get(typed.type_name, "")))
-        is not None
-    )
+@final
+@dataclass(frozen=True, slots=True)
+class Names:
+    defined: FrozenOrderedDict[Span, str]
+    referenced: FrozenOrderedDict[Span, str]
+
+    def symbol_at(self, span: Span) -> str:
+        return self.referenced.get(span, "")
+
+    def named(self, span: Span) -> str:
+        return self.referenced.get(span, self.defined.get(span, ""))
 
 
-def _sites(doc: Document, container: Container, classes: Classes) -> Sites:
-    return Sites(
-        _spans(doc.occurrences, definitions=False),
-        FrozenOrderedDict(
-            (typed.local, typed.type_name) for typed in doc.local_types
-        ),
-        declared_classes(
-            container.snapshot.typed_names, doc.occurrences, classes
-        ),
-    )
-
-
-def _class_of(receiver: Receiver, sites: Sites, classes: Classes) -> str | None:
-    match receiver:
-        case Named(name):
-            return sites.class_of(name, classes)
-        case Construction(callee):
-            return classes.constructed(sites.symbol_at(callee))
-        case _:
-            assert_never(receiver)
-
-
-def _rendered(
-    found: Conversion, sites: Sites, classes: Classes
-) -> FrozenList[Target]:
-    cls = _class_of(found.receiver, sites, classes)
-    if cls is None:
-        return FrozenList()
-    return FrozenList(
-        next(
-            (
-                (target,)
-                for dunder in found.rendering.lookup
-                if (target := classes.implementation(cls, dunder)) is not None
-            ),
-            (),
-        )
-    )
-
-
-def _initialised(
-    found: Construction, sites: Sites, classes: Classes
-) -> FrozenList[Target]:
-    cls = _class_of(found, sites, classes)
-    if cls is None:
-        return FrozenList()
-    return FrozenList(
-        target
-        for dunder in CONSTRUCTION_DUNDERS
-        if (target := classes.implementation(cls, dunder)) is not None
-    )
-
-
-def implemented(
-    call: ImplicitCall, sites: Sites, classes: Classes
-) -> FrozenList[Target]:
-    match call:
-        case Construction():
-            return _initialised(call, sites, classes)
-        case Conversion():
-            return _rendered(call, sites, classes)
-        case _:
-            assert_never(call)
-
-
-def _implicit_edges(
-    documents: Sequence[Document],
-    containers: Mapping[str, Container],
-    classes: Classes,
-) -> FrozenList[Edge]:
-    return FrozenList(
-        chain.from_iterable(
-            _document_implicit_edges(doc, container, classes)
-            for doc in documents
-            if (container := containers.get(doc.relative_path)) is not None
-        )
-    )
-
-
-def _document_implicit_edges(
-    doc: Document, container: Container, classes: Classes
-) -> FrozenList[Edge]:
-    sites = _sites(doc, container, classes)
-    return FrozenList(
-        Edge(
-            _owner(container, call.at),
-            target.id,
-            kind_for_target(target.kind),
-            container.path,
-        )
-        for call in container.snapshot.implicit
-        for target in implemented(call, sites, classes)
-    )
-
-
-def _named(occurrences: Sequence[Occurrence]) -> FrozenOrderedDict[Span, str]:
-    return FrozenOrderedDict(
-        chain(
-            _spans(occurrences, definitions=True).items(),
-            _spans(occurrences, definitions=False).items(),
-        )
+def names_of(occurrences: Sequence[Occurrence]) -> Names:
+    return Names(
+        _spans(occurrences, definitions=True),
+        _spans(occurrences, definitions=False),
     )
 
 
 @final
 @dataclass(frozen=True, slots=True)
-class Unions:
-    declared: FrozenOrderedDict[str, FrozenList[str]]
-    aliases: FrozenOrderedDict[str, FrozenList[str]]
-    displayed: FrozenOrderedDict[str, str]
+class Resolved:
+    members: FrozenList[str]
+    elements: FrozenList[str]
 
-    def alias_named(self, type_name: TypeName) -> str | None:
-        match type_name:
-            case QualifiedType(name):
-                return name if name in self.aliases else None
-            case DisplayedType(name):
-                return self.displayed.get(name)
-            case _:
-                assert_never(type_name)
 
-    def receiver(
-        self, symbol: str, sites: Sites, classes: Classes
-    ) -> FrozenList[str]:
-        match self.declared.get(symbol), sites.local_types.get(symbol):
-            case FrozenList() as declared, _:
-                return declared
-            case _, QualifiedType() | DisplayedType() as local:
-                return FrozenList(
-                    key
-                    for key in (
-                        self.alias_named(local),
-                        classes.class_named(local),
-                    )
-                    if key is not None
-                )
-            case _:
-                return FrozenList()
+UNDECLARED: Final = Resolved(FrozenList(), FrozenList())
 
-    def members(
-        self, types: Sequence[str], classes: Classes
-    ) -> FrozenOrderedSet[str]:
+
+@final
+@dataclass(frozen=True, slots=True)
+class Types:
+    declared: FrozenOrderedDict[str, Resolved]
+    aliases: FrozenOrderedDict[str, Resolved]
+
+    def expanded(self, keys: Sequence[str]) -> FrozenOrderedSet[str]:
         order: list[str] = []
-        stack = [*reversed(types)]
+        stack = [*reversed(keys)]
         while stack:
             current = stack.pop()
             if current in order:
                 continue
             order.append(current)
-            stack.extend(reversed(self.aliases.get(current, ())))
+            alias = self.aliases.get(current)
+            stack.extend(reversed(alias.members) if alias is not None else ())
+        return FrozenOrderedSet(order)
+
+    def members(
+        self, keys: Sequence[str], classes: Classes
+    ) -> FrozenOrderedSet[str]:
         return FrozenOrderedSet(
             cls
-            for key in order
+            for key in self.expanded(keys)
             if (cls := classes.constructed(key)) is not None
         )
 
+    def classes_of(
+        self, symbol: str, classes: Classes
+    ) -> FrozenOrderedSet[str]:
+        return self.members(
+            self.declared.get(symbol, UNDECLARED).members, classes
+        )
 
-def type_key(
-    ref: TypeRef, named: Mapping[Span, str], classes: Classes
-) -> str | None:
-    symbol = named.get(ref.name, "")
+    def elements_of(self, symbol: str) -> FrozenList[str]:
+        declared = self.declared.get(symbol, UNDECLARED)
+        return FrozenList(
+            chain(
+                declared.elements,
+                (
+                    element
+                    for key in self.expanded(declared.members)
+                    if (alias := self.aliases.get(key)) is not None
+                    for element in alias.elements
+                ),
+            )
+        )
+
+
+def type_key(ref: TypeRef, names: Names, classes: Classes) -> str | None:
+    symbol = names.named(ref.name)
     cls = classes.constructed(symbol)
     if cls is not None:
         return cls
@@ -918,97 +731,170 @@ def type_key(
 
 
 def _type_keys(
-    types: Sequence[TypeRef], named: Mapping[Span, str], classes: Classes
+    types: Sequence[TypeRef], names: Names, classes: Classes
 ) -> FrozenList[str]:
     return FrozenList(
         key
         for ref in types
-        if (key := type_key(ref, named, classes)) is not None
+        if (key := type_key(ref, names, classes)) is not None
     )
 
 
-def declared_unions(
-    dispatches: Sequence[tuple[Dispatch, Sequence[Occurrence]]],
-    classes: Classes,
-) -> Unions:
-    named = FrozenList(
-        (found, _spans(occurrences, definitions=True), _named(occurrences))
-        for found, occurrences in dispatches
-    )
-    aliases = FrozenOrderedDict(
-        (key, _type_keys(alias.types, spans, classes))
-        for found, _, spans in named
-        for alias in found.aliases
-        if (key := type_key(alias.alias, spans, classes)) is not None
-    )
-    return Unions(
-        FrozenOrderedDict(
-            (symbol, _type_keys(declared.types, spans, classes))
-            for found, defined, spans in named
-            for declared in found.declared
-            if (symbol := defined.get(declared.declared)) is not None
+def resolved(
+    declared: DeclaredType, names: Names, classes: Classes
+) -> Resolved:
+    return Resolved(
+        _type_keys(declared.members, names, classes),
+        FrozenList(
+            key
+            for elements in declared.elements
+            if qualified_class(names.named(elements.form.name))
+            in ITERABLE_FORMS
+            for key in _type_keys(elements.types, names, classes)
         ),
-        aliases,
-        displayed_classes(FrozenOrderedDict((key, key) for key in aliases)),
     )
+
+
+def declared_types(
+    dispatches: Sequence[tuple[Dispatch, Names]], classes: Classes
+) -> Types:
+    found = Types(
+        FrozenOrderedDict(
+            (symbol, resolved(declared.declared, names, classes))
+            for each, names in dispatches
+            for declared in each.declared
+            if (symbol := names.defined.get(declared.name)) is not None
+        ),
+        FrozenOrderedDict(
+            (key, resolved(alias.aliased, names, classes))
+            for each, names in dispatches
+            for alias in each.aliases
+            if (key := type_key(alias.alias, names, classes)) is not None
+        ),
+    )
+    iterated = FrozenOrderedDict(
+        (
+            variable,
+            Resolved(
+                found.elements_of(names.symbol_at(iteration.iterable)),
+                FrozenList(),
+            ),
+        )
+        for each, names in dispatches
+        for iteration in each.iterations
+        if (variable := names.defined.get(iteration.variable)) is not None
+    )
+    return Types(
+        FrozenOrderedDict(chain(found.declared.items(), iterated.items())),
+        found.aliases,
+    )
+
+
+def _constructed(
+    found: Construction, names: Names, classes: Classes
+) -> FrozenOrderedSet[str]:
+    cls = classes.constructed(names.symbol_at(found.callee))
+    return FrozenOrderedSet((cls,) if cls is not None else ())
+
+
+def _receiver_classes(
+    receiver: Receiver, names: Names, types: Types, classes: Classes
+) -> FrozenOrderedSet[str]:
+    match receiver:
+        case Named(name):
+            return types.classes_of(names.symbol_at(name), classes)
+        case Construction():
+            return _constructed(receiver, names, classes)
+        case _:
+            assert_never(receiver)
+
+
+def implemented(
+    call: ImplicitCall, names: Names, types: Types, classes: Classes
+) -> FrozenList[Target]:
+    match call:
+        case Construction():
+            return FrozenList(
+                target
+                for cls in _constructed(call, names, classes)
+                for dunder in CONSTRUCTION_DUNDERS
+                if (target := classes.implementation(cls, dunder)) is not None
+            )
+        case Conversion():
+            return FrozenList(
+                target
+                for cls in _receiver_classes(
+                    call.receiver, names, types, classes
+                )
+                if (target := classes.rendering(cls, call.rendering))
+                is not None
+            )
+        case _:
+            assert_never(call)
 
 
 def dispatched(
-    member: str, types: Sequence[str], unions: Unions, classes: Classes
+    member: str, receivers: OrderedSet[str], classes: Classes
 ) -> FrozenList[Target]:
     owner, _, descriptor = member.rpartition(CLASS_SUFFIX)
     if not owner or not descriptor:
         return FrozenList()
     return FrozenList(
         target
-        for cls in unions.members(types, classes)
+        for cls in receivers
         if (target := classes.member(cls, descriptor)) is not None
     )
 
 
-def _dispatch_edges(
+def _typed_edges(
     documents: Sequence[Document],
     containers: Mapping[str, Container],
     classes: Classes,
 ) -> FrozenList[Edge]:
     found = FrozenList(
-        (doc, container)
+        (container, names_of(doc.occurrences))
         for doc in documents
         if (container := containers.get(doc.relative_path)) is not None
     )
-    unions = declared_unions(
+    types = declared_types(
         FrozenList(
-            (container.snapshot.dispatch, doc.occurrences)
-            for doc, container in found
+            (container.snapshot.dispatch, names) for container, names in found
         ),
         classes,
     )
     return FrozenList(
         chain.from_iterable(
-            _document_dispatch_edges(doc, container, classes, unions)
-            for doc, container in found
+            _document_typed_edges(container, names, types, classes)
+            for container, names in found
         )
     )
 
 
-def _document_dispatch_edges(
-    doc: Document, container: Container, classes: Classes, unions: Unions
+def _document_typed_edges(
+    container: Container, names: Names, types: Types, classes: Classes
 ) -> FrozenList[Edge]:
-    sites = _sites(doc, container, classes)
+    implicit = (
+        (call.at, target)
+        for call in container.snapshot.implicit
+        for target in implemented(call, names, types, classes)
+    )
+    accesses = (
+        (access.member.start, target)
+        for access in container.snapshot.dispatch.accesses
+        for target in dispatched(
+            names.symbol_at(access.member),
+            types.classes_of(names.symbol_at(access.receiver), classes),
+            classes,
+        )
+    )
     return FrozenList(
         Edge(
-            _owner(container, access.member.start),
+            _owner(container, at),
             target.id,
             kind_for_target(target.kind),
             container.path,
         )
-        for access in container.snapshot.dispatch.accesses
-        for target in dispatched(
-            sites.symbol_at(access.member),
-            unions.receiver(sites.symbol_at(access.receiver), sites, classes),
-            unions,
-            classes,
-        )
+        for at, target in chain(implicit, accesses)
     )
 
 
@@ -1046,7 +932,6 @@ def scip_edges(
         _implementation_edges(_declared_implementations(documents, defined)),
         _implementation_edges(_rust_implementations(defined)),
         _reference_edges(documents, containers, defined),
-        _implicit_edges(documents, containers, classes),
-        _dispatch_edges(documents, containers, classes),
+        _typed_edges(documents, containers, classes),
     )
     return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))

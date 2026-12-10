@@ -10,32 +10,30 @@ from librarian.core.implicit import (
     Construction,
     Conversion,
     Declared,
+    DeclaredType,
     Dispatch,
+    Elements,
     ImplicitCall,
+    Iteration,
     Named,
     Rendering,
     TypeAlias,
-    TypedName,
     TypeRef,
     dispatch,
     implicit_calls,
-    typed_names,
 )
 from librarian.core.scip import (
     Classes,
-    DisplayedType,
+    Names,
     Occurrence,
-    QualifiedType,
-    Sites,
+    Resolved,
     Target,
-    TypeName,
-    Unions,
-    declared_classes,
-    declared_unions,
+    Types,
+    declared_types,
     dispatched,
-    displayed_classes,
     implemented,
     module_name,
+    names_of,
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId, SymbolKind
@@ -125,9 +123,12 @@ def test_only_python_records_implicit_calls() -> None:
 
 
 PACKAGE: Final = "scip-python python pkg 0.1.0 "
-BASE: Final = f"{PACKAGE}`src.pkg`/Base#"
-CHILD: Final = f"{PACKAGE}`src.pkg`/Child#"
-FUNCTION: Final = f"{PACKAGE}`src.pkg`/build()."
+SOURCE_MODULE: Final = f"{PACKAGE}`src.pkg`/"
+BASE: Final = f"{SOURCE_MODULE}Base#"
+CHILD: Final = f"{SOURCE_MODULE}Child#"
+LABEL: Final = f"{SOURCE_MODULE}Label#"
+NOTE: Final = f"{SOURCE_MODULE}Note#"
+FUNCTION: Final = f"{SOURCE_MODULE}build()."
 CALLEE: Final = span(9, 4, 9)
 LOCAL: Final = span(9, 12, 15)
 
@@ -143,85 +144,75 @@ CLASSES: Final = Classes(
         f"{BASE}__repr__().": target("Base.__repr__"),
         CHILD: target("Child", SymbolKind.CLASS),
         f"{CHILD}__post_init__().": target("Child.__post_init__"),
+        LABEL: target("Label", SymbolKind.CLASS),
+        f"{LABEL}__str__().": target("Label.__str__"),
+        NOTE: target("Note", SymbolKind.CLASS),
+        f"{NOTE}__str__().": target("Note.__str__"),
+        f"{NOTE}__repr__().": target("Note.__repr__"),
         FUNCTION: target("build"),
     }),
     FrozenOrderedDict({CHILD: FrozenOrderedSet((BASE,))}),
-    FrozenOrderedDict({"src.pkg.Base": BASE, "src.pkg.Child": CHILD}),
-    FrozenOrderedDict({"Child": CHILD}),
 )
+NO_TYPES: Final = Types(FrozenOrderedDict(), FrozenOrderedDict())
 
 
-def sites(
-    callee: str, local: TypeName | None = None, declared: str = ""
-) -> Sites:
-    return Sites(
-        FrozenOrderedDict({CALLEE: callee, LOCAL: "local 0"}),
-        FrozenOrderedDict({"local 0": local} if local is not None else {}),
-        FrozenOrderedDict({"local 0": declared} if declared else {}),
+def resolved(*members: str) -> Resolved:
+    return Resolved(FrozenList(members), FrozenList())
+
+
+def declared_as(*members: str) -> Types:
+    return Types(
+        FrozenOrderedDict({"local 0": resolved(*members)}), FrozenOrderedDict()
     )
 
 
-def ids(call: ImplicitCall, found: Sites) -> FrozenList[SymbolId]:
-    return FrozenList(each.id for each in implemented(call, found, CLASSES))
+def ids(
+    call: ImplicitCall, callee: str, types: Types = NO_TYPES
+) -> FrozenList[SymbolId]:
+    names = Names(
+        FrozenOrderedDict(),
+        FrozenOrderedDict({CALLEE: callee, LOCAL: "local 0"}),
+    )
+    return FrozenList(
+        each.id for each in implemented(call, names, types, CLASSES)
+    )
 
 
 def test_a_construction_uses_init_and_post_init_through_the_bases() -> None:
-    assert ids(Construction(CALLEE), sites(CHILD)) == symbols(
+    assert ids(Construction(CALLEE), CHILD) == symbols(
         "a.py::Base.__init__", "a.py::Child.__post_init__"
     )
 
 
 def test_a_call_of_a_function_constructs_nothing() -> None:
-    assert ids(Construction(CALLEE), sites(FUNCTION)) == FrozenList()
+    assert ids(Construction(CALLEE), FUNCTION) == FrozenList()
 
 
-def test_str_falls_back_to_repr_on_the_receivers_type() -> None:
+def test_str_falls_back_to_repr_on_the_declared_class() -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, QualifiedType("src.pkg.Child"))) == (
-        symbols("a.py::Base.__repr__")
-    )
-
-
-def test_a_displayed_type_names_the_one_class_shown_by_that_name() -> None:
-    call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, DisplayedType("Child"))) == symbols(
+    assert ids(call, FUNCTION, declared_as(CHILD)) == symbols(
         "a.py::Base.__repr__"
     )
 
 
-def test_a_displayed_name_more_than_one_class_shows_is_unresolved() -> None:
-    named = FrozenOrderedDict({
-        "a.C": "a/C#",
-        "b.C": "b/C#",
-        "a.D": "a/D#",
-        "a.Outer.Inner": "a/Outer#Inner#",
-    })
-    assert displayed_classes(named) == FrozenOrderedDict({
-        "D": "a/D#",
-        "Inner": "a/Outer#Inner#",
-    })
-
-
-def test_a_constructed_receiver_has_the_constructed_type() -> None:
+def test_a_constructed_receiver_has_the_constructed_class() -> None:
     call = Conversion(Rendering.REPR, Construction(CALLEE))
-    assert ids(call, sites(BASE)) == symbols("a.py::Base.__repr__")
+    assert ids(call, BASE) == symbols("a.py::Base.__repr__")
+
+
+def test_str_of_a_union_links_every_members_str() -> None:
+    call = Conversion(Rendering.STR, Named(LOCAL))
+    assert ids(call, FUNCTION, declared_as(LABEL, NOTE)) == symbols(
+        "a.py::Label.__str__", "a.py::Note.__str__"
+    )
 
 
 @pytest.mark.parametrize(
-    "local",
-    [
-        None,
-        QualifiedType("builtins.str"),
-        QualifiedType("Child"),
-        DisplayedType("Base"),
-        DisplayedType("src.pkg.Child"),
-    ],
+    "types", [NO_TYPES, declared_as(), declared_as(FUNCTION, "src.pkg.Other")]
 )
-def test_a_receiver_without_a_known_type_uses_nothing(
-    local: TypeName | None,
-) -> None:
+def test_a_receiver_without_a_declared_class_uses_nothing(types: Types) -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, local)) == FrozenList()
+    assert ids(call, FUNCTION, types) == FrozenList()
 
 
 @pytest.mark.parametrize(
@@ -240,40 +231,47 @@ def test_a_python_class_symbol_has_its_dotted_name(
     assert qualified_class(symbol) == name
 
 
-def test_a_declared_receiver_has_its_declared_class() -> None:
-    call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, declared=CHILD)) == symbols(
-        "a.py::Base.__repr__"
-    )
+def dispatch_of(source: bytes) -> Dispatch:
+    return dispatch(repo_path("a.py"), source)
 
 
-def typed(source: bytes) -> FrozenList[TypedName]:
-    return typed_names(repo_path("a.py"), source)
+def declared_at(name: Span, *members: TypeRef) -> Declared:
+    return Declared(name, DeclaredType(FrozenList(members), FrozenList()))
 
 
-def test_an_annotated_parameter_is_typed_by_its_annotation_name() -> None:
+def shown(declared: DeclaredType) -> str:
+    return " | ".join((
+        *(ref.text for ref in declared.members),
+        *(
+            f"{each.form.text}[{' | '.join(ref.text for ref in each.types)}]"
+            for each in declared.elements
+        ),
+    ))
+
+
+def test_an_annotated_parameter_declares_its_annotation() -> None:
     source = b'def f(a: C, b: m.D = 1, c: "E") -> None: pass\n'
-    assert typed(source) == FrozenList((
-        TypedName(span(1, 6, 7), span(1, 9, 10)),
-        TypedName(span(1, 12, 13), span(1, 17, 18)),
-        TypedName(span(1, 24, 25), span(1, 28, 29)),
+    assert dispatch_of(source).declared == FrozenList((
+        declared_at(span(1, 6, 7), TypeRef(span(1, 9, 10), "C")),
+        declared_at(span(1, 12, 13), TypeRef(span(1, 17, 18), "D")),
+        declared_at(span(1, 24, 25), TypeRef(span(1, 28, 29), "E")),
     ))
 
 
 @pytest.mark.parametrize(
-    "parameters",
-    [b"a", b"a=C()", b"*a: C", b"**a: C", b"a: C | None", b"a: list[C]"],
+    "parameters", [b"a", b"a=C()", b"*a: C", b"**a: C", b"a: None"]
 )
-def test_a_parameter_without_one_class_name_is_untyped(
+def test_a_parameter_without_a_declared_type_declares_nothing(
     parameters: bytes,
 ) -> None:
-    assert typed(b"def f(" + parameters + b") -> None: pass\n") == FrozenList()
+    source = b"def f(" + parameters + b") -> None: pass\n"
+    assert dispatch_of(source).declared == FrozenList()
 
 
-def test_the_first_parameter_of_a_method_is_typed_by_its_class() -> None:
+def test_the_first_parameter_of_a_method_is_declared_its_class() -> None:
     source = b"class C:\n    @property\n    def f(this, a): pass\n"
-    assert typed(source) == FrozenList((
-        TypedName(span(3, 10, 14), span(1, 6, 7)),
+    assert dispatch_of(source).declared == FrozenList((
+        declared_at(span(3, 10, 14), TypeRef(span(1, 6, 7), "C")),
     ))
 
 
@@ -288,129 +286,84 @@ def test_the_first_parameter_of_a_method_is_typed_by_its_class() -> None:
         b"    def f(): pass\n",
     ],
 )
-def test_a_parameter_python_binds_to_no_instance_is_untyped(
+def test_a_parameter_python_binds_to_no_instance_declares_nothing(
     method: bytes,
 ) -> None:
-    assert typed(b"class C:\n" + method) == FrozenList()
+    assert dispatch_of(b"class C:\n" + method).declared == FrozenList()
 
 
 def test_a_function_inside_a_method_binds_no_instance() -> None:
     source = b"class C:\n    def f(self):\n        def g(a): pass\n"
-    assert typed(source) == FrozenList((
-        TypedName(span(2, 10, 14), span(1, 6, 7)),
+    assert dispatch_of(source).declared == FrozenList((
+        declared_at(span(2, 10, 14), TypeRef(span(1, 6, 7), "C")),
     ))
 
 
-def test_an_annotated_assignment_is_typed_by_its_annotation_name() -> None:
+def test_an_annotated_assignment_declares_its_annotation() -> None:
     source = (
         b"class C:\n    x: D\n    y: m.E = 1\nz.w: F = 2\nv: list[G] = []\n"
     )
-    assert typed(source) == FrozenList((
-        TypedName(span(2, 4, 5), span(2, 7, 8)),
-        TypedName(span(3, 4, 5), span(3, 9, 10)),
-        TypedName(span(4, 2, 3), span(4, 5, 6)),
-    ))
-
-
-def test_a_property_is_typed_by_its_return_annotation() -> None:
-    source = (
-        b"class C:\n    @property\n    def p(self) -> D: pass\n"
-        b"    def q(self) -> E: pass\n"
-    )
-    assert typed(source) == FrozenList((
-        TypedName(span(3, 10, 14), span(1, 6, 7)),
-        TypedName(span(3, 8, 9), span(3, 19, 20)),
-        TypedName(span(4, 10, 14), span(1, 6, 7)),
-    ))
-
-
-def test_only_python_types_names() -> None:
-    assert typed_names(repo_path("a.rs"), b"fn f(a: C) {}\n") == FrozenList()
-
-
-def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
-    return Occurrence(symbol, roles, found.start, found.end)
-
-
-PARAMETER: Final = span(2, 6, 7)
-ANNOTATION: Final = span(2, 9, 13)
-TYPED: Final = (TypedName(PARAMETER, ANNOTATION),)
-
-
-def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
-    occurrences = (
-        occurrence_at(PARAMETER, "build().(a)", parameter_roles),
-        annotation,
-    )
-    return FrozenList(
-        f"{parameter} {cls}"
-        for parameter, cls in declared_classes(
-            TYPED, occurrences, CLASSES
-        ).items()
-    )
-
-
-@pytest.mark.parametrize(
-    ("annotation", "classes"),
-    [
-        (occurrence_at(ANNOTATION, BASE, 0), (f"build().(a) {BASE}",)),
-        (occurrence_at(ANNOTATION, BASE, 1), (f"build().(a) {BASE}",)),
-        (occurrence_at(ANNOTATION, FUNCTION, 0), ()),
-        (occurrence_at(ANNOTATION, "external/C#", 0), ()),
-        (occurrence_at(LOCAL, BASE, 0), ()),
-    ],
-)
-def test_a_typed_parameter_takes_the_class_scip_resolves_its_type_name_to(
-    annotation: Occurrence, classes: Sequence[str]
-) -> None:
-    assert classes_of(1, annotation) == classes
-
-
-def test_a_parameter_scip_does_not_define_is_untyped() -> None:
-    assert classes_of(0, occurrence_at(ANNOTATION, BASE, 0)) == FrozenList()
-
-
-def dispatch_of(source: bytes) -> Dispatch:
-    return dispatch(repo_path("a.py"), source)
-
-
-def test_a_parameter_declares_each_class_its_annotation_names() -> None:
-    source = (
-        b'def f(a: A | None, b: Optional[m.B] = 1, c: Union[A, "B"]): pass\n'
-    )
     assert dispatch_of(source).declared == FrozenList((
-        Declared(span(1, 6, 7), FrozenList((TypeRef(span(1, 9, 10), "A"),))),
-        Declared(span(1, 19, 20), FrozenList((TypeRef(span(1, 33, 34), "B"),))),
+        declared_at(span(2, 4, 5), TypeRef(span(2, 7, 8), "D")),
+        declared_at(span(3, 4, 5), TypeRef(span(3, 9, 10), "E")),
+        declared_at(span(4, 2, 3), TypeRef(span(4, 5, 6), "F")),
         Declared(
-            span(1, 41, 42),
-            FrozenList((
-                TypeRef(span(1, 50, 51), "A"),
-                TypeRef(span(1, 54, 55), "B"),
-            )),
+            span(5, 0, 1),
+            DeclaredType(
+                FrozenList(),
+                FrozenList((
+                    Elements(
+                        TypeRef(span(5, 3, 7), "list"),
+                        FrozenList((TypeRef(span(5, 8, 9), "G"),)),
+                    ),
+                )),
+            ),
         ),
     ))
 
 
+def test_a_property_declares_its_return_annotation() -> None:
+    source = (
+        b"class C:\n    @property\n    def p(self) -> D: pass\n"
+        b"    def q(self) -> E: pass\n"
+    )
+    assert dispatch_of(source).declared == FrozenList((
+        declared_at(span(3, 10, 14), TypeRef(span(1, 6, 7), "C")),
+        declared_at(span(3, 8, 9), TypeRef(span(3, 19, 20), "D")),
+        declared_at(span(4, 10, 14), TypeRef(span(1, 6, 7), "C")),
+    ))
+
+
 @pytest.mark.parametrize(
-    ("annotation", "names"),
+    ("annotation", "declared"),
     [
-        (b"A | B | None", ("A", "B")),
-        (b"None | A", ("A",)),
-        (b"typing.Optional[A]", ("A",)),
-        (b"Union[A, m.B]", ("A", "B")),
-        (b"Annotated[A | B, F()]", ("A", "B")),
-        (b"list[A]", ()),
-        (b"A & B", ()),
-        (b"None", ()),
+        (b"A | B | None", "A | B"),
+        (b"None | A", "A"),
+        (b"typing.Optional[A]", "A"),
+        (b"Union[A, m.B]", "A | B"),
+        (b"Annotated[A | B, F()]", "A | B"),
+        (b"Sequence[A]", "Sequence[A]"),
+        (b"tuple[A, ...]", "tuple[A]"),
+        (b"FrozenList[A | B] | None", "FrozenList[A | B]"),
+        (b"Optional[list[A]]", "list[A]"),
+        (b"Annotated[Sequence[A], F()]", "Sequence[A]"),
+        (b"A | dict[B, C]", "A | dict[B]"),
+        (b"list[list[A]]", "list[]"),
     ],
 )
-def test_an_annotation_declares_the_members_of_its_union(
-    annotation: bytes, names: Sequence[str]
+def test_an_annotation_declares_its_union_members_and_element_types(
+    annotation: bytes, declared: str
 ) -> None:
     found = dispatch_of(b"x: " + annotation + b" = f()\n").declared
-    assert FrozenList(ref.text for each in found for ref in each.types) == (
-        FrozenList(names)
+    assert FrozenList(shown(each.declared) for each in found) == (
+        FrozenList((declared,))
     )
+
+
+@pytest.mark.parametrize("annotation", [b"A & B", b"None"])
+def test_an_annotation_of_no_type_declares_nothing(annotation: bytes) -> None:
+    source = b"x: " + annotation + b" = f()\n"
+    assert dispatch_of(source).declared == FrozenList()
 
 
 def test_an_attribute_is_declared_at_its_name() -> None:
@@ -418,20 +371,30 @@ def test_an_attribute_is_declared_at_its_name() -> None:
         b"class H:\n    item: A | B\n    def g(self):\n        self.n: A = 1\n"
     )
     assert FrozenList(
-        each.declared for each in dispatch_of(source).declared
-    ) == FrozenList((span(2, 4, 8), span(4, 13, 14)))
+        each.name for each in dispatch_of(source).declared
+    ) == FrozenList((span(2, 4, 8), span(3, 10, 14), span(4, 13, 14)))
 
 
-def test_a_type_alias_names_the_members_of_its_union() -> None:
+def test_a_type_alias_declares_its_members_and_element_types() -> None:
     source = b"type E = A | B\ntype G[T] = list[T]\ntype N = list[A]\n"
-    assert dispatch_of(source).aliases == FrozenList((
-        TypeAlias(
-            TypeRef(span(1, 5, 6), "E"),
-            FrozenList((
-                TypeRef(span(1, 9, 10), "A"),
-                TypeRef(span(1, 13, 14), "B"),
-            )),
-        ),
+    assert FrozenList(
+        (alias.alias, shown(alias.aliased))
+        for alias in dispatch_of(source).aliases
+    ) == FrozenList((
+        (TypeRef(span(1, 5, 6), "E"), "A | B"),
+        (TypeRef(span(3, 5, 6), "N"), "list[A]"),
+    ))
+
+
+def test_an_iteration_pairs_its_variable_with_its_iterable() -> None:
+    source = (
+        b"[str(e) for e in items]\n{x for x in self.held}\n"
+        b"for y in ys: pass\n[a for a, b in pairs]\n[c for c in f()]\n"
+    )
+    assert dispatch_of(source).iterations == FrozenList((
+        Iteration(span(1, 12, 13), span(1, 17, 22)),
+        Iteration(span(2, 7, 8), span(2, 17, 21)),
+        Iteration(span(3, 4, 5), span(3, 9, 11)),
     ))
 
 
@@ -446,11 +409,11 @@ def test_only_python_records_dispatch() -> None:
     assert dispatch(repo_path("a.rs"), b"fn f(a: A) {}\n") == NO_DISPATCH
 
 
-SOURCE_MODULE: Final = f"{PACKAGE}`src.pkg`/"
 RUNNER: Final = f"{SOURCE_MODULE}Runner#"
 HOOK: Final = f"{SOURCE_MODULE}Hook#"
 GATE: Final = f"{SOURCE_MODULE}Gate#"
 QUIET: Final = f"{SOURCE_MODULE}Quiet#"
+SEQUENCE: Final = "scip-python python python-stdlib 3.12 typing/Sequence#"
 UNION_CLASSES: Final = Classes(
     FrozenOrderedDict({
         RUNNER: target("Runner", SymbolKind.CLASS),
@@ -462,19 +425,17 @@ UNION_CLASSES: Final = Classes(
         FUNCTION: target("build"),
     }),
     FrozenOrderedDict({GATE: FrozenOrderedSet((RUNNER,))}),
-    FrozenOrderedDict({"src.pkg.Quiet": QUIET, "src.pkg.Hook": HOOK}),
-    FrozenOrderedDict({"Quiet": QUIET, "Hook": HOOK}),
-)
-NO_UNIONS: Final = Unions(
-    FrozenOrderedDict(), FrozenOrderedDict(), FrozenOrderedDict()
 )
 
 
 def dispatched_ids(
-    member: str, types: Sequence[str], unions: Unions = NO_UNIONS
+    member: str, receivers: Sequence[str]
 ) -> FrozenList[SymbolId]:
     return FrozenList(
-        found.id for found in dispatched(member, types, unions, UNION_CLASSES)
+        found.id
+        for found in dispatched(
+            member, FrozenOrderedSet(receivers), UNION_CLASSES
+        )
     )
 
 
@@ -490,63 +451,98 @@ def test_an_access_of_no_class_member_links_nothing(member: str) -> None:
 
 
 def test_an_alias_expands_to_the_classes_it_names() -> None:
-    unions = Unions(
+    types = Types(
         FrozenOrderedDict(),
         FrozenOrderedDict({
-            "src.pkg.Site": FrozenList((GATE, "src.pkg.Inner")),
-            "src.pkg.Inner": FrozenList((QUIET, "src.pkg.Site")),
+            "src.pkg.Site": resolved(GATE, "src.pkg.Inner"),
+            "src.pkg.Inner": resolved(QUIET, "src.pkg.Site"),
         }),
-        FrozenOrderedDict(),
     )
-    assert unions.members(
+    assert types.members(
         (HOOK, "src.pkg.Site", FUNCTION, "src.pkg.Other"), UNION_CLASSES
     ) == FrozenOrderedSet((HOOK, GATE, QUIET))
 
 
 @pytest.mark.parametrize(
-    ("symbol", "types"),
+    ("symbol", "classes"),
+    [("f().(x)", (HOOK, GATE, QUIET)), ("f().(y)", ()), ("local 0", ())],
+)
+def test_a_receiver_takes_the_classes_its_declared_type_names(
+    symbol: str, classes: Sequence[str]
+) -> None:
+    types = Types(
+        FrozenOrderedDict({
+            "f().(x)": resolved(HOOK, "src.pkg.Site"),
+            "f().(y)": resolved(FUNCTION),
+        }),
+        FrozenOrderedDict({"src.pkg.Site": resolved(GATE, QUIET)}),
+    )
+    assert types.classes_of(symbol, UNION_CLASSES) == FrozenOrderedSet(classes)
+
+
+def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
+    return Occurrence(symbol, roles, found.start, found.end)
+
+
+def types_of(
+    found: Dispatch, occurrences: Sequence[Occurrence], classes: Classes
+) -> Types:
+    return declared_types(((found, names_of(occurrences)),), classes)
+
+
+def declaring(*declared: Declared) -> Dispatch:
+    return Dispatch(
+        FrozenList(declared), FrozenList(), FrozenList(), FrozenList()
+    )
+
+
+PARAMETER: Final = span(2, 6, 7)
+ANNOTATION: Final = span(2, 9, 13)
+
+
+def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
+    occurrences = (
+        occurrence_at(PARAMETER, "build().(a)", parameter_roles),
+        annotation,
+    )
+    found = declaring(declared_at(PARAMETER, TypeRef(ANNOTATION, "Base")))
+    return FrozenList(
+        types_of(found, occurrences, CLASSES).classes_of("build().(a)", CLASSES)
+    )
+
+
+@pytest.mark.parametrize(
+    ("annotation", "classes"),
     [
-        ("f().(x)", (HOOK, GATE)),
-        ("local 0", ("src.pkg.Site",)),
-        ("local 1", ("src.pkg.Site",)),
-        ("local 2", (HOOK,)),
-        ("local 3", (QUIET,)),
-        ("local 4", ()),
-        ("x", ()),
+        (occurrence_at(ANNOTATION, BASE, 0), (BASE,)),
+        (occurrence_at(ANNOTATION, BASE, 1), (BASE,)),
+        (occurrence_at(ANNOTATION, FUNCTION, 0), ()),
+        (occurrence_at(ANNOTATION, "external/C#", 0), ()),
+        (occurrence_at(LOCAL, BASE, 0), ()),
     ],
 )
-def test_a_receiver_takes_its_declared_types_before_its_local_type(
-    symbol: str, types: Sequence[str]
+def test_a_declared_name_takes_the_class_scip_resolves_its_type_to(
+    annotation: Occurrence, classes: Sequence[str]
 ) -> None:
-    unions = Unions(
-        FrozenOrderedDict({"f().(x)": FrozenList((HOOK, GATE))}),
-        FrozenOrderedDict({"src.pkg.Site": FrozenList((HOOK, GATE))}),
-        FrozenOrderedDict({"Site": "src.pkg.Site"}),
-    )
-    local_types: FrozenOrderedDict[str, TypeName] = FrozenOrderedDict({
-        "local 0": QualifiedType("src.pkg.Site"),
-        "local 1": DisplayedType("Site"),
-        "local 2": QualifiedType("src.pkg.Hook"),
-        "local 3": DisplayedType("Quiet"),
-        "local 4": DisplayedType("Other"),
-        "f().(x)": DisplayedType("Quiet"),
-    })
-    found = Sites(FrozenOrderedDict(), local_types, FrozenOrderedDict())
-    assert unions.receiver(symbol, found, UNION_CLASSES) == FrozenList(types)
+    assert classes_of(1, annotation) == classes
 
 
-def test_declared_unions_resolve_names_through_scip() -> None:
-    declared = Declared(
+def test_a_name_scip_does_not_define_is_undeclared() -> None:
+    assert classes_of(0, occurrence_at(ANNOTATION, BASE, 0)) == FrozenList()
+
+
+def test_declared_types_resolve_names_through_scip() -> None:
+    declared = declared_at(
         span(3, 6, 7),
-        FrozenList((
-            TypeRef(span(3, 9, 13), "Hook"),
-            TypeRef(span(3, 16, 20), "Site"),
-            TypeRef(span(3, 23, 26), "int"),
-        )),
+        TypeRef(span(3, 9, 13), "Hook"),
+        TypeRef(span(3, 16, 20), "Site"),
+        TypeRef(span(3, 23, 26), "int"),
     )
     alias = TypeAlias(
         TypeRef(span(1, 5, 9), "Site"),
-        FrozenList((TypeRef(span(1, 12, 16), "Gate"),)),
+        DeclaredType(
+            FrozenList((TypeRef(span(1, 12, 16), "Gate"),)), FrozenList()
+        ),
     )
     occurrences = FrozenList((
         occurrence_at(span(1, 5, 9), SOURCE_MODULE, 1),
@@ -557,13 +553,95 @@ def test_declared_unions_resolve_names_through_scip() -> None:
         occurrence_at(span(3, 23, 26), "builtins/int#", 0),
     ))
     found = Dispatch(
-        FrozenList((declared,)), FrozenList((alias,)), FrozenList()
+        FrozenList((declared,)),
+        FrozenList((alias,)),
+        FrozenList(),
+        FrozenList(),
     )
-    assert declared_unions(((found, occurrences),), UNION_CLASSES) == Unions(
-        FrozenOrderedDict({"f().(x)": FrozenList((HOOK, "src.pkg.Site"))}),
-        FrozenOrderedDict({"src.pkg.Site": FrozenList((GATE,))}),
-        FrozenOrderedDict({"Site": "src.pkg.Site"}),
+    assert types_of(found, occurrences, UNION_CLASSES) == Types(
+        FrozenOrderedDict({"f().(x)": resolved(HOOK, "src.pkg.Site")}),
+        FrozenOrderedDict({"src.pkg.Site": resolved(GATE)}),
     )
+
+
+ITEMS: Final = span(1, 6, 11)
+FORM: Final = span(1, 13, 21)
+ELEMENT: Final = span(1, 22, 26)
+ALIAS: Final = span(2, 5, 10)
+VARIABLE: Final = span(3, 12, 16)
+ITERABLE: Final = span(3, 20, 25)
+
+
+def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
+    found = Dispatch(
+        FrozenList((Declared(ITEMS, declared),)),
+        FrozenList((
+            TypeAlias(
+                TypeRef(ALIAS, "Hooks"),
+                DeclaredType(
+                    FrozenList(),
+                    FrozenList((
+                        Elements(
+                            TypeRef(FORM, "Sequence"),
+                            FrozenList((TypeRef(ELEMENT, "Hook"),)),
+                        ),
+                    )),
+                ),
+            ),
+        )),
+        FrozenList((Iteration(VARIABLE, ITERABLE),)),
+        FrozenList(),
+    )
+    occurrences = (
+        occurrence_at(ITEMS, "f().(items)", 1),
+        occurrence_at(FORM, form, 0),
+        occurrence_at(ELEMENT, HOOK, 0),
+        occurrence_at(ALIAS, SOURCE_MODULE, 1),
+        occurrence_at(VARIABLE, "local 0", 1),
+        occurrence_at(ITERABLE, "f().(items)", 0),
+    )
+    types = types_of(found, occurrences, UNION_CLASSES)
+    return types.classes_of("local 0", UNION_CLASSES)
+
+
+SEQUENCE_OF_HOOKS: Final = DeclaredType(
+    FrozenList(),
+    FrozenList((
+        Elements(
+            TypeRef(FORM, "Sequence"), FrozenList((TypeRef(ELEMENT, "Hook"),))
+        ),
+    )),
+)
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        SEQUENCE_OF_HOOKS,
+        DeclaredType(FrozenList((TypeRef(ALIAS, "Hooks"),)), FrozenList()),
+    ],
+)
+def test_a_variable_takes_the_element_type_its_iterable_declares(
+    declared: DeclaredType,
+) -> None:
+    assert iterated(declared, SEQUENCE) == FrozenOrderedSet((HOOK,))
+
+
+@pytest.mark.parametrize(
+    ("declared", "form"),
+    [
+        (SEQUENCE_OF_HOOKS, GATE),
+        (SEQUENCE_OF_HOOKS, ""),
+        (
+            DeclaredType(FrozenList((TypeRef(ELEMENT, "Hook"),)), FrozenList()),
+            SEQUENCE,
+        ),
+    ],
+)
+def test_a_variable_over_no_declared_element_type_is_undeclared(
+    declared: DeclaredType, form: str
+) -> None:
+    assert iterated(declared, form) == FrozenOrderedSet()
 
 
 @pytest.mark.parametrize(
