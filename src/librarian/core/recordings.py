@@ -17,6 +17,7 @@ from librarian.core.selection import (
     OfLanguage,
     One,
     Under,
+    UsedBy,
     Uses,
 )
 from librarian.core.symbols import (
@@ -119,13 +120,31 @@ def ran(
     )
 
 
-def _owners(ran: OrderedSet[Symbol], graph: Graph) -> FrozenOrderedSet[Symbol]:
+def _owners(ran: OrderedSet[Symbol], graph: Graph) -> FrozenOrderedSet[Class]:
     scopes = FrozenOrderedSet(scope_of(symbol) for symbol in ran)
     return FrozenOrderedSet(
         symbol
         for symbol in graph.symbols
         if isinstance(symbol, Class) and symbol.id in scopes
     )
+
+
+def _subclasses(owner: Class, tree: FileTree) -> Closure:
+    return Closure(
+        UsedBy(
+            One(owner),
+            Defines(Under(tree.root)),
+            FrozenOrderedSet((EdgeKind.IMPLEMENTS,)),
+        )
+    )
+
+
+def _owned(owner: Class, tree: FileTree) -> FrozenList[Read]:
+    return FrozenList((
+        Read(One(owner), Aspect.BODY),
+        Read(One(owner), Aspect.MEMBERS),
+        Read(_subclasses(owner, tree), Aspect.MEMBERS),
+    ))
 
 
 def _beside(test: File, tree: FileTree) -> FrozenList[Read]:
@@ -147,7 +166,11 @@ def _recorded(
     )
     return FrozenList((
         *(Read(One(symbol), Aspect.BODY) for symbol in ran),
-        *(Read(One(owner), Aspect.MEMBERS) for owner in _owners(ran, graph)),
+        *(
+            read
+            for owner in _owners(ran, graph)
+            for read in _owned(owner, session.tree)
+        ),
         Read(Exactly(test), Aspect.BODY),
         *_beside(test, session.tree),
     ))

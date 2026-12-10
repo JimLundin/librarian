@@ -27,6 +27,8 @@ RUN: Final = CheckRun(
     FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
 )
 CALC: Final = """class Base:
+    kind = "base"
+
     def name(self):
         return "base"
 
@@ -34,6 +36,10 @@ CALC: Final = """class Base:
 class Box(Base):
     def size(self):
         return 1
+
+
+class Plain(Base):
+    pass
 
 
 def double(value):
@@ -50,6 +56,12 @@ def test_box():
     assert Box().size() == 1
     assert Box().name() == "base"
 """
+PLAIN: Final = """from calc import Plain
+
+
+def test_plain():
+    assert Plain().name() == "base"
+"""
 DOUBLE: Final = """from calc import double
 
 
@@ -64,6 +76,7 @@ def test_triple():
 """
 TESTS: Final = FrozenOrderedDict((
     ("test_box", BOX),
+    ("test_plain", PLAIN),
     ("test_double", DOUBLE),
     ("test_triple", TRIPLE),
 ))
@@ -97,6 +110,9 @@ def _keys(pytester: pytest.Pytester) -> Keys:
 
 
 def _test_keys(pytester: pytest.Pytester) -> FrozenOrderedDict[str, Key]:
+    librarian = Librarian.at(pytester.path, {})
+    assert librarian is not None
+    _ = librarian.build_index()
     keys = _keys(pytester)
     return FrozenOrderedDict(
         (name, keys.test_key(RUN, tracked_file(keys.tree, f"{name}.py")))
@@ -132,18 +148,29 @@ def test_a_body_change_rekeys_exactly_the_tests_that_ran_it(
     ))
 
 
-def test_an_override_rekeys_a_test_that_ran_the_classes_method(
+def test_an_override_rekeys_the_tests_that_ran_the_inherited_method(
     pytester: pytest.Pytester,
 ) -> None:
     _recorded(pytester)
     before = _test_keys(pytester)
     _rewritten(
-        pytester,
-        "    def size(self):",
-        '    def name(self):\n        return "box"\n\n    def size(self):',
+        pytester, "    pass\n", '    def name(self):\n        return "plain"\n'
     )
     assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
         "test_box",
+        "test_plain",
+    ))
+
+
+def test_a_class_attribute_rekeys_the_tests_that_ran_its_methods(
+    pytester: pytest.Pytester,
+) -> None:
+    _recorded(pytester)
+    before = _test_keys(pytester)
+    _rewritten(pytester, 'kind = "base"', 'kind = "root"')
+    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
+        "test_box",
+        "test_plain",
     ))
 
 
