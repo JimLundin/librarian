@@ -1,5 +1,6 @@
-from typing import Protocol
-lazy from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
+from typing import Final, final
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -8,11 +9,48 @@ from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.holds import AgentName, Aspect, Intent
 from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
+from librarian.shell.interfaces.rebuild import main
+from tests.fakes import CallLog
 from tests.scip_fixtures import CALLER, billing_index
-from tests.support import TESTS, init, stage, until
+from tests.support import TESTS, init, stage
 lazy from librarian.core.check import Decision
-lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.symbols import SymbolId
+lazy from librarian.shell.infrastructure.index import Detached, Indexer
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RecordedIndex:
+    data: bytes
+
+    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
+        _ = output.write_bytes(self.data)
+
+
+EMPTY_INDEX: Final = RecordedIndex(b"")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class InProcessLaunch:
+    indexer: Indexer
+    log: CallLog = field(default_factory=CallLog)
+
+    def opened(
+        self, root: Path, environment: Mapping[str, str]
+    ) -> Librarian | None:
+        found = Librarian.at(root, environment)
+        return self.wired(found) if found is not None else None
+
+    def wired(self, found: Librarian) -> Librarian:
+        return replace(
+            found, index=replace(found.index, launch=self), indexer=self.indexer
+        )
+
+    def __call__(self, detached: Detached) -> None:
+        self.log.add("launch", detached)
+        _ = main(detached.arguments[2:], detached.environment, self.opened)
 
 
 def librarian_in(root: Path) -> Librarian:
@@ -80,7 +118,7 @@ def edit(
 
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:
-    found = Librarian.at(repo, {INDEXER_ENV: indexers})
+    found = InProcessLaunch(EMPTY_INDEX).opened(repo, {INDEXER_ENV: indexers})
     assert found is not None
     return found
 
@@ -90,14 +128,6 @@ def synced(repo: Path, indexers: str = "") -> Librarian:
     _ = found.build_index() if indexers else None
     _ = found.refresh()
     return found
-
-
-class Built(Protocol):
-    def built(self) -> IndexMeta | None: ...
-
-
-def settled(index: Built) -> bool:
-    return until(lambda: index.built() is not None)
 
 
 def write_index(repo: Path, data: bytes) -> None:

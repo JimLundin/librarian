@@ -24,6 +24,12 @@ names = ["pytest_configure"]
 reason = "external-caller: pytest calls this hook when the replay loads the module with -p; goes with standards #669"
 
 [[exception]]
+path = "tests/conftest.py"
+rule = "unused"
+names = ["pytest_collection"]
+reason = "external-caller: pytest calls this hook when it loads the conftest; goes with standards #669"
+
+[[exception]]
 path = "tools/replay.py"
 rule = "S404"
 reason = "external-caller: the replay starts git, uv and pytest on each commit; goes with standards #609"

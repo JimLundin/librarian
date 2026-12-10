@@ -1,7 +1,6 @@
 from dataclasses import dataclass
-from time import monotonic, sleep
 from typing import Final, final
-lazy from collections.abc import Callable, Mapping
+lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from ordered.types import FrozenList
@@ -19,8 +18,6 @@ from librarian.core.symbols import (
 from librarian.core.tree import Directory, File, RepoPath, parse_path
 lazy from librarian.core.tree import FileTree
 
-SETTLE_SECONDS: Final = 30.0
-SETTLE_POLL: Final = 0.05
 BILLING: Final = '''\
 import math
 
@@ -115,13 +112,6 @@ def class_named(text: str) -> Class:
         Digest("signature"),
         Digest("body"),
     )
-
-
-def until(condition: Callable[[], bool]) -> bool:
-    deadline = monotonic() + SETTLE_SECONDS
-    while not condition() and monotonic() < deadline:
-        sleep(SETTLE_POLL)
-    return condition()
 
 
 TESTS: Final = """\

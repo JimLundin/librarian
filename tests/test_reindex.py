@@ -1,6 +1,5 @@
-from dataclasses import dataclass
 from fcntl import LOCK_EX, flock
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -9,20 +8,10 @@ from ordered.types import FrozenList
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import IndexFiles
-from tests.program import librarian_at
-from tests.support import until
+from tests.program import RecordedIndex, librarian_at
 
 BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
 EMPTY: Final = "sh -c ': > \"$0\"' {output}"
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class RecordedIndex:
-    data: bytes
-
-    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
-        _ = output.write_bytes(self.data)
 
 
 def _files(tmp_path: Path) -> IndexFiles:
@@ -104,4 +93,4 @@ def test_reading_the_graph_rebuilds_an_empty_index_built_by_other_indexers(
     _ = index.path.write_bytes(b"")
     _ = index.write_meta(found.checkout.head_commit(), ("other",), {})
     _ = found.impact(())
-    assert until(lambda: index.meta().commands == (EMPTY,))
+    assert index.meta().commands == (EMPTY,)
