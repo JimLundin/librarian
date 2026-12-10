@@ -96,10 +96,6 @@ class FakeApplication:
     session: KeySession | InvalidPath = UNTRACKED
     recorded: Recording | None = None
 
-    @property
-    def calls(self) -> FrozenList[Call]:
-        return self.log.calls
-
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
 

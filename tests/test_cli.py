@@ -124,7 +124,7 @@ def test_gate_needs_an_agent() -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = _run(application, QUIET, "gate")
     assert stopped.value.code == NO_AGENT
-    assert not application.calls
+    assert not application.log.calls
 
 
 def test_gate_gates_for_the_named_agent(
@@ -132,7 +132,7 @@ def test_gate_gates_for_the_named_agent(
 ) -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--agent", "b") == OK
-    assert application.calls == FrozenList((
+    assert application.log.calls == FrozenList((
         call("gate", AgentName("b"), NOTIFY),
     ))
     assert not capsys.readouterr().err
@@ -141,7 +141,7 @@ def test_gate_gates_for_the_named_agent(
 def test_gate_takes_the_agent_from_the_environment() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate") == OK
-    assert application.calls == FrozenList((
+    assert application.log.calls == FrozenList((
         call("gate", AgentName("a"), NOTIFY),
     ))
 
@@ -154,7 +154,7 @@ def test_gate_reports_a_refusal(capsys: pytest.CaptureFixture[str]) -> None:
 def test_gate_without_notify_asks_for_none() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--no-notify") == OK
-    assert application.calls == FrozenList((
+    assert application.log.calls == FrozenList((
         call("gate", AgentName("a"), SILENT),
     ))
 
@@ -162,14 +162,14 @@ def test_gate_without_notify_asks_for_none() -> None:
 def test_map_writes_the_page(capsys: pytest.CaptureFixture[str]) -> None:
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map") == OK
-    assert application.calls == FrozenList((call("codemap", None),))
+    assert application.log.calls == FrozenList((call("codemap", None),))
     assert capsys.readouterr().out == page(CHANGED_MAP)
 
 
 def test_map_marks_changes_since_the_base() -> None:
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--base", "HEAD") == OK
-    assert application.calls == FrozenList((call("codemap", "HEAD"),))
+    assert application.log.calls == FrozenList((call("codemap", "HEAD"),))
 
 
 def test_map_summary_writes_markdown(

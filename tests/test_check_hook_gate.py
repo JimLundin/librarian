@@ -51,7 +51,7 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
     err = StringIO()
     assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == ALLOWED
     assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
-    assert application.calls == FrozenList((
+    assert application.log.calls == FrozenList((
         call(
             "check_write",
             WriteRequest(
@@ -121,7 +121,7 @@ def test_hook_judges_relative_paths_from_the_working_directory(
 
     assert hook.run(payload, StringIO(), AS_A, here, opener) == ALLOWED
     assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
-    (checked,) = application.calls
+    (checked,) = application.log.calls
     (request,) = checked.arguments
     assert isinstance(request, WriteRequest)
     assert request.target == tmp_path / "billing.py"

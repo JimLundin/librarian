@@ -124,7 +124,7 @@ def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     assert FrozenList(each.arguments[0] for each in opener.opened) == (
         FrozenList((ROOT,))
     )
-    assert application.calls == FrozenList((call("refresh"), call("keys")))
+    assert application.log.calls == FrozenList((call("refresh"), call("keys")))
 
 
 def test_many_keys_refresh_the_graph_once() -> None:
@@ -133,7 +133,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
     selection = _reaching(keys)
     for _ in range(3):
         _ = _key(keys, selection)
-    assert application.calls == FrozenList((call("refresh"), call("keys")))
+    assert application.log.calls == FrozenList((call("refresh"), call("keys")))
 
 
 def _digested(keys: Keys, digest: Digest) -> Key:
