@@ -1,6 +1,6 @@
 import sys
 from pathlib import Path
-from shutil import copytree
+from shutil import copyfile
 from tempfile import TemporaryDirectory
 from typing import Final
 lazy from collections.abc import Sequence
@@ -18,6 +18,7 @@ from tools.recordings import (
     Recording,
     Tool,
     repo_digest,
+    repo_files,
 )
 
 METADATA: Final = 1
@@ -63,13 +64,13 @@ def _committed(root: Path) -> None:
 
 def _record(repo: Path, scratch: Path) -> None:
     root = scratch / repo.name
-    _ = copytree(repo, root)
-    _committed(root)
     files = FrozenList(
-        path.relative_to(repo).as_posix()
-        for path in repo.rglob("*")
-        if path.is_file()
+        path.relative_to(repo).as_posix() for path in repo_files(repo)
     )
+    for name in files:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        _ = copyfile(repo / name, root / name)
+    _committed(root)
     chosen = plan(
         files,
         available(),

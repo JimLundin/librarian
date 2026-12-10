@@ -2,9 +2,11 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Final, TypedDict, final
+lazy from collections.abc import Callable
 
 from ordered.types import FrozenList
 from pydantic import TypeAdapter
+from pygit2 import Repository, discover_repository
 
 from librarian.core.wire import Listed
 
@@ -43,12 +45,35 @@ class Recorded:
     commands: FrozenList[str]
 
 
+def _ignored(repo: Path) -> Callable[[Path], bool]:
+    match discover_repository(str(repo)):
+        case str(found):
+            repository = Repository(found)
+            workdir = Path(repository.workdir).resolve()
+            return lambda path: repository.path_is_ignored(
+                path.resolve().relative_to(workdir).as_posix()
+            )
+        case _:
+            return lambda _: False
+
+
+def repo_files(repo: Path) -> FrozenList[Path]:
+    ignored = _ignored(repo)
+    return FrozenList(
+        sorted(
+            (
+                path
+                for path in repo.rglob("*")
+                if path.is_file() and not ignored(path)
+            ),
+            key=lambda path: path.relative_to(repo).as_posix(),
+        )
+    )
+
+
 def repo_digest(repo: Path) -> str:
     digest = sha256()
-    for path in sorted(
-        (path for path in repo.rglob("*") if path.is_file()),
-        key=lambda path: path.relative_to(repo).as_posix(),
-    ):
+    for path in repo_files(repo):
         name = path.relative_to(repo).as_posix().encode()
         content = path.read_bytes()
         digest.update(len(name).to_bytes(8) + name)

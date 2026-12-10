@@ -16,7 +16,7 @@ from librarian.core.selection import Graph, files_of, import_graph, select
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
-from tools.recordings import REPOS, recorded
+from tools.recordings import REPOS, recorded, repo_files
 lazy from librarian.core.selection import Selection
 
 RECORDED_STAMP: Final = "recorded"
@@ -26,8 +26,7 @@ def repo_sources(name: str) -> FrozenOrderedDict[str, bytes]:
     root = REPOS / name
     return FrozenOrderedDict(
         (path.relative_to(root).as_posix(), path.read_bytes())
-        for path in sorted(root.rglob("*"))
-        if path.is_file()
+        for path in repo_files(root)
     )
 
 
