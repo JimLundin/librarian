@@ -262,6 +262,7 @@ NEEDS_INDEXER: Final = pytest.mark.skipif(
 
 IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
 IMPLICIT_SOURCE: Final = """\
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 
@@ -355,6 +356,48 @@ def param_repr(c: Plain) -> str:
 
 def param_fmt(c: Plain) -> str:
     return f"{c}"
+
+
+@dataclass
+class Holder:
+    item: Plain
+
+    def __post_init__(self) -> None:
+        self.typed: Plain = Plain(5)
+
+    @property
+    def kept(self) -> Plain:
+        return self.item
+
+    def field_fmt(self) -> str:
+        return f"{self.item}"
+
+    def assigned_str(self) -> str:
+        return str(self.typed)
+
+    def property_repr(self) -> str:
+        return repr(self.kept)
+
+
+def attribute_str(holder: Holder) -> str:
+    return str(holder.item)
+
+
+def comprehension_str(items: Sequence[Plain]) -> list[str]:
+    return [str(each) for each in items]
+
+
+def comprehension_fmt(items: list[Plain]) -> list[str]:
+    return [f"{each}" for each in items]
+
+
+class Failed(Exception):
+    def __init__(self) -> None:
+        super().__init__("failed")
+
+
+def fail() -> None:
+    raise Failed
 """
 INDEXED_PACKAGE: Final = FrozenOrderedDict[str, str]((
     ("src/pkg/__init__.py", "NAME = 'pkg'\n"),

@@ -6,11 +6,13 @@ from hypothesis import strategies as st
 from ordered.types import FrozenList
 
 from librarian.core.scip import (
+    DisplayedType,
     Document,
     Field,
     Implementation,
     LocalType,
     Occurrence,
+    QualifiedType,
     TruncatedVarintError,
     UnsupportedWireError,
     decode_index,
@@ -259,9 +261,15 @@ def test_a_document_reads_the_type_scip_gives_a_local() -> None:
         + documented(b"local 1", b"```python\n(variable) each: Plain\n```")
         + documented(b"py a/f().", b"```python\nsrc.pkg.Plain\n```")
         + field_bytes(3, field_bytes(1, b"local 2"))
+        + documented(
+            b"local 3", b"```python\n(variable) each: list[Plain]\n```"
+        )
+        + documented(b"local 4", b"```python\n(constant) EACH: Plain\n```")
     )
     assert document(data).local_types == FrozenList((
-        LocalType("local 0", "src.pkg.Plain"),
+        LocalType("local 0", QualifiedType("src.pkg.Plain")),
+        LocalType("local 1", DisplayedType("Plain")),
+        LocalType("local 4", DisplayedType("Plain")),
     ))
 
 

@@ -10,17 +10,21 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Rendering,
-    TypedParameter,
+    TypedName,
     implicit_calls,
-    typed_parameters,
+    typed_names,
 )
 from librarian.core.scip import (
     Classes,
+    DisplayedType,
     Occurrence,
+    QualifiedType,
     Sites,
     Target,
+    TypeName,
+    declared_classes,
+    displayed_classes,
     implemented,
-    parameter_classes,
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId, SymbolKind
@@ -55,7 +59,14 @@ def test_str_and_repr_convert_their_one_argument() -> None:
 
 @pytest.mark.parametrize(
     "source",
-    [b"str(x, y)", b"str(*x)", b"str(x=1)", b"o.str(x)", b"str(o.x)", b"str()"],
+    [
+        b"str(x, y)",
+        b"str(*x)",
+        b"str(x=1)",
+        b"o.str(x)",
+        b"str(o[x])",
+        b"str()",
+    ],
 )
 def test_other_calls_named_str_convert_nothing(source: bytes) -> None:
     assert conversions(source) == FrozenList()
@@ -69,6 +80,30 @@ def test_an_interpolation_converts_by_its_conversion() -> None:
         Conversion(Rendering.REPR, Named(span(1, 13, 14))),
         Conversion(Rendering.REPR, Named(span(1, 19, 20))),
         Conversion(Rendering.REPR, Named(span(1, 25, 26))),
+        Conversion(Rendering.STR, Named(span(1, 39, 40))),
+    ))
+
+
+def test_an_attribute_receiver_is_named_by_its_attribute() -> None:
+    assert conversions(b"str(o.x)\nrepr(a.b.c)\n") == FrozenList((
+        Conversion(Rendering.STR, Named(span(1, 6, 7))),
+        Conversion(Rendering.REPR, Named(span(2, 9, 10))),
+    ))
+
+
+def test_raising_a_name_constructs_it_and_its_cause() -> None:
+    source = b"raise C\nraise m.D from E\nraise\nraise F from None\n"
+    assert implicit_calls(repo_path("a.py"), source) == FrozenList((
+        Construction(span(1, 6, 7)),
+        Construction(span(2, 8, 9)),
+        Construction(span(2, 15, 16)),
+        Construction(span(4, 6, 7)),
+    ))
+
+
+def test_raising_a_call_constructs_only_its_callee() -> None:
+    assert implicit_calls(repo_path("a.py"), b"raise C()\n") == FrozenList((
+        Construction(span(1, 6, 7)),
     ))
 
 
@@ -101,14 +136,17 @@ CLASSES: Final = Classes(
     }),
     FrozenOrderedDict({CHILD: FrozenOrderedSet((BASE,))}),
     FrozenOrderedDict({"src.pkg.Base": BASE, "src.pkg.Child": CHILD}),
+    FrozenOrderedDict({"Child": CHILD}),
 )
 
 
-def sites(callee: str, local: str = "", parameter: str = "") -> Sites:
+def sites(
+    callee: str, local: TypeName | None = None, declared: str = ""
+) -> Sites:
     return Sites(
         FrozenOrderedDict({CALLEE: callee, LOCAL: "local 0"}),
-        FrozenOrderedDict({"local 0": local}),
-        FrozenOrderedDict({"local 0": parameter} if parameter else {}),
+        FrozenOrderedDict({"local 0": local} if local is not None else {}),
+        FrozenOrderedDict({"local 0": declared} if declared else {}),
     )
 
 
@@ -128,9 +166,29 @@ def test_a_call_of_a_function_constructs_nothing() -> None:
 
 def test_str_falls_back_to_repr_on_the_receivers_type() -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, "src.pkg.Child")) == symbols(
+    assert ids(call, sites(FUNCTION, QualifiedType("src.pkg.Child"))) == (
+        symbols("a.py::Base.__repr__")
+    )
+
+
+def test_a_displayed_type_names_the_one_class_shown_by_that_name() -> None:
+    call = Conversion(Rendering.STR, Named(LOCAL))
+    assert ids(call, sites(FUNCTION, DisplayedType("Child"))) == symbols(
         "a.py::Base.__repr__"
     )
+
+
+def test_a_displayed_name_more_than_one_class_shows_is_unresolved() -> None:
+    named = FrozenOrderedDict({
+        "a.C": "a/C#",
+        "b.C": "b/C#",
+        "a.D": "a/D#",
+        "a.Outer.Inner": "a/Outer#Inner#",
+    })
+    assert displayed_classes(named) == FrozenOrderedDict({
+        "D": "a/D#",
+        "Inner": "a/Outer#Inner#",
+    })
 
 
 def test_a_constructed_receiver_has_the_constructed_type() -> None:
@@ -138,8 +196,19 @@ def test_a_constructed_receiver_has_the_constructed_type() -> None:
     assert ids(call, sites(BASE)) == symbols("a.py::Base.__repr__")
 
 
-@pytest.mark.parametrize("local", ["", "builtins.str", "Child"])
-def test_a_receiver_without_a_known_type_uses_nothing(local: str) -> None:
+@pytest.mark.parametrize(
+    "local",
+    [
+        None,
+        QualifiedType("builtins.str"),
+        QualifiedType("Child"),
+        DisplayedType("Base"),
+        DisplayedType("src.pkg.Child"),
+    ],
+)
+def test_a_receiver_without_a_known_type_uses_nothing(
+    local: TypeName | None,
+) -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
     assert ids(call, sites(FUNCTION, local)) == FrozenList()
 
@@ -160,23 +229,23 @@ def test_a_python_class_symbol_has_its_dotted_name(
     assert qualified_class(symbol) == name
 
 
-def test_a_parameter_receiver_has_its_declared_class() -> None:
+def test_a_declared_receiver_has_its_declared_class() -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, parameter=CHILD)) == symbols(
+    assert ids(call, sites(FUNCTION, declared=CHILD)) == symbols(
         "a.py::Base.__repr__"
     )
 
 
-def typed(source: bytes) -> FrozenList[TypedParameter]:
-    return typed_parameters(repo_path("a.py"), source)
+def typed(source: bytes) -> FrozenList[TypedName]:
+    return typed_names(repo_path("a.py"), source)
 
 
 def test_an_annotated_parameter_is_typed_by_its_annotation_name() -> None:
     source = b'def f(a: C, b: m.D = 1, c: "E") -> None: pass\n'
     assert typed(source) == FrozenList((
-        TypedParameter(span(1, 6, 7), span(1, 9, 10)),
-        TypedParameter(span(1, 12, 13), span(1, 17, 18)),
-        TypedParameter(span(1, 24, 25), span(1, 28, 29)),
+        TypedName(span(1, 6, 7), span(1, 9, 10)),
+        TypedName(span(1, 12, 13), span(1, 17, 18)),
+        TypedName(span(1, 24, 25), span(1, 28, 29)),
     ))
 
 
@@ -193,7 +262,7 @@ def test_a_parameter_without_one_class_name_is_untyped(
 def test_the_first_parameter_of_a_method_is_typed_by_its_class() -> None:
     source = b"class C:\n    @property\n    def f(this, a): pass\n"
     assert typed(source) == FrozenList((
-        TypedParameter(span(3, 10, 14), span(1, 6, 7)),
+        TypedName(span(3, 10, 14), span(1, 6, 7)),
     ))
 
 
@@ -217,14 +286,35 @@ def test_a_parameter_python_binds_to_no_instance_is_untyped(
 def test_a_function_inside_a_method_binds_no_instance() -> None:
     source = b"class C:\n    def f(self):\n        def g(a): pass\n"
     assert typed(source) == FrozenList((
-        TypedParameter(span(2, 10, 14), span(1, 6, 7)),
+        TypedName(span(2, 10, 14), span(1, 6, 7)),
     ))
 
 
-def test_only_python_types_parameters() -> None:
-    assert typed_parameters(repo_path("a.rs"), b"fn f(a: C) {}\n") == (
-        FrozenList()
+def test_an_annotated_assignment_is_typed_by_its_annotation_name() -> None:
+    source = (
+        b"class C:\n    x: D\n    y: m.E = 1\nz.w: F = 2\nv: list[G] = []\n"
     )
+    assert typed(source) == FrozenList((
+        TypedName(span(2, 4, 5), span(2, 7, 8)),
+        TypedName(span(3, 4, 5), span(3, 9, 10)),
+        TypedName(span(4, 2, 3), span(4, 5, 6)),
+    ))
+
+
+def test_a_property_is_typed_by_its_return_annotation() -> None:
+    source = (
+        b"class C:\n    @property\n    def p(self) -> D: pass\n"
+        b"    def q(self) -> E: pass\n"
+    )
+    assert typed(source) == FrozenList((
+        TypedName(span(3, 10, 14), span(1, 6, 7)),
+        TypedName(span(3, 8, 9), span(3, 19, 20)),
+        TypedName(span(4, 10, 14), span(1, 6, 7)),
+    ))
+
+
+def test_only_python_types_names() -> None:
+    assert typed_names(repo_path("a.rs"), b"fn f(a: C) {}\n") == FrozenList()
 
 
 def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
@@ -233,7 +323,7 @@ def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
 
 PARAMETER: Final = span(2, 6, 7)
 ANNOTATION: Final = span(2, 9, 13)
-TYPED: Final = (TypedParameter(PARAMETER, ANNOTATION),)
+TYPED: Final = (TypedName(PARAMETER, ANNOTATION),)
 
 
 def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
@@ -243,7 +333,7 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
     )
     return FrozenList(
         f"{parameter} {cls}"
-        for parameter, cls in parameter_classes(
+        for parameter, cls in declared_classes(
             TYPED, occurrences, CLASSES
         ).items()
     )

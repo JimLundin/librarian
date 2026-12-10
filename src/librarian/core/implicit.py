@@ -56,6 +56,7 @@ FORMAT_CONVERSIONS: Final = FrozenOrderedDict({
 })
 SELF_DOCUMENTING: Final = "="
 UNBOUND_DECORATORS: Final = FrozenOrderedSet(("staticmethod", "classmethod"))
+PROPERTY_DECORATOR: Final = "property"
 CLASS_BOUND_METHODS: Final = FrozenOrderedSet((
     "__new__",
     "__init_subclass__",
@@ -102,8 +103,8 @@ type ImplicitCall = Construction | Conversion
 
 @final
 @dataclass(frozen=True, slots=True)
-class TypedParameter:
-    parameter: Span
+class TypedName:
+    name: Span
     type_name: Span
 
 
@@ -121,10 +122,22 @@ def _nodes(root: Node) -> FrozenList[Node]:
     return FrozenList(found)
 
 
-def _receiver(expression: Node | None) -> Receiver | None:
+def _name(expression: Node | None) -> Span | None:
     match expression:
         case Node(type="identifier"):
-            return Named(span_of(expression))
+            return span_of(expression)
+        case Node(type="attribute"):
+            name = expression.child_by_field_name("attribute")
+            return span_of(name) if name is not None else None
+        case _:
+            return None
+
+
+def _receiver(expression: Node | None) -> Receiver | None:
+    match expression:
+        case Node(type="identifier" | "attribute"):
+            name = _name(expression)
+            return Named(name) if name is not None else None
         case Node(type="call"):
             found = callee(expression, PYTHON)
             return Construction(span_of(found)) if found is not None else None
@@ -182,12 +195,22 @@ def _interpolation(interpolation: Node) -> FrozenList[ImplicitCall]:
             return FrozenList()
 
 
+def _raised(raise_statement: Node) -> FrozenList[ImplicitCall]:
+    return FrozenList(
+        Construction(name)
+        for expression in raise_statement.named_children
+        if (name := _name(expression)) is not None
+    )
+
+
 def _site(node: Node) -> FrozenList[ImplicitCall]:
     match node.type:
         case "call":
             return _call(node)
         case "interpolation":
             return _interpolation(node)
+        case "raise_statement":
+            return _raised(node)
         case _:
             return FrozenList()
 
@@ -204,11 +227,8 @@ def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
 
 def _type_name(annotation: Node | None) -> Span | None:
     match annotation.named_children if annotation is not None else ():
-        case [Node(type="identifier") as name]:
-            return span_of(name)
-        case [Node(type="attribute") as dotted]:
-            name = dotted.child_by_field_name("attribute")
-            return span_of(name) if name is not None else None
+        case [Node(type="identifier" | "attribute") as name]:
+            return _name(name)
         case [
             Node(
                 type="string",
@@ -230,12 +250,23 @@ def _annotated_name(parameter: Node) -> Node | None:
             return None
 
 
-def _annotated(parameter: Node) -> TypedParameter | None:
+def _annotated(parameter: Node) -> TypedName | None:
     name = _annotated_name(parameter)
     type_name = _type_name(parameter.child_by_field_name("type"))
     match name, type_name:
         case Node(type="identifier"), Span():
-            return TypedParameter(span_of(name), type_name)
+            return TypedName(span_of(name), type_name)
+        case _:
+            return None
+
+
+def _assigned(assignment: Node) -> TypedName | None:
+    match (
+        _name(assignment.child_by_field_name("left")),
+        _type_name(assignment.child_by_field_name("type")),
+    ):
+        case Span() as name, Span() as type_name:
+            return TypedName(name, type_name)
         case _:
             return None
 
@@ -275,7 +306,7 @@ def _class_name(function: Node) -> Node | None:
             return None
 
 
-def _bound(function: Node) -> TypedParameter | None:
+def _bound(function: Node) -> TypedName | None:
     parameters = function.child_by_field_name("parameters")
     match (
         parameters.named_children if parameters is not None else (),
@@ -284,26 +315,40 @@ def _bound(function: Node) -> TypedParameter | None:
         case [Node(type="identifier") as first, *_], Node() as owner if (
             _binds_instance(function)
         ):
-            return TypedParameter(span_of(first), span_of(owner))
+            return TypedName(span_of(first), span_of(owner))
         case _:
             return None
 
 
-def _typed(node: Node) -> TypedParameter | None:
+def _property(function: Node) -> TypedName | None:
+    if PROPERTY_DECORATOR not in _decorators(_definition(function)):
+        return None
+    match (
+        _name(function.child_by_field_name("name")),
+        _type_name(function.child_by_field_name("return_type")),
+    ):
+        case Span() as name, Span() as type_name:
+            return TypedName(name, type_name)
+        case _:
+            return None
+
+
+def _typed(node: Node) -> FrozenList[TypedName | None]:
     match node.type:
         case "function_definition":
-            return _bound(node)
+            return FrozenList((_bound(node), _property(node)))
+        case "assignment":
+            return FrozenList((_assigned(node),))
         case _:
-            return _annotated(node)
+            return FrozenList((_annotated(node),))
 
 
-def typed_parameters(
-    path: RepoPath, source: bytes
-) -> FrozenList[TypedParameter]:
+def typed_names(path: RepoPath, source: bytes) -> FrozenList[TypedName]:
     if spec_for(str(path)) is not PYTHON:
         return FrozenList()
     return FrozenList(
         typed
         for node in _nodes(parse(PYTHON, source).root_node)
-        if (typed := _typed(node)) is not None
+        for typed in _typed(node)
+        if typed is not None
     )

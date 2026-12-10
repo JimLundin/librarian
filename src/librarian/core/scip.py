@@ -19,9 +19,9 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Receiver,
-    TypedParameter,
+    TypedName,
     implicit_calls,
-    typed_parameters,
+    typed_names,
 )
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
@@ -64,6 +64,8 @@ RUST_TRAIT_IMPL: Final = re.compile(
 )
 METHOD: Final = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
 TYPE_FENCE: Final = ("```python\n", "\n```")
+DISPLAYED_LABELS: Final = FrozenOrderedSet(("(variable)", "(constant)"))
+DECLARED_AS: Final = ": "
 PYTHON_SCHEME: Final = "scip-python"
 SYMBOL_FIELDS: Final = 4
 CLASS_SUFFIX: Final = "#"
@@ -125,9 +127,24 @@ class Implementation:
 
 @final
 @dataclass(frozen=True, slots=True)
+class QualifiedType:
+    name: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DisplayedType:
+    name: str
+
+
+type TypeName = QualifiedType | DisplayedType
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class LocalType:
     local: str
-    type_name: str
+    type_name: TypeName
 
 
 @final
@@ -147,7 +164,7 @@ class Snapshot:
     symbols: Listed[Symbol]
     imports: Listed[int]
     implicit: Listed[ImplicitCall]
-    parameters: Listed[TypedParameter]
+    typed_names: Listed[TypedName]
 
 
 @final
@@ -324,7 +341,7 @@ def _implementations(info: bytes) -> FrozenList[Implementation]:
 def _local_type(info: bytes) -> LocalType | None:
     found = fields(info)
     local = _text(found, INFO_SYMBOL)
-    type_name = _fenced_name(_text(found, INFO_DOCUMENTATION))
+    type_name = _documented_type(_text(found, INFO_DOCUMENTATION))
     if not local.startswith(LOCAL) or type_name is None:
         return None
     return LocalType(local, type_name)
@@ -364,7 +381,7 @@ def snapshot(path: RepoPath, source: bytes) -> Snapshot:
         FrozenList(extract(path, source).values()),
         FrozenList(import_lines(path, source)),
         FrozenList(implicit_calls(path, source)),
-        FrozenList(typed_parameters(path, source)),
+        FrozenList(typed_names(path, source)),
     )
 
 
@@ -535,14 +552,33 @@ def _dotted(names: Sequence[str]) -> str | None:
     return ".".join(names)
 
 
-def _fenced_name(documentation: str) -> str | None:
+def _fenced(documentation: str) -> str | None:
     opening, closing = TYPE_FENCE
     if not documentation.startswith(opening):
         return None
     inner = documentation.removeprefix(opening)
     if not inner.endswith(closing):
         return None
-    return _dotted(inner.removesuffix(closing).split("."))
+    return inner.removesuffix(closing)
+
+
+def _displayed(hover: str) -> DisplayedType | None:
+    label, _, declaration = hover.partition(" ")
+    name, _, shown = declaration.partition(DECLARED_AS)
+    if label not in DISPLAYED_LABELS or not name.isidentifier():
+        return None
+    return DisplayedType(shown) if shown.isidentifier() else None
+
+
+def _documented_type(documentation: str) -> TypeName | None:
+    inner = _fenced(documentation)
+    if inner is None:
+        return None
+    displayed = _displayed(inner)
+    if displayed is not None:
+        return displayed
+    qualified = _dotted(inner.split("."))
+    return QualifiedType(qualified) if qualified is not None else None
 
 
 def qualified_class(symbol: str) -> str | None:
@@ -565,6 +601,16 @@ class Classes:
     defined: FrozenOrderedDict[str, Target]
     bases: FrozenOrderedDict[str, FrozenOrderedSet[str]]
     named: FrozenOrderedDict[str, str]
+    displayed: FrozenOrderedDict[str, str]
+
+    def class_named(self, type_name: TypeName) -> str | None:
+        match type_name:
+            case QualifiedType(name):
+                return self.named.get(name)
+            case DisplayedType(name):
+                return self.displayed.get(name)
+            case _:
+                assert_never(type_name)
 
     def lineage(self, cls: str) -> FrozenOrderedSet[str]:
         order: list[str] = []
@@ -599,23 +645,46 @@ class Classes:
 @dataclass(frozen=True, slots=True)
 class Sites:
     symbols: FrozenOrderedDict[Span, str]
-    local_types: FrozenOrderedDict[str, str]
-    parameter_classes: FrozenOrderedDict[str, str]
+    local_types: FrozenOrderedDict[str, TypeName]
+    declared_classes: FrozenOrderedDict[str, str]
 
     def symbol_at(self, span: Span) -> str:
         return self.symbols.get(span, "")
 
     def class_of(self, span: Span, classes: Classes) -> str | None:
         symbol = self.symbol_at(span)
-        parameter = self.parameter_classes.get(symbol)
-        if parameter is not None:
-            return parameter
-        return classes.named.get(self.local_types.get(symbol, ""))
+        declared = self.declared_classes.get(symbol)
+        if declared is not None:
+            return declared
+        local = self.local_types.get(symbol)
+        return classes.class_named(local) if local is not None else None
+
+
+def _shown(qualified: str) -> str:
+    _, _, name = qualified.rpartition(".")
+    return name
+
+
+def displayed_classes(named: Mapping[str, str]) -> FrozenOrderedDict[str, str]:
+    shown = group(
+        FrozenList((_shown(name), symbol) for name, symbol in named.items())
+    )
+    return FrozenOrderedDict(
+        (name, next(iter(symbols)))
+        for name, symbols in shown.items()
+        if len(symbols) == 1
+    )
 
 
 def _classes(
     documents: Sequence[Document], defined: Mapping[str, Target]
 ) -> Classes:
+    named = FrozenOrderedDict(
+        (name, symbol)
+        for symbol, target in defined.items()
+        if target.kind is SymbolKind.CLASS
+        and (name := qualified_class(symbol)) is not None
+    )
     return Classes(
         FrozenOrderedDict(defined),
         group(
@@ -625,12 +694,8 @@ def _classes(
                 for pair in doc.implementations
             )
         ),
-        FrozenOrderedDict(
-            (name, symbol)
-            for symbol, target in defined.items()
-            if target.kind is SymbolKind.CLASS
-            and (name := qualified_class(symbol)) is not None
-        ),
+        named,
+        displayed_classes(named),
     )
 
 
@@ -644,8 +709,8 @@ def _spans(
     )
 
 
-def parameter_classes(
-    parameters: Sequence[TypedParameter],
+def declared_classes(
+    typed_names: Sequence[TypedName],
     occurrences: Sequence[Occurrence],
     classes: Classes,
 ) -> FrozenOrderedDict[str, str]:
@@ -654,9 +719,9 @@ def parameter_classes(
         chain(defined.items(), _spans(occurrences, definitions=False).items())
     )
     return FrozenOrderedDict(
-        (parameter, cls)
-        for typed in parameters
-        if (parameter := defined.get(typed.parameter)) is not None
+        (declared, cls)
+        for typed in typed_names
+        if (declared := defined.get(typed.name)) is not None
         and (cls := classes.constructed(named.get(typed.type_name, "")))
         is not None
     )
@@ -668,8 +733,8 @@ def _sites(doc: Document, container: Container, classes: Classes) -> Sites:
         FrozenOrderedDict(
             (typed.local, typed.type_name) for typed in doc.local_types
         ),
-        parameter_classes(
-            container.snapshot.parameters, doc.occurrences, classes
+        declared_classes(
+            container.snapshot.typed_names, doc.occurrences, classes
         ),
     )
 
