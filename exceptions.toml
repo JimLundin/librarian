@@ -21,3 +21,9 @@ path = "src/librarian/shell/interfaces/library.py"
 rule = "unused"
 names = ["Keys.test_key"]
 reason = "external-caller: the standards key each test file through the library (#650); goes with standards #670"
+
+[[exception]]
+path = "tools/replay_recorder.py"
+rule = "unused"
+names = ["pytest_configure"]
+reason = "external-caller: pytest calls this hook when the replay loads the module with -p; goes with standards #669"

@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Final
 lazy from pathlib import Path
 
@@ -8,7 +9,7 @@ from librarian.core.digests import Digest
 from librarian.core.holds import Commit
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
 from librarian.core.symbols import SymbolId, extract
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, record
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.interfaces.recorder import Recorder
 from tests.support import commit, init, repo_path, stage, symbol
@@ -104,7 +105,7 @@ def _run_pytest(
     librarian = Librarian.at(pytester.path, {})
     assert librarian is not None
     found = pytester.runpytest_inprocess(
-        "test_calc.py", plugins=(Recorder(librarian, run),)
+        "test_calc.py", plugins=(Recorder(partial(record, librarian, run)),)
     )
     found.assert_outcomes(passed=1)
     return librarian.graph.recording(TEST_FILE)

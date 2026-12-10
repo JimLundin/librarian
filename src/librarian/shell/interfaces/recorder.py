@@ -1,20 +1,23 @@
 from dataclasses import dataclass
+from functools import partial
 from os import environ, getpid
 from sys import monitoring
 from typing import Final, final
-lazy from collections.abc import Generator
+lazy from collections.abc import Callable, Generator, Mapping, Sequence
 lazy from pathlib import Path
 lazy from types import CodeType
 
 import pytest
 from ordered.types import FrozenList
 
-from librarian.shell.application import Librarian, record
+lazy from librarian.shell.application import Librarian, record
 
 TOOL: Final = "librarian"
 RUN_ENV: Final = "PYTEST_XDIST_TESTRUNUID"
 TOOL_IDS: Final = range(6)
 NAME: Final = "librarian-recorder"
+
+type Save = Callable[[Mapping[Path, Sequence[CodeType]]], None]
 
 
 @final
@@ -39,9 +42,8 @@ def _free_tool() -> int:
 
 @final
 class Recorder:
-    def __init__(self, librarian: Librarian, run: str) -> None:
-        self._librarian = librarian
-        self._run = run
+    def __init__(self, save: Save) -> None:
+        self._save = save
         self._ran: dict[Path, list[CodeType]] = {}
         self._fixtures: dict[str, list[FixtureRun]] = {}
         self._current: list[CodeType] = []
@@ -121,7 +123,7 @@ class Recorder:
 
     def pytest_sessionfinish(self) -> None:
         self._stop()
-        record(self._librarian, self._run, self._ran)
+        self._save(self._ran)
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -129,7 +131,6 @@ def pytest_configure(config: pytest.Config) -> None:
         case None:
             return
         case librarian:
-            recorder = Recorder(
-                librarian, environ.get(RUN_ENV) or str(getpid())
-            )
+            run = environ.get(RUN_ENV) or str(getpid())
+            recorder = Recorder(partial(record, librarian, run))
             _ = config.pluginmanager.register(recorder, NAME)

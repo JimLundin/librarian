@@ -1,10 +1,11 @@
+from functools import partial
 from typing import Final
 
 import pytest
 from ordered.types import FrozenList
 
 from librarian.core.holds import Aspect
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, record
 from librarian.shell.interfaces.mcp import Tools, WriteItem
 from librarian.shell.interfaces.recorder import Recorder
 from tests.support import commit, init, stage
@@ -61,7 +62,7 @@ def _tools(pytester: pytest.Pytester) -> Tools:
     found = pytester.runpytest_inprocess(
         "test_double.py",
         "test_triple.py",
-        plugins=(Recorder(_librarian(pytester), "run"),),
+        plugins=(Recorder(partial(record, _librarian(pytester), "run")),),
     )
     found.assert_outcomes(passed=2)
     _ = pytester.makepyfile(test_static=STATIC)

@@ -1,3 +1,4 @@
+from functools import partial
 from typing import Final
 lazy from collections.abc import Mapping
 
@@ -15,7 +16,7 @@ from librarian.core.selection import (
     Union,
     Uses,
 )
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, record
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.recorder import Recorder
 from tests.support import commit, init, repo_path, stage, tracked_file
@@ -98,7 +99,8 @@ def _recorded(pytester: pytest.Pytester) -> None:
     librarian = Librarian.at(pytester.path, {})
     assert librarian is not None
     found = pytester.runpytest_inprocess(
-        *(f"{name}.py" for name in NAMES), plugins=(Recorder(librarian, "run"),)
+        *(f"{name}.py" for name in NAMES),
+        plugins=(Recorder(partial(record, librarian, "run")),),
     )
     found.assert_outcomes(passed=len(NAMES))
 

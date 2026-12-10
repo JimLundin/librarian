@@ -1,10 +1,9 @@
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Final, final
+from typing import Final, Protocol, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import PurePath
-lazy from types import CodeType
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -73,6 +72,17 @@ def _diff(
     return _proposed(path, old, new).changes
 
 
+class Code(Protocol):
+    @property
+    def co_filename(self) -> str: ...
+
+    @property
+    def co_name(self) -> str: ...
+
+    @property
+    def co_firstlineno(self) -> int: ...
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Recorded:
@@ -80,14 +90,14 @@ class Recorded:
     symbols: FrozenList[Symbol]
 
 
-def _start(code: CodeType, path: RepoPath) -> Start:
+def _start(code: Code, path: RepoPath) -> Start:
     if code.co_name == MODULE_CODE:
         return ModuleStart(path)
     return CodeStart(path, code.co_firstlineno)
 
 
 def _starts(
-    codes: Iterable[CodeType], sources: Mapping[str, RepoPath]
+    codes: Iterable[Code], sources: Mapping[str, RepoPath]
 ) -> FrozenList[Start]:
     return FrozenList(
         FrozenOrderedSet(
@@ -428,7 +438,7 @@ class Librarian:
 
 
 def _sources(
-    checkout: Checkout, ran: Mapping[Path, Sequence[CodeType]]
+    checkout: Checkout, ran: Mapping[Path, Sequence[Code]]
 ) -> FrozenOrderedDict[str, RepoPath]:
     tracked = FrozenOrderedSet(graphed(checkout.tracked_files(untracked=True)))
     return FrozenOrderedDict(
@@ -461,7 +471,7 @@ def _recording(
 
 
 def record(
-    librarian: Librarian, run: str, ran: Mapping[Path, Sequence[CodeType]]
+    librarian: Librarian, run: str, ran: Mapping[Path, Sequence[Code]]
 ) -> None:
     match librarian.checkout.head_commit():
         case None:
