@@ -11,12 +11,13 @@ from librarian.core.selection import conftests
 from librarian.core.symbols import (
     Position,
     Symbol,
+    SymbolId,
     SymbolKind,
+    WireId,
     extract,
-    path_of,
     start_of,
 )
-from librarian.core.tree import File, FileTree
+from librarian.core.tree import File, FileTree, NotAFile, RepoPath, Untracked
 
 FIXTURE_DECORATORS: Final = FrozenOrderedSet(("pytest.fixture", "fixture"))
 TEST_FUNCTION: Final = "test"
@@ -31,14 +32,14 @@ NAMED_PARAMETERS: Final = FrozenOrderedSet((
 @final
 @dataclass(frozen=True, slots=True)
 class Fixture:
-    id: str
+    id: WireId
     name: str
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class FixtureRequest:
-    requester: str
+    requester: WireId
     name: str
 
 
@@ -52,7 +53,7 @@ class FixtureSites:
 @final
 @dataclass(frozen=True, slots=True)
 class Function:
-    id: str
+    id: SymbolId
     name: str
     node: Node
 
@@ -135,8 +136,8 @@ def _requests_fixtures(function: Function) -> bool:
     return function.name.startswith(TEST_FUNCTION) or _is_fixture(function.node)
 
 
-def fixture_sites(path: str, source: bytes) -> FixtureSites:
-    if spec_for(path) is not PYTHON:
+def fixture_sites(path: RepoPath, source: bytes) -> FixtureSites:
+    if spec_for(str(path)) is not PYTHON:
         return NO_SITES
     named = FrozenOrderedDict(
         (symbol.name_at, symbol)
@@ -160,27 +161,24 @@ def fixture_sites(path: str, source: bytes) -> FixtureSites:
 
 
 def _resolution(
-    file: File | None, path: str, tree: FileTree
-) -> FrozenList[str]:
+    file: File | Untracked | NotAFile, tree: FileTree
+) -> FrozenList[RepoPath]:
     match file:
         case File():
-            nearest = reversed(conftests(file, tree))
-            return FrozenList((path, *(str(conftest) for conftest in nearest)))
+            return FrozenList((file.path, *reversed(conftests(file, tree))))
         case _:
-            return FrozenList((path,))
+            return FrozenList((file.path,))
 
 
 def _resolved(
     request: FixtureRequest,
-    defined: Mapping[tuple[str, str], str],
-    files: Mapping[str, File],
+    defined: Mapping[tuple[RepoPath, str], SymbolId],
     tree: FileTree,
-) -> str | None:
-    path = path_of(request.requester)
+) -> SymbolId | None:
     return next(
         (
             found
-            for module in _resolution(files.get(path), path, tree)
+            for module in _resolution(tree.file(request.requester.path), tree)
             if (found := defined.get((module, request.name))) is not None
             and found != request.requester
         ),
@@ -194,22 +192,16 @@ def fixture_edges(
     tree: FileTree,
 ) -> FrozenList[Edge]:
     defined = FrozenOrderedDict(
-        ((path_of(fixture.id), fixture.name), fixture.id)
-        for fixture in fixtures
-    )
-    files = FrozenOrderedDict(
-        (str(node.path), node)
-        for node in tree.nodes.values()
-        if isinstance(node, File)
+        ((fixture.id.path, fixture.name), fixture.id) for fixture in fixtures
     )
     return FrozenList(
         Edge(
             request.requester,
             fixture,
             EdgeKind.CALL,
-            path_of(request.requester),
+            request.requester.path,
             Evidence.FIXTURE,
         )
         for request in requests
-        if (fixture := _resolved(request, defined, files, tree)) is not None
+        if (fixture := _resolved(request, defined, tree)) is not None
     )

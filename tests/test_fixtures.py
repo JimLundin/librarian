@@ -1,4 +1,3 @@
-from itertools import starmap
 from typing import Final
 lazy from collections.abc import Mapping
 
@@ -12,7 +11,7 @@ from librarian.core.fixtures import (
     fixture_sites,
 )
 from librarian.core.tree import file_tree
-from tests.support import repo_path
+from tests.support import repo_path, symbol
 
 FIXTURE: Final = b"""\
 import pytest
@@ -88,7 +87,10 @@ def second(first):
 
 
 def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
-    sites = FrozenList(starmap(fixture_sites, sources.items()))
+    sites = FrozenList(
+        fixture_sites(repo_path(path), source)
+        for path, source in sources.items()
+    )
     return fixture_edges(
         FrozenList(request for site in sites for request in site.requests),
         FrozenList(fixture for site in sites for fixture in site.fixtures),
@@ -97,18 +99,22 @@ def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
 
 
 def _use(requester: str, fixture: str) -> Edge:
-    path, _, _ = requester.partition("::")
-    return Edge(requester, fixture, EdgeKind.CALL, path, Evidence.FIXTURE)
+    found = symbol(requester)
+    return Edge(
+        found, symbol(fixture), EdgeKind.CALL, found.path, Evidence.FIXTURE
+    )
 
 
 def test_sites_name_fixtures_and_the_parameters_of_tests() -> None:
-    assert fixture_sites("tests/a/test_x.py", SAME_MODULE).fixtures == (
-        FrozenList((Fixture("tests/a/test_x.py::repo", "repo"),))
+    path = repo_path("tests/a/test_x.py")
+    requester = symbol("tests/a/test_x.py::test_reads")
+    assert fixture_sites(path, SAME_MODULE).fixtures == (
+        FrozenList((Fixture(symbol("tests/a/test_x.py::repo"), "repo"),))
     )
-    assert fixture_sites("tests/a/test_x.py", TEST).requests == FrozenList((
-        FixtureRequest("tests/a/test_x.py::test_reads", "repo"),
-        FixtureRequest("tests/a/test_x.py::test_reads", "other"),
-        FixtureRequest("tests/a/test_x.py::test_reads", "flag"),
+    assert fixture_sites(path, TEST).requests == FrozenList((
+        FixtureRequest(requester, "repo"),
+        FixtureRequest(requester, "other"),
+        FixtureRequest(requester, "flag"),
     ))
 
 

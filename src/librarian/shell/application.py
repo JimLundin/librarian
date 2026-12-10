@@ -15,9 +15,9 @@ from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import contract_changes, messages, subjects
 from librarian.core.selection import import_graph
-from librarian.core.symbols import Symbol, extract
+from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
-from librarian.core.tree import InvalidPath
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
@@ -34,6 +34,16 @@ INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
+
+
+def _diff(
+    path: str, old: bytes | None, new: bytes | None
+) -> FrozenList[Change]:
+    match parse_path(path):
+        case RepoPath() as found:
+            return diff_source(found, old, new)
+        case _:
+            return FrozenList()
 
 
 @final
@@ -92,14 +102,14 @@ class Librarian:
         return self.graph
 
     def symbols(self, path: str) -> FrozenList[Symbol]:
-        match self.checkout.read(path):
-            case None:
+        match parse_path(path), self.checkout.read(path):
+            case RepoPath() as found, bytes() as data:
+                return FrozenList(extract(found, data).values())
+            case _:
                 return FrozenList()
-            case data:
-                return FrozenList(extract(path, data).values())
 
     def diff(self, path: str, revision: str = "HEAD") -> FrozenList[Change]:
-        return diff_source(
+        return _diff(
             path,
             self.checkout.read_revision(path, revision),
             self.checkout.read(path),
@@ -115,13 +125,13 @@ class Librarian:
     def renew(self, agent: str) -> int:
         return self.leases.renew(agent)
 
-    def release(self, agent: str, symbols: Sequence[str] = ()) -> int:
+    def release(self, agent: str, symbols: Sequence[SymbolId] = ()) -> int:
         return self.leases.release(agent, symbols)
 
     def held(self, agent: str | None) -> FrozenList[Lease]:
         return self.leases.leases_for(agent) if agent else self.leases.active()
 
-    def who_owns(self, symbol: str) -> FrozenList[Lease]:
+    def who_owns(self, symbol: SymbolId) -> FrozenList[Lease]:
         return self.leases.who_owns(symbol)
 
     def notices(
@@ -130,25 +140,25 @@ class Librarian:
         return self.leases.notices(agent, mark_seen=mark_seen)
 
     def dependents(
-        self, symbol: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         return self._current().edges_to(symbol, kinds)
 
     def dependencies(
-        self, symbol: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         return self._current().edges_from(symbol, kinds)
 
     def impact(
-        self, symbols: Sequence[str], depth: int | None = None
+        self, symbols: Sequence[SymbolId], depth: int | None = None
     ) -> Impact:
         graph = self._current()
         reach = graph.impact(symbols, depth)
         return Impact(reach, affected_tests(graph.kinds((*symbols, *reach))))
 
     def reads_to_claim(
-        self, agent: str, symbols: Sequence[str]
-    ) -> FrozenList[str]:
+        self, agent: str, symbols: Sequence[SymbolId]
+    ) -> FrozenList[SymbolId]:
         graph = self._current()
         uses = FrozenList(
             edge
@@ -183,7 +193,7 @@ class Librarian:
                 return None
             case proposed:
                 return self._check(
-                    request.agent, diff_source(path, current, proposed)
+                    request.agent, _diff(path, current, proposed)
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -197,7 +207,7 @@ class Librarian:
         return FrozenList(
             change
             for path in paths
-            for change in diff_source(
+            for change in _diff(
                 path,
                 self.checkout.read_revision(path),
                 self.checkout.read_staged(path),
@@ -267,7 +277,7 @@ class Librarian:
         return FrozenList(
             change
             for path in graphed(checkout.changed_paths(base))
-            for change in diff_source(
+            for change in _diff(
                 path,
                 checkout.read_revision(path, base),
                 checkout.read_revision(path),

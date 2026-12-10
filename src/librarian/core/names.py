@@ -5,12 +5,13 @@ from librarian.core.grouping import group
 from librarian.core.languages import LanguageSpec, parse, spec_for, text
 from librarian.core.symbols import (
     TOPLEVEL,
+    SymbolId,
     declarations,
     extract,
     innermost,
     start_of,
-    symbol_id,
 )
+lazy from librarian.core.tree import RepoPath
 
 
 def _calls(root: Node, spec: LanguageSpec) -> FrozenList[Node]:
@@ -47,13 +48,13 @@ def callee_name(call: Node, spec: LanguageSpec) -> str | None:
 
 
 def references(
-    path: str, source: bytes
-) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
-    spec = spec_for(path)
+    path: RepoPath, source: bytes
+) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]:
+    spec = spec_for(str(path))
     if spec is None:
         return FrozenOrderedDict()
     symbols = declarations(FrozenList(extract(path, source).values()))
-    toplevel = symbol_id(path, TOPLEVEL)
+    toplevel = SymbolId(path, TOPLEVEL)
     return group(
         FrozenList(
             (owner.id if owner else toplevel, name)

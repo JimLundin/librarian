@@ -15,14 +15,22 @@ from librarian.core.diff import Change, ChangeKind
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.leases import ClaimResult, Conflict, Lease, Mode, Request
 from librarian.core.notices import contract_changes, messages, subjects
+from librarian.core.symbols import SymbolId
+from tests.support import repo_path, symbol
 
-F: Final = "a.py::f"
-G: Final = "a.py::g"
-SCOPE: Final = "a.py::"
+F: Final = symbol("a.py::f")
+G: Final = symbol("a.py::g")
+SCOPE: Final = symbol("a.py::")
+B: Final = repo_path("b.py")
+U: Final = symbol("b.py::u")
+V: Final = symbol("b.py::v")
+W: Final = symbol("b.py::w")
+Y: Final = symbol("b.py::y")
+Z: Final = symbol("b.py::z")
 HELD: Final = Conflict(F, Mode.BODY, "other", Mode.BODY, "fix")
 
 
-def lease(agent: str, symbol_id: str) -> Lease:
+def lease(agent: str, symbol_id: SymbolId) -> Lease:
     return Lease(1, agent, symbol_id, Mode.READ, "", None, 0.0)
 
 
@@ -102,24 +110,24 @@ def test_only_signature_and_removal_are_contract_changes() -> None:
 
 def test_subjects_are_the_symbol_then_its_users_in_order() -> None:
     uses = FrozenList((
-        Edge("b.py::z", F, EdgeKind.CALL, "b.py"),
-        Edge("b.py::y", F, EdgeKind.TYPE, "b.py"),
+        Edge(Z, F, EdgeKind.CALL, B),
+        Edge(Y, F, EdgeKind.TYPE, B),
     ))
     change = Change(F, ChangeKind.SIGNATURE, SCOPE)
-    assert subjects(change, uses) == FrozenList((F, "b.py::y", "b.py::z"))
+    assert subjects(change, uses) == FrozenList((F, Y, Z))
 
 
 def test_holders_of_the_symbol_and_its_users_get_one_message_each() -> None:
     uses = FrozenList((
-        Edge("b.py::u", F, EdgeKind.TYPE, "b.py"),
-        Edge("b.py::u", F, EdgeKind.CALL, "b.py"),
-        Edge("b.py::v", F, EdgeKind.CALL, "b.py"),
-        Edge("b.py::w", F, EdgeKind.CALL, "b.py"),
+        Edge(U, F, EdgeKind.TYPE, B),
+        Edge(U, F, EdgeKind.CALL, B),
+        Edge(V, F, EdgeKind.CALL, B),
+        Edge(W, F, EdgeKind.CALL, B),
     ))
     holders = FrozenOrderedDict({
         F: FrozenList((lease("x", F), lease("me", F))),
-        "b.py::u": FrozenList((lease("x", "b.py::u"),)),
-        "b.py::v": FrozenList((lease("y", "b.py::v"),)),
+        U: FrozenList((lease("x", U),)),
+        V: FrozenList((lease("y", V),)),
     })
     change = Change(F, ChangeKind.SIGNATURE, SCOPE)
     sent = messages("me", change, uses, holders)

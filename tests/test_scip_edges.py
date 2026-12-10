@@ -6,6 +6,7 @@ from ordered.types import FrozenList
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.scip import decode_index, index_meta, scip_edges
 from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
+from tests.support import repo_path, symbol
 
 SOURCE: Final = b"import os\n\n\ndef f(x):\n    return ff(x)\n\n\ndef ff(y):\n    return y\n\n\nclass C:\n    def m(self):\n        return f(1)\n"
 BASE_SOURCE: Final = b"def base():\n    return 0\n"
@@ -40,6 +41,10 @@ def document(path: str, *occurrences: bytes, infos: bytes = b"") -> bytes:
     )
 
 
+def _edge(src: str, dst: str, kind: EdgeKind, path: str) -> Edge:
+    return Edge(symbol(src), symbol(dst), kind, repo_path(path))
+
+
 def edges(data: bytes, sources: Mapping[str, bytes]) -> FrozenList[Edge]:
     return scip_edges(decode_index(data), index_meta("abc", (), sources))
 
@@ -68,14 +73,14 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
         )
     )
     assert edges(data, {"a.py": SOURCE}) == FrozenList((
-        Edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py"),
-        Edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py"),
-        Edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
-        Edge("a.py::C.m", "a.py::C", EdgeKind.TYPE, "a.py"),
-        Edge("a.py::C.m", "a.py::<toplevel>", EdgeKind.MEMBER, "a.py"),
-        Edge("a.py::<toplevel>", "a.py::C", EdgeKind.IMPORT, "a.py"),
-        Edge("a.py::C.m", "a.py::ff", EdgeKind.IMPORT, "a.py"),
-        Edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
+        _edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py"),
+        _edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py"),
+        _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
+        _edge("a.py::C.m", "a.py::C", EdgeKind.TYPE, "a.py"),
+        _edge("a.py::C.m", "a.py::<toplevel>", EdgeKind.MEMBER, "a.py"),
+        _edge("a.py::<toplevel>", "a.py::C", EdgeKind.IMPORT, "a.py"),
+        _edge("a.py::C.m", "a.py::ff", EdgeKind.IMPORT, "a.py"),
+        _edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
     ))
 
 
@@ -88,7 +93,7 @@ def test_an_empty_range_definition_is_an_import_of_the_module() -> None:
         )
     )
     assert edges(data, {"a.py": SOURCE}) == FrozenList((
-        Edge("a.py::f", "a.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
+        _edge("a.py::f", "a.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
     ))
 
 
@@ -99,7 +104,7 @@ def test_a_reference_to_a_module_is_an_import_off_the_import_lines() -> None:
         document("a.py", occurrence(module, (4, 11, 13))),
     )
     assert edges(data, {"a.py": SOURCE, "b.py": BASE_SOURCE}) == FrozenList((
-        Edge("a.py::f", "b.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
+        _edge("a.py::f", "b.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
     ))
 
 
@@ -157,7 +162,7 @@ def test_declared_implementations_link_defined_symbols() -> None:
     )
     sources = {"b.py": BASE_SOURCE, "c.py": SOURCE}
     assert edges(data, sources) == FrozenList((
-        Edge("c.py::C.m", "b.py::base", EdgeKind.IMPLEMENTS, "c.py"),
+        _edge("c.py::C.m", "b.py::base", EdgeKind.IMPLEMENTS, "c.py"),
     ))
 
 
@@ -195,7 +200,7 @@ def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:
         )
     )
     assert edges(data, {"lib.rs": RUST}) == FrozenList((
-        Edge(
+        _edge(
             "lib.rs::Item as Priced.price",
             "lib.rs::Priced.price",
             EdgeKind.IMPLEMENTS,

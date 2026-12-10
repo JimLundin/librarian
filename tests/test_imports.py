@@ -2,8 +2,10 @@ from typing import Final
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.graph import FileImport, file_imports
+from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import ImportedPath, importable, imported_paths
+from librarian.core.selection import FileImport
+from tests.support import repo_path, symbol
 
 FILES: Final = (
     "pkg/src/pkg/__init__.py",
@@ -98,19 +100,20 @@ def test_a_file_without_a_grammar_imports_nothing() -> None:
 
 
 def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
+    a, c, d = repo_path("a.py"), repo_path("c.py"), repo_path("d.py")
+    run = symbol("b.py::run")
     names = (
-        FileImport("a.py", "a.py::own"),
-        FileImport("a.py", "b.py::run"),
-        FileImport("a.py", "c.py::run"),
-        FileImport("d.py", "b.py::run"),
+        SymbolImport(a, symbol("a.py::own")),
+        SymbolImport(a, run),
+        SymbolImport(a, symbol("c.py::run")),
+        SymbolImport(d, run),
     )
-    scip = (FileImport("c.py", "b.py::run"),)
+    scip = (SymbolImport(c, run),)
     reach = FrozenOrderedDict({"a.py": FrozenOrderedSet(("b.py",))})
     assert file_imports(scip, names, reach) == FrozenList((
-        FileImport("a.py", "a.py::own"),
+        FileImport("a.py", "a.py"),
         FileImport("a.py", "b.py"),
-        FileImport("a.py", "b.py::run"),
-        FileImport("c.py", "b.py::run"),
+        FileImport("c.py", "b.py"),
     ))
 
 

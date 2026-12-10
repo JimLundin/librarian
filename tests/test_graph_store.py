@@ -5,19 +5,24 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.graph import FileImport
 from librarian.core.scip import NO_CONTENTS
-from tests.support import BILLING, make_repo, stage, synced
+from tests.support import BILLING, make_repo, repo_path, stage, symbol, synced
 
-AMOUNT: Final = "billing.py::Invoice.amount"
-TOTAL: Final = "billing.py::total"
-TEST: Final = "tests/test_billing.py::test_amount"
+AMOUNT: Final = symbol("billing.py::Invoice.amount")
+TOTAL: Final = symbol("billing.py::total")
+TEST: Final = symbol("tests/test_billing.py::test_amount")
+CALLER_TOPLEVEL: Final = symbol("caller.py::<toplevel>")
+IMPORTS: Final = Edge(
+    CALLER_TOPLEVEL, TOTAL, EdgeKind.IMPORT, repo_path("caller.py")
+)
 
 
 def test_name_uses_point_at_the_symbol_asked_about(repo: Path) -> None:
     graph = synced(make_repo(repo, with_index=False)).graph
     assert graph.edges_to(TOTAL) == FrozenList((
-        Edge(AMOUNT, TOTAL, EdgeKind.CALL, "billing.py", Evidence.NAME),
+        Edge(
+            AMOUNT, TOTAL, EdgeKind.CALL, repo_path("billing.py"), Evidence.NAME
+        ),
     ))
 
 
@@ -25,9 +30,8 @@ def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     repo: Path,
 ) -> None:
     graph = synced(make_repo(repo)).graph
-    imports = Edge("caller.py::<toplevel>", TOTAL, EdgeKind.IMPORT, "caller.py")
-    assert graph.edges_from("caller.py::<toplevel>") == FrozenList((imports,))
-    assert not graph.edges_from("caller.py::<toplevel>", (EdgeKind.CALL,))
+    assert graph.edges_from(CALLER_TOPLEVEL) == FrozenList((IMPORTS,))
+    assert not graph.edges_from(CALLER_TOPLEVEL, (EdgeKind.CALL,))
 
 
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
@@ -36,7 +40,11 @@ def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     graph = synced(make_repo(repo)).graph
     assert graph.edges_from(TEST, (EdgeKind.CALL,)) == FrozenList((
         Edge(
-            TEST, AMOUNT, EdgeKind.CALL, "tests/test_billing.py", Evidence.NAME
+            TEST,
+            AMOUNT,
+            EdgeKind.CALL,
+            repo_path("tests/test_billing.py"),
+            Evidence.NAME,
         ),
     ))
 
@@ -66,11 +74,11 @@ def test_a_touched_file_is_fresh_after_the_next_store(repo: Path) -> None:
 
 def test_loading_an_index_replaces_the_one_before(repo: Path) -> None:
     graph = synced(make_repo(repo)).graph
-    assert FileImport("caller.py", TOTAL) in graph.file_imports()
+    assert IMPORTS in graph.edges_from(CALLER_TOPLEVEL)
     graph.load_index("empty", NO_CONTENTS)
     assert graph.index_stamp() == "empty"
-    assert FileImport("caller.py", TOTAL) not in graph.file_imports()
-    assert not graph.is_exact("caller.py::report")
+    assert IMPORTS not in graph.edges_from(CALLER_TOPLEVEL)
+    assert not graph.is_exact(symbol("caller.py::report"))
 
 
 def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
@@ -85,10 +93,14 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     )
     stage(repo)
     graph = synced(repo).graph
-    test = "tests/test_invoice.py::test_invoice"
-    fixture = "tests/conftest.py::invoice"
+    test = symbol("tests/test_invoice.py::test_invoice")
+    fixture = symbol("tests/conftest.py::invoice")
     use = Edge(
-        test, fixture, EdgeKind.CALL, "tests/test_invoice.py", Evidence.FIXTURE
+        test,
+        fixture,
+        EdgeKind.CALL,
+        repo_path("tests/test_invoice.py"),
+        Evidence.FIXTURE,
     )
     assert graph.edges_from(test) == FrozenList((use,))
     assert graph.edges_to(fixture) == FrozenList((use,))

@@ -8,13 +8,14 @@ from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind
 from librarian.core.grouping import group
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.leases import Lease
+lazy from librarian.core.symbols import SymbolId
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Message:
     agent: str
-    symbol_id: str
+    symbol_id: SymbolId
     text: str
 
 
@@ -24,7 +25,7 @@ def contract_changes(changes: Sequence[Change]) -> FrozenList[Change]:
     )
 
 
-def _how(uses: Sequence[Edge]) -> FrozenOrderedDict[str, str]:
+def _how(uses: Sequence[Edge]) -> FrozenOrderedDict[SymbolId, str]:
     phrases = group(FrozenList((edge.src, edge.kind.phrase) for edge in uses))
     return FrozenOrderedDict(
         (src, ", ".join(sorted(found)))
@@ -32,11 +33,11 @@ def _how(uses: Sequence[Edge]) -> FrozenOrderedDict[str, str]:
     )
 
 
-def subjects(change: Change, uses: Sequence[Edge]) -> FrozenList[str]:
+def subjects(change: Change, uses: Sequence[Edge]) -> FrozenList[SymbolId]:
     return FrozenList((change.symbol_id, *_how(uses)))
 
 
-def _detail(sid: str, how: Mapping[str, str]) -> str:
+def _detail(sid: SymbolId, how: Mapping[SymbolId, str]) -> str:
     phrase = how.get(sid)
     return f"{sid} ({phrase})" if phrase is not None else f"{sid} (you hold it)"
 
@@ -45,7 +46,7 @@ def messages(
     author: str,
     change: Change,
     uses: Sequence[Edge],
-    holders: Mapping[str, Sequence[Lease]],
+    holders: Mapping[SymbolId, Sequence[Lease]],
 ) -> FrozenList[Message]:
     how = _how(uses)
     recipients = group(

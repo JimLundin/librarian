@@ -23,20 +23,30 @@ from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact, NamedTarget
 from librarian.core.symbols import SymbolKind
 from librarian.core.views import Hop, edge_views
-from tests.support import BILLING, commit, librarian_at, make_repo, stage
+from tests.support import (
+    BILLING,
+    commit,
+    librarian_at,
+    make_repo,
+    repo_path,
+    stage,
+    symbol,
+    symbols,
+)
 
 MAP_DATA: Final = TypeAdapter(MapData)
-TOTAL: Final = NamedTarget("a/b.py::total", SymbolKind.FUNCTION)
-TEST: Final = NamedTarget("tests/t.py::test_total", SymbolKind.FUNCTION)
-CALL: Final = Edge(TEST.id, TOTAL.id, EdgeKind.CALL, "tests/t.py")
-NAMED: Final = Edge(TOTAL.id, TEST.id, EdgeKind.REF, "a/b.py", Evidence.NAME)
-STRAY: Final = Edge(TOTAL.id, "c.py::gone", EdgeKind.CALL, "a/b.py")
-SELF: Final = Edge(TOTAL.id, TOTAL.id, EdgeKind.CALL, "a/b.py")
+SOURCE: Final = repo_path("a/b.py")
+TOTAL: Final = NamedTarget(symbol("a/b.py::total"), SymbolKind.FUNCTION)
+TEST: Final = NamedTarget(symbol("tests/t.py::test_total"), SymbolKind.FUNCTION)
+CALL: Final = Edge(TEST.id, TOTAL.id, EdgeKind.CALL, repo_path("tests/t.py"))
+NAMED: Final = Edge(TOTAL.id, TEST.id, EdgeKind.REF, SOURCE, Evidence.NAME)
+STRAY: Final = Edge(TOTAL.id, symbol("c.py::gone"), EdgeKind.CALL, SOURCE)
+SELF: Final = Edge(TOTAL.id, TOTAL.id, EdgeKind.CALL, SOURCE)
 CHANGED: Final = CodeMap(
     "main",
     FrozenList((TOTAL, TEST)),
     FrozenList((CALL, CALL, NAMED, STRAY, SELF)),
-    FrozenList((Change(TOTAL.id, ChangeKind.SIGNATURE, "a/b.py::"),)),
+    FrozenList((Change(TOTAL.id, ChangeKind.SIGNATURE, symbol("a/b.py::")),)),
     Impact(FrozenOrderedDict({TEST.id: 1}), FrozenList((TEST.id,))),
 )
 PLAIN: Final = CodeMap(
@@ -73,14 +83,14 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
         groups=groups(("a/b.py", "tests/t.py")),
         symbols=FrozenList((
             MapSymbol(
-                id=TOTAL.id,
+                id="a/b.py::total",
                 name="total",
                 file="a/b.py",
                 kind="function",
                 test=False,
             ),
             MapSymbol(
-                id=TEST.id,
+                id="tests/t.py::test_total",
                 name="test_total",
                 file="tests/t.py",
                 kind="function",
@@ -88,9 +98,11 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
             ),
         )),
         edges=edge_views((CALL, NAMED)),
-        changes=FrozenList((MapChange(symbol=TOTAL.id, kind="signature"),)),
-        dependents=FrozenList((Hop(symbol=TEST.id, hops=1),)),
-        tests=FrozenList((TEST.id,)),
+        changes=FrozenList((
+            MapChange(symbol="a/b.py::total", kind="signature"),
+        )),
+        dependents=FrozenList((Hop(symbol="tests/t.py::test_total", hops=1),)),
+        tests=FrozenList(("tests/t.py::test_total",)),
     )
 
 
@@ -147,12 +159,12 @@ def test_the_map_marks_committed_changes_and_their_tests(repo: Path) -> None:
             (change.symbol_id, change.kind) for change in codemap.changes
         ),
         codemap.impact.tests,
-        "billing.py::Invoice.amount" in codemap.impact.reach,
-        FrozenOrderedSet(symbol.id for symbol in codemap.symbols)
-        >= FrozenOrderedSet(("billing.py::total", "caller.py::report")),
+        symbol("billing.py::Invoice.amount") in codemap.impact.reach,
+        FrozenOrderedSet(target.id for target in codemap.symbols)
+        >= FrozenOrderedSet(symbols("billing.py::total", "caller.py::report")),
     ) == (
-        FrozenList((("billing.py::total", ChangeKind.SIGNATURE),)),
-        FrozenList(("tests/test_billing.py::test_amount",)),
+        FrozenList(((symbol("billing.py::total"), ChangeKind.SIGNATURE),)),
+        symbols("tests/test_billing.py::test_amount"),
         True,
         True,
     )

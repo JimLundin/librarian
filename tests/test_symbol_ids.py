@@ -1,0 +1,96 @@
+from typing import Final
+lazy from collections.abc import Sequence
+
+import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
+from ordered.types import FrozenList
+from pydantic import TypeAdapter
+
+from librarian.core.symbols import (
+    MODULE,
+    IdFault,
+    InvalidSymbolId,
+    Name,
+    QualName,
+    SymbolId,
+    WireId,
+    parse_symbol_id,
+)
+from librarian.core.tree import InvalidPath, RepoPath, Segment
+from tests.support import repo_path, symbol
+
+SURROGATES: Final = ("Cs",)
+SEGMENTS: Final = st.text(
+    st.characters(exclude_characters="/:", exclude_categories=SURROGATES),
+    min_size=1,
+).filter(lambda text: text not in {".", ".."})
+NAMES: Final = st.text(
+    st.one_of(
+        st.just(":"),
+        st.characters(exclude_characters=".", exclude_categories=SURROGATES),
+    ),
+    min_size=1,
+)
+IDS: Final = TypeAdapter(WireId)
+
+
+def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
+    return SymbolId(
+        RepoPath(FrozenList(Segment(segment) for segment in segments)),
+        QualName(FrozenList(Name(name) for name in names)),
+    )
+
+
+@given(st.lists(SEGMENTS, min_size=1), st.lists(NAMES))
+@example(["src", "billing.py"], ["Invoice", "amount"])
+@example(["lib.rs"], ["impl X for [a::B]", "len"])
+@example(["a.py"], [":b"])
+@example(["a.py"], [])
+def test_a_symbol_id_prints_and_parses_back(
+    segments: Sequence[str], names: Sequence[str]
+) -> None:
+    found = _id(segments, names)
+    assert parse_symbol_id(str(found)) == found
+    assert IDS.validate_json(IDS.dump_json(found)) == found
+
+
+def test_a_symbol_id_prints_as_path_and_dotted_qualname() -> None:
+    found = symbol("src/billing.py::Invoice.amount")
+    assert found.path == repo_path("src/billing.py")
+    assert found.qualname.parts == FrozenList((Name("Invoice"), Name("amount")))
+    assert found.name == Name("amount")
+    assert str(found) == "src/billing.py::Invoice.amount"
+
+
+def test_a_module_id_has_no_qualname() -> None:
+    found = symbol("billing.py::")
+    assert found.qualname == MODULE
+    assert found.name == Name("")
+
+
+def test_an_id_encloses_its_members_only() -> None:
+    outer = symbol("a.py::Invoice")
+    assert outer.encloses(symbol("a.py::Invoice.amount"))
+    assert not outer.encloses(outer)
+    assert not outer.encloses(symbol("a.py::InvoiceLine"))
+    assert not outer.encloses(symbol("b.py::Invoice.amount"))
+    assert not symbol("a.py::").encloses(outer)
+
+
+@pytest.mark.parametrize(
+    ("text", "fault"),
+    [
+        ("billing.py", IdFault.SEPARATOR),
+        ("billing.py::Invoice..amount", IdFault.NAME),
+        ("billing.py::Invoice.", IdFault.NAME),
+    ],
+)
+def test_a_malformed_id_names_its_fault(text: str, fault: IdFault) -> None:
+    assert parse_symbol_id(text) == InvalidSymbolId(text, fault)
+
+
+def test_an_id_with_a_bad_path_names_the_path() -> None:
+    found = parse_symbol_id("../billing.py::total")
+    assert isinstance(found, InvalidSymbolId)
+    assert isinstance(found.fault, InvalidPath)

@@ -13,6 +13,7 @@ from librarian.core.languages import (
     spec_for,
     text,
 )
+from tests.support import repo_path, symbol
 
 
 def test_each_edge_kind_reads_as_a_phrase() -> None:
@@ -40,10 +41,11 @@ def test_every_kind_but_import_is_a_contract() -> None:
 
 
 def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
-    late = Edge("b", "x", EdgeKind.CALL, "b.py")
-    typed = Edge("a", "y", EdgeKind.TYPE, "a.py")
-    called = Edge("a", "y", EdgeKind.CALL, "a.py")
-    imported = Edge("a", "x", EdgeKind.IMPORT, "a.py")
+    a, b = repo_path("a.py"), repo_path("b.py")
+    late = Edge(symbol("b.py::b"), symbol("b.py::x"), EdgeKind.CALL, b)
+    typed = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.TYPE, a)
+    called = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.CALL, a)
+    imported = Edge(symbol("a.py::a"), symbol("b.py::x"), EdgeKind.IMPORT, a)
     edges = (late, typed, called, imported)
     assert of_kinds(edges, None) == FrozenList((imported, called, typed, late))
     assert of_kinds(edges, (EdgeKind.CALL,)) == FrozenList((called, late))

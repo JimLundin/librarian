@@ -3,10 +3,11 @@ from typing import Final
 
 from librarian.core.leases import Mode, Request, compatible, covered
 from librarian.core.notices import Message
-from tests.support import FakeClock, requests
+from tests.support import FakeClock, requests, symbol, symbols
 lazy from librarian.shell.infrastructure.leases import LeaseStore
 
-S: Final = "billing.py::total"
+S: Final = symbol("billing.py::total")
+SCOPE: Final = symbol("billing.py::")
 
 
 def test_matrix_is_symmetric() -> None:
@@ -28,17 +29,16 @@ def test_signature_conflicts_with_readers(store: LeaseStore) -> None:
 
 
 def test_add_is_compatible_with_everything(store: LeaseStore) -> None:
-    scope = "billing.py::"
-    assert store.claim("a", requests(Mode.SIGNATURE, scope)).ok
-    assert store.claim("b", requests(Mode.ADD, scope)).ok
+    assert store.claim("a", requests(Mode.SIGNATURE, SCOPE)).ok
+    assert store.claim("b", requests(Mode.ADD, SCOPE)).ok
 
 
 def test_claim_is_all_or_nothing(store: LeaseStore) -> None:
-    assert store.claim("a", requests(Mode.BODY, "x::f")).ok
-    result = store.claim("b", requests(Mode.BODY, "x::g", "x::f"))
+    assert store.claim("a", requests(Mode.BODY, *symbols("x::f"))).ok
+    result = store.claim("b", requests(Mode.BODY, *symbols("x::g", "x::f")))
     assert not result.ok
     assert not result.granted
-    assert not store.who_owns("x::g")
+    assert not store.who_owns(symbol("x::g"))
 
 
 def test_stronger_lease_covers_weaker(store: LeaseStore) -> None:
@@ -67,12 +67,14 @@ def test_an_expired_lease_is_gone_once_seen_late(
 
 def test_cap(store: LeaseStore) -> None:
     capped = replace(store, max_per_agent=2)
-    assert not capped.claim("a", requests(Mode.BODY, "x::1", "x::2", "x::3")).ok
+    assert not capped.claim(
+        "a", requests(Mode.BODY, *symbols("x::1", "x::2", "x::3"))
+    ).ok
 
 
 def test_release(store: LeaseStore) -> None:
-    _ = store.claim("a", requests(Mode.BODY, "x::1", "x::2"))
-    assert store.release("a", ("x::1",)) == 1
+    _ = store.claim("a", requests(Mode.BODY, *symbols("x::1", "x::2")))
+    assert store.release("a", symbols("x::1")) == 1
     assert store.release("a") == 1
     assert not store.active()
 

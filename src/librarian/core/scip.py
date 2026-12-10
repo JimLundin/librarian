@@ -2,7 +2,7 @@ import hashlib
 import re
 from dataclasses import dataclass
 from enum import IntEnum
-from itertools import chain, starmap
+from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
@@ -18,22 +18,24 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Receiver,
-    Span,
     implicit_calls,
 )
+from librarian.core.keys import Digest
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
     TOPLEVEL,
     Position,
+    Span,
     Symbol,
+    SymbolId,
     SymbolKind,
+    WireId,
     declarations,
     extract,
     import_lines,
     innermost,
-    path_of,
-    symbol_id,
 )
+from librarian.core.tree import RepoPath, WirePath, parse_path
 lazy from librarian.core.wire import Listed
 
 DEFINITION: Final = 0x1
@@ -138,7 +140,7 @@ class Document:
 @final
 @dataclass(frozen=True, slots=True)
 class Snapshot:
-    path: str
+    path: WirePath
     hash: str
     symbols: Listed[Symbol]
     imports: Listed[int]
@@ -153,23 +155,31 @@ class IndexMeta:
     commands: Listed[str]
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
-        return FrozenOrderedDict((snap.path, snap) for snap in self.files)
+        return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class SymbolHashes:
-    id: str
-    header_hash: str
-    body_hash: str
+    id: WireId
+    signature: Digest
+    body: Digest
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Target:
-    id: str
+    id: SymbolId
     kind: SymbolKind
     own: bool
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Container:
+    path: RepoPath
+    symbols: FrozenList[Symbol]
+    snapshot: Snapshot
 
 
 def _varint(buf: bytes, start: int) -> tuple[int, int]:
@@ -344,7 +354,7 @@ def content_hash(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-def snapshot(path: str, source: bytes) -> Snapshot:
+def snapshot(path: RepoPath, source: bytes) -> Snapshot:
     return Snapshot(
         path,
         content_hash(source),
@@ -367,14 +377,18 @@ def index_meta(
 ) -> IndexMeta:
     return IndexMeta(
         commit,
-        FrozenList(starmap(snapshot, sources.items())),
+        FrozenList(
+            snapshot(path, source)
+            for text, source in sources.items()
+            if isinstance(path := parse_path(text), RepoPath)
+        ),
         FrozenList(commands),
     )
 
 
 def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
     return FrozenList(
-        SymbolHashes(symbol.id, symbol.header_hash, symbol.body_hash)
+        SymbolHashes(symbol.id, symbol.signature, symbol.body)
         for symbol in symbols
     )
 
@@ -387,29 +401,32 @@ def indexed_hashes(meta: IndexMeta) -> FrozenList[SymbolHashes]:
 
 def exact_symbols(
     symbols: Sequence[SymbolHashes], indexed: Sequence[SymbolHashes]
-) -> FrozenList[str]:
+) -> FrozenList[SymbolId]:
     known = FrozenOrderedSet(indexed)
     return FrozenList(symbol.id for symbol in symbols if symbol in known)
 
 
 def _containers(
     documents: Sequence[Document], snapshots: Mapping[str, Snapshot]
-) -> FrozenOrderedDict[str, FrozenList[Symbol]]:
+) -> FrozenOrderedDict[str, Container]:
     return FrozenOrderedDict(
-        (doc.relative_path, declarations(snap.symbols))
+        (
+            doc.relative_path,
+            Container(snap.path, declarations(snap.symbols), snap),
+        )
         for doc in documents
         if spec_for(doc.relative_path) is not None
         and (snap := snapshots.get(doc.relative_path)) is not None
     )
 
 
-def _definition_target(
-    path: str, found: Occurrence, containers: Sequence[Symbol]
-) -> Target:
+def _definition_target(container: Container, found: Occurrence) -> Target:
     empty = found.start == found.end
-    owner = None if empty else innermost(containers, found.start)
+    owner = None if empty else innermost(container.symbols, found.start)
     if owner is None:
-        return Target(symbol_id(path, TOPLEVEL), SymbolKind.TOPLEVEL, empty)
+        return Target(
+            SymbolId(container.path, TOPLEVEL), SymbolKind.TOPLEVEL, empty
+        )
     return Target(owner.id, owner.kind, owner.name_at == found.start)
 
 
@@ -422,12 +439,12 @@ def _is_named_definition(found: Occurrence) -> bool:
 
 
 def _defined(
-    documents: Sequence[Document], containers: Mapping[str, FrozenList[Symbol]]
+    documents: Sequence[Document], containers: Mapping[str, Container]
 ) -> FrozenOrderedDict[str, Target]:
     return FrozenOrderedDict(
-        (found.symbol, _definition_target(doc.relative_path, found, symbols))
+        (found.symbol, _definition_target(container, found))
         for doc in documents
-        if (symbols := containers.get(doc.relative_path)) is not None
+        if (container := containers.get(doc.relative_path)) is not None
         for found in doc.occurrences
         if _is_named_definition(found)
     )
@@ -472,7 +489,7 @@ def _implementation_edges(
             implementer.id,
             implemented.id,
             EdgeKind.IMPLEMENTS,
-            path_of(implementer.id),
+            implementer.id.path,
         )
         for implementer, implemented in pairs
     )
@@ -490,24 +507,21 @@ def _reference_kind(
 
 def _reference_edges(
     documents: Sequence[Document],
-    containers: Mapping[str, FrozenList[Symbol]],
+    containers: Mapping[str, Container],
     defined: Mapping[str, Target],
-    snapshots: Mapping[str, Snapshot],
 ) -> FrozenList[Edge]:
     return FrozenList(
         Edge(
-            owner.id if owner else symbol_id(doc.relative_path, TOPLEVEL),
+            _owner(container, found.start),
             target.id,
-            _reference_kind(found, target, snap.imports),
-            doc.relative_path,
+            _reference_kind(found, target, container.snapshot.imports),
+            container.path,
         )
         for doc in documents
-        if (symbols := containers.get(doc.relative_path)) is not None
-        and (snap := snapshots.get(doc.relative_path)) is not None
+        if (container := containers.get(doc.relative_path)) is not None
         for found in doc.occurrences
         if not found.is_definition
         and (target := defined.get(found.symbol)) is not None
-        for owner in (innermost(symbols, found.start),)
     )
 
 
@@ -679,44 +693,45 @@ def implemented(
 
 def _implicit_edges(
     documents: Sequence[Document],
-    containers: Mapping[str, FrozenList[Symbol]],
+    containers: Mapping[str, Container],
     defined: Mapping[str, Target],
-    snapshots: Mapping[str, Snapshot],
 ) -> FrozenList[Edge]:
     classes = _classes(documents, defined)
     return FrozenList(
         chain.from_iterable(
-            _document_implicit_edges(doc, symbols, snap, classes)
+            _document_implicit_edges(doc, container, classes)
             for doc in documents
-            if (symbols := containers.get(doc.relative_path)) is not None
-            and (snap := snapshots.get(doc.relative_path)) is not None
+            if (container := containers.get(doc.relative_path)) is not None
         )
     )
 
 
 def _document_implicit_edges(
-    doc: Document, symbols: Sequence[Symbol], snap: Snapshot, classes: Classes
+    doc: Document, container: Container, classes: Classes
 ) -> FrozenList[Edge]:
     sites = _sites(doc)
     return FrozenList(
         Edge(
-            _owner(doc.relative_path, symbols, call.at),
+            _owner(container, call.at),
             target.id,
             kind_for_target(target.kind),
-            doc.relative_path,
+            container.path,
         )
-        for call in snap.implicit
+        for call in container.snapshot.implicit
         for target in implemented(call, sites, classes)
     )
 
 
-def _owner(path: str, symbols: Sequence[Symbol], at: Position) -> str:
-    owner = innermost(symbols, at)
-    return owner.id if owner is not None else symbol_id(path, TOPLEVEL)
+def _owner(container: Container, at: Position) -> SymbolId:
+    match innermost(container.symbols, at):
+        case Symbol() as owner:
+            return owner.id
+        case _:
+            return SymbolId(container.path, TOPLEVEL)
 
 
 def _kept(edge: Edge) -> bool:
-    return edge.src != edge.dst and not edge.dst.startswith(edge.src + ".")
+    return edge.src != edge.dst and not edge.src.encloses(edge.dst)
 
 
 @final
@@ -734,13 +749,12 @@ NO_CONTENTS: Final = IndexContents(
 def scip_edges(
     documents: Sequence[Document], meta: IndexMeta
 ) -> FrozenList[Edge]:
-    snapshots = meta.snapshots()
-    containers = _containers(documents, snapshots)
+    containers = _containers(documents, meta.snapshots())
     defined = _defined(documents, containers)
     edges = chain(
         _implementation_edges(_declared_implementations(documents, defined)),
         _implementation_edges(_rust_implementations(defined)),
-        _reference_edges(documents, containers, defined, snapshots),
-        _implicit_edges(documents, containers, defined, snapshots),
+        _reference_edges(documents, containers, defined),
+        _implicit_edges(documents, containers, defined),
     )
     return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))

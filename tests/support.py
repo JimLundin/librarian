@@ -8,6 +8,7 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
+from librarian.core.symbols import SymbolId, parse_symbol_id
 from librarian.core.tree import Directory, File, RepoPath, parse_path
 from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
@@ -108,15 +109,29 @@ def entry[K, V](mapping: Mapping[K, V], key: K) -> V:
     return value
 
 
-def requests(mode: Mode, *symbol_ids: str) -> FrozenList[Request]:
+def symbol(text: str) -> SymbolId:
+    parsed = parse_symbol_id(text)
+    assert isinstance(parsed, SymbolId)
+    return parsed
+
+
+def symbols(*texts: str) -> FrozenList[SymbolId]:
+    return FrozenList(map(symbol, texts))
+
+
+def requests(mode: Mode, *symbol_ids: SymbolId) -> FrozenList[Request]:
     return FrozenList(Request(sid, mode) for sid in symbol_ids)
 
 
-def dependents(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
+def dependents(
+    found: Librarian, symbol_id: SymbolId
+) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.src for edge in found.dependents(symbol_id))
 
 
-def dependencies(found: Librarian, symbol_id: str) -> FrozenOrderedSet[str]:
+def dependencies(
+    found: Librarian, symbol_id: SymbolId
+) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(edge.dst for edge in found.dependencies(symbol_id))
 
 

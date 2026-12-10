@@ -5,8 +5,9 @@ lazy from pathlib import Path
 import pytest
 from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.symbols import SymbolId
 from librarian.shell.application import Librarian
-from tests.support import python_package
+from tests.support import python_package, symbol
 
 MODULE: Final = "src/pkg/__init__.py"
 SOURCE: Final = """\
@@ -92,8 +93,8 @@ def measure(p: Plain) -> int:
 FILES: Final = FrozenOrderedDict[str, str](((MODULE, SOURCE),))
 
 
-def _sid(qualname: str) -> str:
-    return f"{MODULE}::{qualname}"
+def _sid(qualname: str) -> SymbolId:
+    return symbol(f"{MODULE}::{qualname}")
 
 
 @pytest.fixture(scope="module")
@@ -107,7 +108,7 @@ def indexed(tmp_path_factory: pytest.TempPathFactory) -> Librarian:
     return found
 
 
-def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[str]:
+def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
         edge.dst for edge in found.graph.edges_from(_sid(qualname))
     )

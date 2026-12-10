@@ -7,7 +7,8 @@ from tree_sitter import Node
 
 from librarian.core.languages import PYTHON, parse, spec_for, text
 from librarian.core.names import callee
-from librarian.core.symbols import Position, end_of, start_of
+from librarian.core.symbols import Position, Span, end_of, start_of
+lazy from librarian.core.tree import RepoPath
 
 SPREAD_ARGUMENTS: Final = FrozenOrderedSet((
     "keyword_argument",
@@ -54,13 +55,6 @@ FORMAT_CONVERSIONS: Final = FrozenOrderedDict({
     "!a": Rendering.REPR,
 })
 SELF_DOCUMENTING: Final = "="
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Span:
-    start: Position
-    end: Position
 
 
 @final
@@ -185,8 +179,8 @@ def _site(node: Node) -> FrozenList[ImplicitCall]:
             return FrozenList()
 
 
-def implicit_calls(path: str, source: bytes) -> FrozenList[ImplicitCall]:
-    if spec_for(path) is not PYTHON:
+def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
+    if spec_for(str(path)) is not PYTHON:
         return FrozenList()
     return FrozenList(
         call

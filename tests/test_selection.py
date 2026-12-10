@@ -6,9 +6,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.graph import FileImport
 from librarian.core.selection import (
     Exactly,
+    FileImport,
     ImportedBy,
     ImportGraph,
     Imports,
@@ -52,14 +52,14 @@ TRACKED: Final = FrozenList((
     "tests/test_other.py",
 ))
 IMPORTS: Final = FrozenList((
-    FileImport("src/a.py", "src/b.py::f"),
-    FileImport("src/b.py", "src/c.py::g"),
-    FileImport("src/c.py", "lib/d.py::h"),
-    FileImport("lib/d.py", "src/e.py::k"),
-    FileImport("tests/test_a.py", "src/a.py::run"),
-    FileImport("tests/helpers.py", "src/b.py::f"),
-    FileImport("tests/test_helpers.py", "tests/helpers.py::make"),
-    FileImport("tests/test_other.py", "lib/d.py::h"),
+    FileImport("src/a.py", "src/b.py"),
+    FileImport("src/b.py", "src/c.py"),
+    FileImport("src/c.py", "lib/d.py"),
+    FileImport("lib/d.py", "src/e.py"),
+    FileImport("tests/test_a.py", "src/a.py"),
+    FileImport("tests/helpers.py", "src/b.py"),
+    FileImport("tests/test_helpers.py", "tests/helpers.py"),
+    FileImport("tests/test_other.py", "lib/d.py"),
 ))
 TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
 GRAPH: Final = import_graph(IMPORTS, TREE)
@@ -153,8 +153,8 @@ def test_minus_drops_the_files_of_without() -> None:
 def test_an_import_cycle_ends_the_walk() -> None:
     graph = import_graph(
         (
-            FileImport("src/a.py", "src/b.py::f"),
-            FileImport("src/b.py", "src/a.py::<toplevel>"),
+            FileImport("src/a.py", "src/b.py"),
+            FileImport("src/b.py", "src/a.py"),
         ),
         TREE,
     )
@@ -164,11 +164,11 @@ def test_an_import_cycle_ends_the_walk() -> None:
 
 
 def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
-    kept = FileImport("src/a.py", "src/b.py::f")
+    kept = FileImport("src/a.py", "src/b.py")
     assert import_graph(
         (
-            FileImport("src/a.py", "../outside.py::f"),
-            FileImport("src//b.py", "src/c.py::g"),
+            FileImport("src/a.py", "../outside.py"),
+            FileImport("src//b.py", "src/c.py"),
             kept,
         ),
         TREE,
@@ -343,7 +343,7 @@ def test_only_python_modules_bring_package_inits() -> None:
 
 def test_an_import_links_the_imported_module_and_its_packages() -> None:
     graph = import_graph(
-        (FileImport("tests/t.py", "src/pkg/sub/mod.py::run"),), PACKAGE_TREE
+        (FileImport("tests/t.py", "src/pkg/sub/mod.py"),), PACKAGE_TREE
     )
     assert _selected(
         Imports(
@@ -364,7 +364,7 @@ def test_an_import_links_the_imported_module_and_its_packages() -> None:
 
 def test_a_package_init_does_not_import_itself() -> None:
     graph = import_graph(
-        (FileImport("src/pkg/sub/__init__.py", "src/pkg/sub/mod.py::run"),),
+        (FileImport("src/pkg/sub/__init__.py", "src/pkg/sub/mod.py"),),
         PACKAGE_TREE,
     )
     assert FrozenList(
@@ -465,7 +465,7 @@ def test_a_source_file_imports_no_conftest() -> None:
 
 def test_a_test_reaches_what_its_conftest_imports() -> None:
     graph = import_graph(
-        (FileImport("tests/conftest.py", "src/m.py::make"),), CONFTEST_TREE
+        (FileImport("tests/conftest.py", "src/m.py"),), CONFTEST_TREE
     )
     assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in select(
         OfRole(

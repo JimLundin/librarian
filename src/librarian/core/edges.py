@@ -5,7 +5,8 @@ lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.symbols import SymbolKind
+from librarian.core.symbols import SymbolKind, WireId
+from librarian.core.tree import WirePath
 
 
 class EdgeKind(StrEnum):
@@ -56,10 +57,10 @@ TARGET_KINDS: Final = FrozenOrderedDict[SymbolKind | None, EdgeKind]({
 @final
 @dataclass(frozen=True, slots=True)
 class Edge:
-    src: str
-    dst: str
+    src: WireId
+    dst: WireId
     kind: EdgeKind
-    path: str
+    path: WirePath
     evidence: Evidence = Evidence.SCIP
 
 

@@ -21,6 +21,7 @@ from tests.support import (
     init,
     python_package,
     stage,
+    symbol,
     tracked_file,
     write_file,
 )
@@ -83,8 +84,10 @@ def test_python_index_links_imports_between_workspace_packages(
     assert found is not None
     _ = found.build_index()
     _ = found.refresh()
-    imports = found.graph.edges_to(f"{ALPHA_INIT}::total", (EdgeKind.IMPORT,))
-    assert f"{BETA_INIT}::<toplevel>" in FrozenOrderedSet(
+    imports = found.graph.edges_to(
+        symbol(f"{ALPHA_INIT}::total"), (EdgeKind.IMPORT,)
+    )
+    assert symbol(f"{BETA_INIT}::<toplevel>") in FrozenOrderedSet(
         edge.src for edge in imports
     )
 

@@ -30,7 +30,14 @@ from librarian.shell.interfaces.mcp import (
     Tools,
     build_server,
 )
-from tests.support import BILLING, librarian_at, make_repo, requests, stage
+from tests.support import (
+    BILLING,
+    librarian_at,
+    make_repo,
+    requests,
+    stage,
+    symbol,
+)
 
 TOTAL: Final = "billing.py::total"
 VAT: Final = "billing.py::Invoice.vat"
@@ -98,7 +105,7 @@ def test_explicit_agent_overrides_the_default(repo: Path) -> None:
 
 def test_notices_are_read_for_the_named_agent(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
-    _ = found.claim("b", requests(Mode.BODY, AMOUNT), "")
+    _ = found.claim("b", requests(Mode.BODY, symbol(AMOUNT)), "")
     _ = (repo / "billing.py").write_text(
         BILLING.replace("def total(items):", "def total(items, discount=0):"),
         encoding="utf-8",

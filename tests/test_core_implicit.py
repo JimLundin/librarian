@@ -9,7 +9,6 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Rendering,
-    Span,
     implicit_calls,
 )
 from librarian.core.scip import (
@@ -19,7 +18,8 @@ from librarian.core.scip import (
     implemented,
     qualified_class,
 )
-from librarian.core.symbols import Position, SymbolKind
+from librarian.core.symbols import Position, Span, SymbolId, SymbolKind
+from tests.support import repo_path, symbol, symbols
 
 
 def span(line: int, start: int, end: int) -> Span:
@@ -29,13 +29,13 @@ def span(line: int, start: int, end: int) -> Span:
 def conversions(source: bytes) -> FrozenList[ImplicitCall]:
     return FrozenList(
         call
-        for call in implicit_calls("a.py", source)
+        for call in implicit_calls(repo_path("a.py"), source)
         if isinstance(call, Conversion)
     )
 
 
 def test_a_call_is_a_construction_at_its_callee_name() -> None:
-    assert implicit_calls("a.py", b"C(1)\nm.D(2)\n") == FrozenList((
+    assert implicit_calls(repo_path("a.py"), b"C(1)\nm.D(2)\n") == FrozenList((
         Construction(span(1, 0, 1)),
         Construction(span(2, 2, 3)),
     ))
@@ -68,7 +68,9 @@ def test_an_interpolation_converts_by_its_conversion() -> None:
 
 
 def test_only_python_records_implicit_calls() -> None:
-    assert implicit_calls("a.rs", b"fn f() { C(1); }\n") == FrozenList()
+    assert (
+        implicit_calls(repo_path("a.rs"), b"fn f() { C(1); }\n") == FrozenList()
+    )
 
 
 PACKAGE: Final = "scip-python python pkg 0.1.0 "
@@ -80,7 +82,7 @@ LOCAL: Final = span(9, 12, 15)
 
 
 def target(name: str, kind: SymbolKind = SymbolKind.FUNCTION) -> Target:
-    return Target(f"a.py::{name}", kind, own=True)
+    return Target(symbol(f"a.py::{name}"), kind, own=True)
 
 
 CLASSES: Final = Classes(
@@ -104,15 +106,14 @@ def sites(callee: str, local: str = "") -> Sites:
     )
 
 
-def ids(call: ImplicitCall, found: Sites) -> FrozenList[str]:
+def ids(call: ImplicitCall, found: Sites) -> FrozenList[SymbolId]:
     return FrozenList(each.id for each in implemented(call, found, CLASSES))
 
 
 def test_a_construction_uses_init_and_post_init_through_the_bases() -> None:
-    assert ids(Construction(CALLEE), sites(CHILD)) == FrozenList((
-        "a.py::Base.__init__",
-        "a.py::Child.__post_init__",
-    ))
+    assert ids(Construction(CALLEE), sites(CHILD)) == symbols(
+        "a.py::Base.__init__", "a.py::Child.__post_init__"
+    )
 
 
 def test_a_call_of_a_function_constructs_nothing() -> None:
@@ -121,14 +122,14 @@ def test_a_call_of_a_function_constructs_nothing() -> None:
 
 def test_str_falls_back_to_repr_on_the_receivers_type() -> None:
     call = Conversion(Rendering.STR, Named(LOCAL))
-    assert ids(call, sites(FUNCTION, "src.pkg.Child")) == FrozenList((
-        "a.py::Base.__repr__",
-    ))
+    assert ids(call, sites(FUNCTION, "src.pkg.Child")) == symbols(
+        "a.py::Base.__repr__"
+    )
 
 
 def test_a_constructed_receiver_has_the_constructed_type() -> None:
     call = Conversion(Rendering.REPR, Construction(CALLEE))
-    assert ids(call, sites(BASE)) == FrozenList(("a.py::Base.__repr__",))
+    assert ids(call, sites(BASE)) == symbols("a.py::Base.__repr__")
 
 
 @pytest.mark.parametrize("local", ["", "builtins.str", "Child"])

@@ -17,9 +17,9 @@ from librarian.core.edges import (
 )
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
 from librarian.core.graph import (
-    FileImport,
     NamedTarget,
     NameUse,
+    SymbolImport,
     edges_from_names,
     edges_to,
     file_imports,
@@ -34,7 +34,8 @@ from librarian.core.scip import (
     indexed_hashes,
     symbol_hashes,
 )
-from librarian.core.symbols import DECLARATIONS, SymbolKind, simple_name
+from librarian.core.selection import FileImport
+from librarian.core.symbols import DECLARATIONS, SymbolId, SymbolKind
 from librarian.core.sync import (
     StoredFile,
     SyncReport,
@@ -44,7 +45,13 @@ from librarian.core.sync import (
     to_read,
     touched,
 )
-from librarian.core.tree import InvalidPath, file_tree, parse_paths
+from librarian.core.tree import (
+    InvalidPath,
+    RepoPath,
+    file_tree,
+    parse_path,
+    parse_paths,
+)
 from librarian.core.wire import Listed
 from librarian.shell.infrastructure.shared.database import (
     connect,
@@ -155,8 +162,8 @@ class Exactness:
 
 type EdgeRows = Listed[Edge]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
-type FileImportRows = Listed[FileImport]
-FILE_IMPORTS: Final = TypeAdapter[FileImportRows](FileImportRows)
+type SymbolImportRows = Listed[SymbolImport]
+SYMBOL_IMPORTS: Final = TypeAdapter[SymbolImportRows](SymbolImportRows)
 type ImportedPathRows = Listed[ImportedPath]
 IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
 type FixtureRows = Listed[Fixture]
@@ -179,6 +186,10 @@ EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
 
 def _paths(paths: Iterable[str]) -> str:
     return json.dumps(list(paths))
+
+
+def _ids(symbol_ids: Iterable[SymbolId]) -> str:
+    return _paths(str(symbol_id) for symbol_id in symbol_ids)
 
 
 def _meta(db: sqlite3.Connection, key: str) -> str | None:
@@ -238,16 +249,16 @@ def _forget(db: sqlite3.Connection, paths: Sequence[str]) -> None:
 def _mark_exact(
     db: sqlite3.Connection, symbols: Sequence[SymbolHashes]
 ) -> None:
-    ids = _paths(symbol.id for symbol in symbols)
+    ids = _ids(symbol.id for symbol in symbols)
     indexed = fetch(
         db,
         HASHES,
-        "SELECT id, header_hash, body_hash FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
+        "SELECT id, header_hash AS signature, body_hash AS body FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
         (ids,),
     )
     _ = db.execute(
         "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
-        (_paths(exact_symbols(symbols, indexed)), ids),
+        (_ids(exact_symbols(symbols, indexed)), ids),
     )
 
 
@@ -259,26 +270,30 @@ def _update_stats(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
 
 
 def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
-    found = FrozenList((file, parsed(file.path, file.data)) for file in files)
+    found = FrozenList(
+        (path, parsed(path, file.data))
+        for file in files
+        if isinstance(path := parse_path(file.path), RepoPath)
+    )
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_symbols VALUES (?, ?, ?, ?, ?, ?, 0)",
         (
             (
-                symbol.id,
-                file.path,
+                str(symbol.id),
+                str(path),
                 symbol.name,
                 symbol.kind.value,
-                symbol.header_hash,
-                symbol.body_hash,
+                symbol.signature,
+                symbol.body,
             )
-            for file, contents in found
+            for path, contents in found
             for symbol in contents.symbols
         ),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_names VALUES (?, ?, ?)",
         (
-            (row.src, row.name, row.path)
+            (str(row.src), row.name, str(row.path))
             for _, contents in found
             for row in contents.names
         ),
@@ -294,16 +309,16 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "INSERT OR REPLACE INTO graph_fixtures VALUES (?, ?, ?)",
         (
-            (fixture.id, fixture.name, file.path)
-            for file, contents in found
+            (str(fixture.id), fixture.name, str(path))
+            for path, contents in found
             for fixture in contents.fixtures
         ),
     )
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?)",
         (
-            (request.requester, request.name, file.path)
-            for file, contents in found
+            (str(request.requester), request.name, str(path))
+            for path, contents in found
             for request in contents.requests
         ),
     )
@@ -353,7 +368,10 @@ def _link_fixtures(db: sqlite3.Connection) -> None:
     _ = db.execute("DELETE FROM graph_fixture_edges")
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_fixture_edges VALUES (?, ?, ?)",
-        ((edge.src, edge.dst, edge.path) for edge in _fixture_edges(db)),
+        (
+            (str(edge.src), str(edge.dst), str(edge.path))
+            for edge in _fixture_edges(db)
+        ),
     )
 
 
@@ -382,14 +400,19 @@ class GraphStore:
             _ = db.executemany(
                 "INSERT OR IGNORE INTO graph_edges VALUES (?, ?, ?, ?)",
                 (
-                    (edge.src, edge.dst, edge.kind.value, edge.path)
+                    (
+                        str(edge.src),
+                        str(edge.dst),
+                        edge.kind.value,
+                        str(edge.path),
+                    )
                     for edge in contents.edges
                 ),
             )
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_indexed VALUES (?, ?, ?)",
                 (
-                    (hashes.id, hashes.header_hash, hashes.body_hash)
+                    (str(hashes.id), hashes.signature, hashes.body)
                     for hashes in indexed_hashes(contents.meta)
                 ),
             )
@@ -402,7 +425,7 @@ class GraphStore:
                 fetch(
                     db,
                     HASHES,
-                    "SELECT id, header_hash, body_hash FROM graph_symbols",
+                    "SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
                 ),
             )
 
@@ -426,25 +449,25 @@ class GraphStore:
                 _link_fixtures(db)
             return SyncReport(len(present), len(fresh), len(gone))
 
-    def is_exact(self, symbol_id: str) -> bool:
+    def is_exact(self, symbol_id: SymbolId) -> bool:
         with connect(self.path) as db:
             found = one(
                 db,
                 EXACTNESS,
                 "SELECT COALESCE(MAX(exact), 0) AS exact FROM graph_symbols WHERE id = ?",
-                (symbol_id,),
+                (str(symbol_id),),
             )
         return found.exact
 
     def kinds(
-        self, symbol_ids: Sequence[str]
-    ) -> FrozenOrderedDict[str, SymbolKind]:
+        self, symbol_ids: Sequence[SymbolId]
+    ) -> FrozenOrderedDict[SymbolId, SymbolKind]:
         with connect(self.path) as db:
             found = fetch(
                 db,
                 TARGETS,
                 "SELECT id, kind FROM graph_symbols WHERE id IN (SELECT value FROM json_each(?))",
-                (_paths(symbol_ids),),
+                (_ids(symbol_ids),),
             )
         return FrozenOrderedDict((target.id, target.kind) for target in found)
 
@@ -457,24 +480,24 @@ class GraphStore:
                 (SymbolKind.FILE.value,),
             )
 
-    def kind_of(self, symbol_id: str) -> SymbolKind | None:
+    def kind_of(self, symbol_id: SymbolId) -> SymbolKind | None:
         return self.kinds((symbol_id,)).get(symbol_id)
 
     def edges_to(
-        self, symbol_id: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
             scip = fetch(
                 db,
                 EDGES,
                 "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE e.dst = ? AND s.exact = 1",
-                (symbol_id,),
+                (str(symbol_id),),
             )
             names = fetch(
                 db,
                 NAME_USES,
                 "SELECT n.src, n.path FROM graph_names n JOIN graph_symbols s ON s.id = n.src WHERE n.name = ? AND s.exact = 0",
-                (simple_name(symbol_id),),
+                (symbol_id.name,),
             )
         return edges_to(
             symbol_id,
@@ -484,35 +507,35 @@ class GraphStore:
             kinds,
         )
 
-    def _fixture_uses(self, sql: str, symbol_id: str) -> FrozenList[Edge]:
+    def _fixture_uses(self, sql: str, symbol_id: SymbolId) -> FrozenList[Edge]:
         with connect(self.path) as db:
             return fetch(
                 db,
                 EDGES,
                 sql,
-                (EdgeKind.CALL.value, Evidence.FIXTURE.value, symbol_id),
+                (EdgeKind.CALL.value, Evidence.FIXTURE.value, str(symbol_id)),
             )
 
-    def _scip_from(self, symbol_id: str) -> FrozenList[Edge]:
+    def _scip_from(self, symbol_id: SymbolId) -> FrozenList[Edge]:
         with connect(self.path) as db:
             return fetch(
                 db,
                 EDGES,
                 "SELECT src, dst, kind, path FROM graph_edges WHERE src = ?",
-                (symbol_id,),
+                (str(symbol_id),),
             )
 
-    def _named_targets(self, symbol_id: str) -> FrozenList[NamedTarget]:
+    def _named_targets(self, symbol_id: SymbolId) -> FrozenList[NamedTarget]:
         with connect(self.path) as db:
             return fetch(
                 db,
                 TARGETS,
                 "SELECT s.id, s.kind FROM graph_names n JOIN graph_symbols s ON s.name = n.name WHERE n.src = ? AND s.kind IN (SELECT value FROM json_each(?))",
-                (symbol_id, _paths(kind.value for kind in DECLARATIONS)),
+                (str(symbol_id), _paths(kind.value for kind in DECLARATIONS)),
             )
 
     def edges_from(
-        self, symbol_id: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         found = (
             self._scip_from(symbol_id)
@@ -529,13 +552,13 @@ class GraphStore:
         with connect(self.path) as db:
             scip = fetch(
                 db,
-                FILE_IMPORTS,
+                SYMBOL_IMPORTS,
                 "SELECT path, dst AS target FROM graph_edges WHERE kind = ?",
                 (EdgeKind.IMPORT.value,),
             )
             names = fetch(
                 db,
-                FILE_IMPORTS,
+                SYMBOL_IMPORTS,
                 "SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
                 (_paths(kind.value for kind in DECLARATIONS),),
             )
@@ -549,10 +572,10 @@ class GraphStore:
 
     def impact(
         self,
-        symbol_ids: Sequence[str],
+        symbol_ids: Sequence[SymbolId],
         depth: int | None = None,
         kinds: Sequence[EdgeKind] | None = CONTRACT_KINDS,
-    ) -> FrozenOrderedDict[str, int]:
+    ) -> FrozenOrderedDict[SymbolId, int]:
         walk = start_walk(symbol_ids, depth)
         while walk.frontier:
             walk = step(

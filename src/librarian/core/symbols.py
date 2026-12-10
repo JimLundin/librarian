@@ -1,18 +1,23 @@
-import hashlib
 from dataclasses import dataclass
 from enum import StrEnum, auto
+from hashlib import sha256
 from itertools import chain
-from typing import Final, final
+from typing import Annotated, Final, NewType, final, override
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from pydantic import PlainSerializer, PlainValidator
 from tree_sitter import Node
 
+from librarian.core.keys import Digest
 from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
 
-MODULE: Final = ""
-TOPLEVEL: Final = "<toplevel>"
-WHOLE_FILE: Final = "*"
+Name = NewType("Name", str)
+
+ID_SEPARATOR: Final = "::"
+QUALIFIER: Final = "."
+NO_NAME: Final = Name("")
 RUST_TYPE_WRAPPERS: Final = FrozenOrderedSet((
     "generic_type",
     "scoped_type_identifier",
@@ -28,11 +33,82 @@ class SymbolKind(StrEnum):
     FILE = auto()
 
 
+class IdFault(StrEnum):
+    SEPARATOR = auto()
+    NAME = auto()
+
+
 DECLARATIONS: Final = FrozenOrderedSet((
     SymbolKind.FUNCTION,
     SymbolKind.CLASS,
     SymbolKind.CONTRACT,
 ))
+
+
+@final
+@dataclass(frozen=True, slots=True, order=True)
+class QualName:
+    parts: FrozenList[Name]
+
+    @override
+    def __str__(self) -> str:
+        return QUALIFIER.join(self.parts)
+
+    @property
+    def name(self) -> Name:
+        return next(reversed(self.parts), NO_NAME)
+
+    def child(self, name: Name) -> QualName:
+        return QualName(FrozenList((*self.parts, name)))
+
+    def encloses(self, inner: QualName) -> bool:
+        return (
+            bool(self.parts)
+            and inner.parts != self.parts
+            and inner.parts[: len(self.parts)] == self.parts
+        )
+
+
+MODULE: Final = QualName(FrozenList())
+TOPLEVEL: Final = QualName(FrozenList((Name("<toplevel>"),)))
+WHOLE_FILE: Final = QualName(FrozenList((Name("*"),)))
+
+
+@final
+@dataclass(frozen=True, slots=True, order=True)
+class SymbolId:
+    path: RepoPath
+    qualname: QualName
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.path}{ID_SEPARATOR}{self.qualname}"
+
+    @property
+    def name(self) -> Name:
+        return self.qualname.name
+
+    def encloses(self, inner: SymbolId) -> bool:
+        return self.path == inner.path and self.qualname.encloses(
+            inner.qualname
+        )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class InvalidSymbolId:
+    text: str
+    fault: IdFault | InvalidPath
+
+    @override
+    def __str__(self) -> str:
+        return f"{self.text!r} is not a symbol id ({self.fault})"
+
+
+@final
+class InvalidSymbolIdError(ValueError):
+    def __init__(self, invalid: InvalidSymbolId) -> None:
+        super().__init__(str(invalid))
 
 
 @final
@@ -44,49 +120,59 @@ class Position:
 
 @final
 @dataclass(frozen=True, slots=True)
-class Symbol:
-    id: str
-    path: str
-    qualname: str
-    kind: SymbolKind
-    parent: str
+class Span:
     start: Position
     end: Position
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Symbol:
+    id: WireId
+    kind: SymbolKind
+    parent: WireId | None
+    span: Span
     name_at: Position | None
-    header_hash: str
-    body_hash: str
+    signature: Digest
+    body: Digest
 
     def contains(self, position: Position) -> bool:
-        return self.start <= position <= self.end
+        return self.span.start <= position <= self.span.end
 
     @property
-    def name(self) -> str:
-        _, _, name = self.qualname.rpartition(".")
-        return name
+    def name(self) -> Name:
+        return self.id.name
+
+    @property
+    def scope(self) -> SymbolId:
+        match self.parent:
+            case SymbolId() as parent:
+                return parent
+            case _:
+                return module_id(self.id.path)
 
     @property
     def size(self) -> Position:
-        return Position(
-            self.end.line - self.start.line, self.end.column - self.start.column
-        )
+        start, end = self.span.start, self.span.end
+        return Position(end.line - start.line, end.column - start.column)
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Scope:
-    path: str
-    prefix: str
-    parent: str
+    path: RepoPath
+    prefix: QualName
+    parent: SymbolId | None
 
-    def qualify(self, name: str) -> str:
-        return f"{self.prefix}.{name}" if self.prefix else name
+    def qualify(self, name: Name) -> QualName:
+        return self.prefix.child(name)
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Declaration:
-    name: str
-    child_prefix: str
+    name: Name
+    child_prefix: Name
     kind: SymbolKind
     node: Node
     body: Node | None
@@ -107,23 +193,51 @@ class Found:
     loose: FrozenList[bytes]
 
 
-def symbol_id(path: str, qualname: str) -> str:
-    return f"{path}::{qualname}"
+def module_id(path: RepoPath) -> SymbolId:
+    return SymbolId(path, MODULE)
 
 
-def module_id(path: str) -> str:
-    return symbol_id(path, MODULE)
+def parse_qualname(text: str) -> QualName | IdFault:
+    if not text:
+        return MODULE
+    parts = text.split(QUALIFIER)
+    if not all(parts):
+        return IdFault.NAME
+    return QualName(FrozenList(Name(part) for part in parts))
 
 
-def path_of(sid: str) -> str:
-    path, _, _ = sid.partition("::")
-    return path
+def _qualified(
+    text: str, path: RepoPath, qualname: QualName | IdFault
+) -> SymbolId | InvalidSymbolId:
+    match qualname:
+        case QualName():
+            return SymbolId(path, qualname)
+        case _:
+            return InvalidSymbolId(text, qualname)
 
 
-def simple_name(sid: str) -> str:
-    _, _, qualname = sid.partition("::")
-    _, _, name = qualname.rpartition(".")
-    return name
+def parse_symbol_id(text: str) -> SymbolId | InvalidSymbolId:
+    path, separator, qualname = text.partition(ID_SEPARATOR)
+    if not separator:
+        return InvalidSymbolId(text, IdFault.SEPARATOR)
+    match parse_path(path):
+        case InvalidPath() as invalid:
+            return InvalidSymbolId(text, invalid)
+        case found:
+            return _qualified(text, found, parse_qualname(qualname))
+
+
+def read_symbol_id(text: str) -> SymbolId:
+    match parse_symbol_id(text):
+        case SymbolId() as found:
+            return found
+        case invalid:
+            raise InvalidSymbolIdError(invalid)
+
+
+type WireId = Annotated[
+    SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
+]
 
 
 def start_of(node: Node) -> Position:
@@ -134,8 +248,8 @@ def end_of(node: Node) -> Position:
     return Position(node.end_point.row + 1, node.end_point.column)
 
 
-def _hash(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()[:16]
+def _hash(data: bytes) -> Digest:
+    return Digest(sha256(data).hexdigest()[:16])
 
 
 def _normalize(data: bytes) -> bytes:
@@ -146,49 +260,45 @@ def _bytes(source: bytes, node: Node) -> bytes:
     return source[node.start_byte : node.end_byte]
 
 
-def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[str, Symbol]:
+def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
     return FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
 
 
-def extract(path: str, source: bytes) -> FrozenOrderedDict[str, Symbol]:
-    spec = spec_for(path)
+def _whole(
+    path: RepoPath,
+    qualname: QualName,
+    kind: SymbolKind,
+    end: Position,
+    body: bytes,
+) -> Symbol:
+    return Symbol(
+        id=SymbolId(path, qualname),
+        kind=kind,
+        parent=None,
+        span=Span(Position(1, 0), end),
+        name_at=None,
+        signature=Digest(""),
+        body=_hash(body),
+    )
+
+
+def extract(
+    path: RepoPath, source: bytes
+) -> FrozenOrderedDict[SymbolId, Symbol]:
+    spec = spec_for(str(path))
     end = Position(source.count(b"\n") + 1, 0)
     if spec is None:
-        return keyed((_whole_file(path, source, end),))
+        return keyed((_whole(path, WHOLE_FILE, SymbolKind.FILE, end, source),))
     found = _scope(
-        Scope(path, "", module_id(path)),
+        Scope(path, MODULE, None),
         parse(spec, source).root_node.children,
         spec,
         source,
     )
-    toplevel = Symbol(
-        id=symbol_id(path, TOPLEVEL),
-        path=path,
-        qualname=TOPLEVEL,
-        kind=SymbolKind.TOPLEVEL,
-        parent=module_id(path),
-        start=Position(1, 0),
-        end=end,
-        name_at=None,
-        header_hash="",
-        body_hash=_hash(b"\n".join(found.loose)),
+    toplevel = _whole(
+        path, TOPLEVEL, SymbolKind.TOPLEVEL, end, b"\n".join(found.loose)
     )
     return keyed((*found.symbols, toplevel))
-
-
-def _whole_file(path: str, source: bytes, end: Position) -> Symbol:
-    return Symbol(
-        id=symbol_id(path, WHOLE_FILE),
-        path=path,
-        qualname=WHOLE_FILE,
-        kind=SymbolKind.FILE,
-        parent=module_id(path),
-        start=Position(1, 0),
-        end=end,
-        name_at=None,
-        header_hash="",
-        body_hash=_hash(source),
-    )
 
 
 def innermost(symbols: Sequence[Symbol], position: Position) -> Symbol | None:
@@ -205,8 +315,8 @@ def declarations(symbols: Sequence[Symbol]) -> FrozenList[Symbol]:
     )
 
 
-def import_lines(path: str, source: bytes) -> FrozenOrderedSet[int]:
-    spec = spec_for(path)
+def import_lines(path: RepoPath, source: bytes) -> FrozenOrderedSet[int]:
+    spec = spec_for(str(path))
     if spec is None:
         return FrozenOrderedSet()
     return FrozenOrderedSet(
@@ -278,8 +388,7 @@ def _declared(
     source: bytes,
 ) -> FrozenList[Symbol]:
     start, end = span or (declaration.node, declaration.node)
-    qualname = scope.qualify(declaration.name)
-    sid = symbol_id(scope.path, qualname)
+    sid = SymbolId(scope.path, scope.qualify(declaration.name))
     body = _body(
         Scope(scope.path, scope.qualify(declaration.child_prefix), sid),
         declaration,
@@ -290,15 +399,12 @@ def _declared(
     name_node = declaration.name_node
     symbol = Symbol(
         id=sid,
-        path=scope.path,
-        qualname=qualname,
         kind=declaration.kind,
         parent=scope.parent,
-        start=start_of(start),
-        end=end_of(end),
+        span=Span(start_of(start), end_of(end)),
         name_at=start_of(name_node) if name_node is not None else None,
-        header_hash=_hash(_normalize(header)),
-        body_hash=_hash(b"\n".join(body.loose)),
+        signature=_hash(_normalize(header)),
+        body=_hash(b"\n".join(body.loose)),
     )
     return FrozenList((*body.symbols, symbol))
 
@@ -370,8 +476,8 @@ def _named(
         return None
     name, child_prefix = names
     return Declaration(
-        name,
-        child_prefix,
+        Name(name),
+        Name(child_prefix),
         kind,
         definition,
         definition.child_by_field_name(spec.body_field),
@@ -431,7 +537,7 @@ def _bound_function(
         case Node() as value, Node() as name_node if (
             value.type in spec.fn_value_types
         ):
-            name = _bytes(source, name_node).decode()
+            name = Name(_bytes(source, name_node).decode())
             return Declaration(
                 name,
                 name,

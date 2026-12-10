@@ -7,6 +7,7 @@ from mcp.server.mcpserver import MCPServer
 from ordered.types import FrozenList
 
 from librarian.core.leases import Mode, Request, agent_name
+from librarian.core.symbols import read_symbol_id
 from librarian.core.views import (
     ClaimView,
     EdgeView,
@@ -81,7 +82,9 @@ class Tools:
         intent: str = "",
         agent: str | None = None,
     ) -> ClaimView:
-        requests = FrozenList(Request(item.symbol, item.mode) for item in items)
+        requests = FrozenList(
+            Request(read_symbol_id(item.symbol), item.mode) for item in items
+        )
         return claim_view(
             self.librarian.claim(self._who(agent), requests, intent)
         )
@@ -93,11 +96,13 @@ class Tools:
         self, symbols: Sequence[str] = (), agent: str | None = None
     ) -> Released:
         return Released(
-            released=self.librarian.release(self._who(agent), symbols)
+            released=self.librarian.release(
+                self._who(agent), FrozenList(map(read_symbol_id, symbols))
+            )
         )
 
     def who_owns(self, symbol: str) -> Listed[LeaseView]:
-        return lease_views(self.librarian.who_owns(symbol))
+        return lease_views(self.librarian.who_owns(read_symbol_id(symbol)))
 
     def my_leases(self, agent: str | None = None) -> Listed[LeaseView]:
         return lease_views(self.librarian.held(self._who(agent)))
@@ -114,18 +119,24 @@ class Tools:
     def dependents(
         self, symbol: str, kinds: Sequence[EdgeKind] | None = None
     ) -> Listed[EdgeView]:
-        return edge_views(self.librarian.dependents(symbol, kinds))
+        return edge_views(
+            self.librarian.dependents(read_symbol_id(symbol), kinds)
+        )
 
     def dependencies(
         self, symbol: str, kinds: Sequence[EdgeKind] | None = None
     ) -> Listed[EdgeView]:
-        return edge_views(self.librarian.dependencies(symbol, kinds))
+        return edge_views(
+            self.librarian.dependencies(read_symbol_id(symbol), kinds)
+        )
 
     def suggest_reads(
         self, symbols: Sequence[str], agent: str | None = None
     ) -> Listed[ReadSuggestion]:
         return read_suggestions(
-            self.librarian.reads_to_claim(self._who(agent), symbols)
+            self.librarian.reads_to_claim(
+                self._who(agent), FrozenList(map(read_symbol_id, symbols))
+            )
         )
 
     def impact(
@@ -136,7 +147,10 @@ class Tools:
         tests_only: bool = False,
     ) -> ImpactView:
         return impact_view(
-            self.librarian.impact(symbols, depth), tests_only=tests_only
+            self.librarian.impact(
+                FrozenList(map(read_symbol_id, symbols)), depth
+            ),
+            tests_only=tests_only,
         )
 
     def preview(self, path: str) -> Listed[str]:

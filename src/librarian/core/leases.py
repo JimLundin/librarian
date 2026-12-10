@@ -5,6 +5,8 @@ lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
+from librarian.core.symbols import SymbolId, WireId
+
 AGENT_ENV: Final = "LIBRARIAN_AGENT"
 DEFAULT_TTL: Final = 15 * 60
 DEFAULT_MAX_PER_AGENT: Final = 200
@@ -44,7 +46,7 @@ CONFLICTS: Final = FrozenOrderedSet((
 @final
 @dataclass(frozen=True, slots=True)
 class Request:
-    symbol_id: str
+    symbol_id: SymbolId
     mode: Mode
 
 
@@ -53,7 +55,7 @@ class Request:
 class Lease:
     id: int
     agent: str
-    symbol_id: str
+    symbol_id: WireId
     mode: Mode
     intent: str
     base_commit: str | None
@@ -63,7 +65,7 @@ class Lease:
 @final
 @dataclass(frozen=True, slots=True)
 class Conflict:
-    symbol_id: str
+    symbol_id: SymbolId
     requested: Mode
     holder: str
     held_mode: Mode
@@ -100,7 +102,7 @@ class ClaimResult:
 class Notice:
     id: int
     agent: str
-    symbol_id: str
+    symbol_id: WireId
     message: str
 
 

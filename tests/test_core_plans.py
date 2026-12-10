@@ -20,27 +20,28 @@ from librarian.core.keys import (
 )
 from librarian.core.leases import Lease, Mode, Request, plan_claim
 from librarian.core.selection import Under
-from librarian.core.symbols import Position, Symbol, SymbolKind
+from librarian.core.symbols import Position, Span, Symbol, SymbolId, SymbolKind
 from librarian.core.tree import ROOT, Directory
 from librarian.core.views import LeaseView, lease_views
-from tests.support import repo_path
+from tests.support import repo_path, symbol
 
-F: Final = "a.py::f"
-G: Final = "a.py::g"
+F: Final = symbol("a.py::f")
+G: Final = symbol("a.py::g")
+U: Final = symbol("b.py::u")
+OLD: Final = symbol("a.py::Old")
+GONE: Final = symbol("a.py::Gone")
+NEW: Final = symbol("a.py::New")
 
 
-def symbol(sid: str, parent: str, body: str) -> Symbol:
+def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Symbol:
     return Symbol(
         id=sid,
-        path="a.py",
-        qualname=sid.removeprefix("a.py::"),
         kind=SymbolKind.FUNCTION,
         parent=parent,
-        start=Position(1, 0),
-        end=Position(2, 0),
+        span=Span(Position(1, 0), Position(2, 0)),
         name_at=None,
-        header_hash="h",
-        body_hash=body,
+        signature=Digest("h"),
+        body=Digest(body),
     )
 
 
@@ -49,21 +50,21 @@ def lease(agent: str, mode: Mode) -> Lease:
 
 
 def test_changes_carry_the_parent_of_their_symbol() -> None:
-    old = FrozenOrderedDict({
-        F: symbol(F, "a.py::Old", "1"),
-        G: symbol(G, "a.py::Gone", "1"),
-    })
-    new = FrozenOrderedDict({F: symbol(F, "a.py::New", "2")})
+    old = FrozenOrderedDict({F: _symbol(F, OLD, "1"), G: _symbol(G, GONE, "1")})
+    new = FrozenOrderedDict({F: _symbol(F, NEW, "2")})
     assert diff_symbols(old, new) == FrozenList((
-        Change(F, ChangeKind.BODY, "a.py::New"),
-        Change(G, ChangeKind.REMOVED, "a.py::Gone"),
+        Change(F, ChangeKind.BODY, NEW),
+        Change(G, ChangeKind.REMOVED, GONE),
     ))
 
 
 def test_name_uses_point_at_the_symbol_from_their_path() -> None:
-    uses = FrozenList((NameUse("b.py::u", "b.py"), NameUse(F, "a.py")))
+    uses = FrozenList((
+        NameUse(U, repo_path("b.py")),
+        NameUse(F, repo_path("a.py")),
+    ))
     assert edges_to(F, (), uses, SymbolKind.FUNCTION, None) == FrozenList((
-        Edge("b.py::u", F, EdgeKind.CALL, "b.py", Evidence.NAME),
+        Edge(U, F, EdgeKind.CALL, repo_path("b.py"), Evidence.NAME),
     ))
 
 
@@ -96,7 +97,7 @@ def test_a_lease_view_keeps_its_base_commit() -> None:
         LeaseView(
             id=1,
             agent="a",
-            symbol=F,
+            symbol=str(F),
             mode="body",
             intent="",
             base_commit="abc",

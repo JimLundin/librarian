@@ -7,7 +7,6 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from ordered.types import OrderedSet
 
 from librarian.core.grouping import group
-from librarian.core.symbols import path_of
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -20,7 +19,6 @@ from librarian.core.tree import (
     language_of,
     parse_path,
 )
-lazy from librarian.core.graph import FileImport
 
 Suffix = NewType("Suffix", str)
 Prefix = NewType("Prefix", str)
@@ -120,6 +118,13 @@ type Selection = (
 
 
 @final
+@dataclass(frozen=True, slots=True, order=True)
+class FileImport:
+    path: str
+    target: str
+
+
+@final
 @dataclass(frozen=True, slots=True)
 class ImportGraph:
     imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
@@ -127,7 +132,7 @@ class ImportGraph:
 
 
 def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
-    match (parse_path(use.path), parse_path(path_of(use.target))):
+    match (parse_path(use.path), parse_path(use.target)):
         case (RepoPath() as path, RepoPath() as target):
             return path, target
         case _:

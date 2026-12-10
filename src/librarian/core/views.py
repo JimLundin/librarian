@@ -6,7 +6,7 @@ from ordered.types import FrozenList
 from librarian.core.edges import Edge, Evidence
 from librarian.core.graph import nearest_first
 from librarian.core.leases import ClaimResult, Lease, Mode
-from librarian.core.symbols import DECLARATIONS, Symbol
+from librarian.core.symbols import DECLARATIONS, Symbol, SymbolId
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.wire import Listed
 
@@ -69,7 +69,7 @@ def lease_views(leases: Sequence[Lease]) -> Listed[LeaseView]:
         LeaseView(
             id=lease.id,
             agent=lease.agent,
-            symbol=lease.symbol_id,
+            symbol=str(lease.symbol_id),
             mode=lease.mode.value,
             intent=lease.intent,
             base_commit=lease.base_commit,
@@ -91,9 +91,9 @@ def claim_view(result: ClaimResult) -> ClaimView:
 def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
     return FrozenList(
         SymbolView(
-            id=symbol.id,
+            id=str(symbol.id),
             kind=symbol.kind.value,
-            lines=(symbol.start.line, symbol.end.line),
+            lines=(symbol.span.start.line, symbol.span.end.line),
         )
         for symbol in symbols
         if symbol.kind in DECLARATIONS
@@ -103,8 +103,8 @@ def symbol_views(symbols: Sequence[Symbol]) -> Listed[SymbolView]:
 def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
     return FrozenList(
         EdgeView(
-            src=edge.src,
-            dst=edge.dst,
+            src=str(edge.src),
+            dst=str(edge.dst),
             kind=edge.kind.value,
             exact=edge.evidence is Evidence.SCIP,
         )
@@ -112,20 +112,21 @@ def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
     )
 
 
-def read_suggestions(symbols: Sequence[str]) -> Listed[ReadSuggestion]:
+def read_suggestions(symbols: Sequence[SymbolId]) -> Listed[ReadSuggestion]:
     return FrozenList(
-        ReadSuggestion(symbol=symbol, mode=Mode.READ.value)
+        ReadSuggestion(symbol=str(symbol), mode=Mode.READ.value)
         for symbol in symbols
     )
 
 
 def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
+    tests = FrozenList(str(test) for test in impact.tests)
     if tests_only:
-        return ImpactView(tests=impact.tests)
+        return ImpactView(tests=tests)
     return ImpactView(
         affected=FrozenList(
-            Hop(symbol=sid, hops=hops)
+            Hop(symbol=str(sid), hops=hops)
             for sid, hops in nearest_first(impact.reach)
         ),
-        tests=impact.tests,
+        tests=tests,
     )

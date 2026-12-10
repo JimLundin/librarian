@@ -16,11 +16,14 @@ from tests.support import (
     librarian_at,
     requests,
     stage,
+    symbol,
 )
 lazy from librarian.shell.application import Librarian
 lazy from librarian.shell.infrastructure.leases import LeaseStore
 
 P: Final = "billing.py"
+TOTAL: Final = symbol("billing.py::total")
+AMOUNT: Final = symbol("billing.py::Invoice.amount")
 SRC: Final = BILLING.encode()
 BODY_EDIT: Final = BILLING.replace("sum(i.price", "math.fsum(i.price").encode()
 SIG_EDIT: Final = BILLING.replace(
@@ -36,10 +39,9 @@ def test_free_symbol_is_auto_claimed(
     store: LeaseStore, librarian: Librarian
 ) -> None:
     assert edit(librarian, "a", P, SRC, BODY_EDIT).allowed
-    assert [
-        (lease.agent, lease.mode)
-        for lease in store.who_owns("billing.py::total")
-    ] == [("a", Mode.BODY)]
+    assert [(lease.agent, lease.mode) for lease in store.who_owns(TOTAL)] == [
+        ("a", Mode.BODY)
+    ]
 
 
 def test_held_symbol_blocks_other_agent(librarian: Librarian) -> None:
@@ -65,10 +67,8 @@ def test_same_new_name_conflicts(librarian: Librarian) -> None:
 
 def test_contract_change_notifies_dependent_holders(repo: Path) -> None:
     found = librarian_at(repo)
-    assert "billing.py::Invoice.amount" in dependents(
-        found, "billing.py::total"
-    )
-    _ = found.claim("b", requests(Mode.BODY, "billing.py::Invoice.amount"), "")
+    assert AMOUNT in dependents(found, TOTAL)
+    _ = found.claim("b", requests(Mode.BODY, AMOUNT), "")
     _ = (repo / P).write_bytes(SIG_EDIT)
     stage(repo, P)
     assert found.gate("a", notify=True).allowed
@@ -114,9 +114,7 @@ def test_gate_checks_staged_changes(repo: Path) -> None:
     _ = (repo / P).write_bytes(SIG_EDIT)
     stage(repo, P)
     found = librarian_at(repo)
-    _ = found.claim(
-        "reader", requests(Mode.READ, "billing.py::total"), "uses total()"
-    )
+    _ = found.claim("reader", requests(Mode.READ, TOTAL), "uses total()")
     decision = found.gate("a", notify=True)
     assert not decision.allowed
     assert "reader holds read" in decision.message

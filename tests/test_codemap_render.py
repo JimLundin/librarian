@@ -1,4 +1,5 @@
 from typing import Final
+lazy from collections.abc import Sequence
 
 from hypothesis import given
 from hypothesis import strategies as st
@@ -20,9 +21,11 @@ from librarian.core.codemap import (
 )
 from librarian.core.diff import Change, ChangeKind
 from librarian.core.graph import Impact, NamedTarget
-from librarian.core.symbols import SymbolKind
+from librarian.core.symbols import Name, QualName, SymbolId, SymbolKind
+from tests.support import repo_path, symbol
 
-TOTAL: Final = NamedTarget("a/b.py::total", SymbolKind.FUNCTION)
+TOTAL: Final = NamedTarget(symbol("a/b.py::total"), SymbolKind.FUNCTION)
+MODULE: Final = symbol("a/b.py::")
 NO_IMPACT: Final = Impact(FrozenOrderedDict(), FrozenList())
 
 
@@ -87,24 +90,27 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
 
 @given(
     st.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?\.py", fullmatch=True),
-    st.lists(st.text(min_size=1, max_size=6), min_size=2, max_size=3).map(
-        "::".join
+    st.lists(
+        st.text(st.characters(exclude_characters="."), min_size=1, max_size=6),
+        min_size=2,
+        max_size=3,
     ),
 )
-def test_a_symbol_is_named_by_all_text_after_its_path(
-    path: str, qualname: str
+def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
+    path: str, names: Sequence[str]
 ) -> None:
-    symbol = NamedTarget(f"{path}::{qualname}", SymbolKind.CLASS)
+    qualname = QualName(FrozenList(Name(name) for name in names))
+    found = NamedTarget(SymbolId(repo_path(path), qualname), SymbolKind.CLASS)
     codemap = CodeMap(
-        None, FrozenList((symbol,)), FrozenList(), FrozenList(), NO_IMPACT
+        None, FrozenList((found,)), FrozenList(), FrozenList(), NO_IMPACT
     )
     assert map_data(codemap) == MapData(
         base=None,
         groups=groups((path,)),
         symbols=FrozenList((
             MapSymbol(
-                id=symbol.id,
-                name=qualname,
+                id=str(found.id),
+                name=".".join(names),
                 file=path,
                 kind=SymbolKind.CLASS.value,
                 test=False,
@@ -120,9 +126,9 @@ def test_a_symbol_is_named_by_all_text_after_its_path(
 def test_the_summary_names_each_kind_of_change() -> None:
     assert summary(
         _changed(
-            Change("a/b.py::`odd`", ChangeKind.BODY, "a/b.py::"),
-            Change("a/b.py::new", ChangeKind.ADDED, "a/b.py::"),
-            Change("a/b.py::old", ChangeKind.REMOVED, "a/b.py::"),
+            Change(symbol("a/b.py::`odd`"), ChangeKind.BODY, MODULE),
+            Change(symbol("a/b.py::new"), ChangeKind.ADDED, MODULE),
+            Change(symbol("a/b.py::old"), ChangeKind.REMOVED, MODULE),
         )
     ) == (
         "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"

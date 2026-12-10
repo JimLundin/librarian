@@ -10,11 +10,11 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.diff import ChangeKind
 from librarian.core.graph import affected_tests, nearest_first
-from librarian.core.symbols import path_of
 from librarian.core.views import EdgeView, Hop, edge_views
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.graph import Impact, NamedTarget
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.wire import Listed
 
 CYTOSCAPE: Final = (
@@ -185,11 +185,6 @@ def groups(files: Sequence[str]) -> FrozenList[MapGroup]:
     return FrozenList(map(_group, (*_directories(files), *files)))
 
 
-def _name(symbol_id: str) -> str:
-    _, _, qualname = symbol_id.partition("::")
-    return qualname
-
-
 def _symbols(symbols: Sequence[NamedTarget]) -> FrozenList[MapSymbol]:
     tests = FrozenOrderedSet(
         affected_tests(
@@ -198,9 +193,9 @@ def _symbols(symbols: Sequence[NamedTarget]) -> FrozenList[MapSymbol]:
     )
     return FrozenList(
         MapSymbol(
-            id=symbol.id,
-            name=_name(symbol.id),
-            file=path_of(symbol.id),
+            id=str(symbol.id),
+            name=str(symbol.id.qualname),
+            file=str(symbol.id.path),
             kind=symbol.kind.value,
             test=symbol.id in tests,
         )
@@ -223,20 +218,20 @@ def drawn_edges(
     )
 
 
-def _by_distance(impact: Impact) -> FrozenList[tuple[str, int]]:
+def _by_distance(impact: Impact) -> FrozenList[tuple[SymbolId, int]]:
     return nearest_first(impact.reach)
 
 
 def _dependents(impact: Impact) -> FrozenList[Hop]:
     return FrozenList(
-        Hop(symbol=sid, hops=hops) for sid, hops in _by_distance(impact)
+        Hop(symbol=str(sid), hops=hops) for sid, hops in _by_distance(impact)
     )
 
 
 def map_data(codemap: CodeMap) -> MapData:
     symbols = codemap.symbols
     files = FrozenList(
-        FrozenOrderedSet(path_of(symbol.id) for symbol in symbols)
+        FrozenOrderedSet(str(symbol.id.path) for symbol in symbols)
     )
     return MapData(
         base=codemap.base,
@@ -244,11 +239,11 @@ def map_data(codemap: CodeMap) -> MapData:
         symbols=_symbols(symbols),
         edges=edge_views(drawn_edges(symbols, codemap.edges)),
         changes=FrozenList(
-            MapChange(symbol=change.symbol_id, kind=change.kind.value)
+            MapChange(symbol=str(change.symbol_id), kind=change.kind.value)
             for change in codemap.changes
         ),
         dependents=_dependents(codemap.impact),
-        tests=codemap.impact.tests,
+        tests=FrozenList(str(test) for test in codemap.impact.tests),
     )
 
 
@@ -293,20 +288,20 @@ def _section(title: str, entries: Sequence[str]) -> str:
 def _changed(change: Change) -> str:
     match change.kind:
         case ChangeKind.SIGNATURE:
-            return f"{_code(change.symbol_id)}: signature changed"
+            return f"{_code(str(change.symbol_id))}: signature changed"
         case ChangeKind.BODY:
-            return f"{_code(change.symbol_id)}: body changed"
+            return f"{_code(str(change.symbol_id))}: body changed"
         case _:
-            return f"{_code(change.symbol_id)}: {change.kind.value}"
+            return f"{_code(str(change.symbol_id))}: {change.kind.value}"
 
 
-def _hop(symbol_id: str, hops: int) -> str:
-    return f"{_code(symbol_id)} at distance {hops}"
+def _hop(symbol_id: SymbolId, hops: int) -> str:
+    return f"{_code(str(symbol_id))} at distance {hops}"
 
 
 def _counts(codemap: CodeMap) -> str:
     symbols = codemap.symbols
-    files = FrozenOrderedSet(path_of(symbol.id) for symbol in symbols)
+    files = FrozenOrderedSet(symbol.id.path for symbol in symbols)
     edges = drawn_edges(symbols, codemap.edges)
     return (
         f"{len(symbols)} symbols in {len(files)} files, {len(edges)} edges.\n"
@@ -319,7 +314,10 @@ def _impact(codemap: CodeMap) -> str:
     return "".join((
         _section("Changed symbols", FrozenList(map(_changed, codemap.changes))),
         _section("Dependents", FrozenList(starmap(_hop, reach))),
-        _section("Affected tests", FrozenList(map(_code, impact.tests))),
+        _section(
+            "Affected tests",
+            FrozenList(_code(str(test)) for test in impact.tests),
+        ),
     ))
 
 

@@ -9,7 +9,8 @@ from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.scip import content_hash
-from librarian.core.symbols import Symbol, extract
+from librarian.core.symbols import Symbol, SymbolId, extract
+lazy from librarian.core.tree import RepoPath
 
 
 @final
@@ -44,9 +45,9 @@ class ReadFile:
 @final
 @dataclass(frozen=True, slots=True)
 class NameRow:
-    src: str
+    src: SymbolId
     name: str
-    path: str
+    path: RepoPath
 
 
 @final
@@ -125,7 +126,7 @@ def touched(
     )
 
 
-def parsed(path: str, data: bytes) -> ParsedFile:
+def parsed(path: RepoPath, data: bytes) -> ParsedFile:
     sites = fixture_sites(path, data)
     return ParsedFile(
         FrozenList(extract(path, data).values()),
@@ -134,7 +135,7 @@ def parsed(path: str, data: bytes) -> ParsedFile:
             for src, names in references(path, data).items()
             for name in names
         ),
-        imported_paths(path, data),
+        imported_paths(str(path), data),
         sites.fixtures,
         sites.requests,
     )

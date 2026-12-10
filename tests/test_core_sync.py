@@ -16,6 +16,7 @@ from librarian.core.sync import (
     to_read,
     touched,
 )
+from tests.support import repo_path, symbols
 
 OLD: Final = FileStat(1, 10)
 NEW: Final = FileStat(2, 10)
@@ -89,9 +90,8 @@ def test_a_stored_file_reports_its_stat() -> None:
 
 def test_a_parsed_file_lists_its_symbols_and_the_names_they_use() -> None:
     source = b"def f():\n    return g()\n"
-    found = parsed("a.py", source)
-    assert [symbol.id for symbol in found.symbols] == [
-        "a.py::f",
-        "a.py::<toplevel>",
-    ]
-    assert found.names == FrozenList((NameRow("a.py::f", "g", "a.py"),))
+    path = repo_path("a.py")
+    found = parsed(path, source)
+    function, toplevel = symbols("a.py::f", "a.py::<toplevel>")
+    assert [symbol.id for symbol in found.symbols] == [function, toplevel]
+    assert found.names == FrozenList((NameRow(function, "g", path),))

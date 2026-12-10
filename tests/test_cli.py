@@ -21,9 +21,11 @@ from librarian.shell.interfaces.cli import (
     build_parser,
     main,
 )
-from tests.support import BILLING, librarian_at, requests, stage
+from tests.support import BILLING, librarian_at, requests, stage, symbol
 
 P: Final = "billing.py"
+TOTAL: Final = symbol("billing.py::total")
+AMOUNT: Final = symbol("billing.py::Invoice.amount")
 BODY_EDIT: Final = BILLING.replace("sum(i.price", "math.fsum(i.price")
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
@@ -114,14 +116,14 @@ def test_gate_allows_and_claims_for_the_named_agent(
     _staged(repo, BODY_EDIT)
     assert main(["--repo", str(repo), "gate", "--agent", "b"], AS_A) == OK
     assert not capsys.readouterr().err
-    owners = librarian_at(repo).who_owns("billing.py::total")
+    owners = librarian_at(repo).who_owns(TOTAL)
     assert [(lease.agent, lease.mode) for lease in owners] == [("b", Mode.BODY)]
 
 
 def test_gate_takes_the_agent_from_the_environment(repo: Path) -> None:
     _staged(repo, BODY_EDIT)
     assert main(["--repo", str(repo), "gate"], AS_A) == OK
-    owners = librarian_at(repo).who_owns("billing.py::total")
+    owners = librarian_at(repo).who_owns(TOTAL)
     assert [lease.agent for lease in owners] == ["a"]
 
 
@@ -129,7 +131,7 @@ def test_gate_refuses_a_held_symbol(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     found = librarian_at(repo)
-    _ = found.claim("b", requests(Mode.BODY, "billing.py::total"), "")
+    _ = found.claim("b", requests(Mode.BODY, TOTAL), "")
     _staged(repo, BODY_EDIT)
     assert main(["--repo", str(repo), "gate"], AS_A) == REFUSED
     err = capsys.readouterr().err
@@ -139,7 +141,7 @@ def test_gate_refuses_a_held_symbol(
 
 def test_gate_notifies_holders_of_dependents(repo: Path) -> None:
     found = librarian_at(repo)
-    _ = found.claim("b", requests(Mode.BODY, "billing.py::Invoice.amount"), "")
+    _ = found.claim("b", requests(Mode.BODY, AMOUNT), "")
     _staged(repo, SIG_EDIT)
     assert main(["--repo", str(repo), "gate"], AS_A) == OK
     (notice,) = found.notices("b")
@@ -148,7 +150,7 @@ def test_gate_notifies_holders_of_dependents(repo: Path) -> None:
 
 def test_gate_without_notify_posts_nothing(repo: Path) -> None:
     found = librarian_at(repo)
-    _ = found.claim("b", requests(Mode.BODY, "billing.py::Invoice.amount"), "")
+    _ = found.claim("b", requests(Mode.BODY, AMOUNT), "")
     _staged(repo, SIG_EDIT)
     assert main(["--repo", str(repo), "gate", "--no-notify"], AS_A) == OK
     assert not found.notices("b")

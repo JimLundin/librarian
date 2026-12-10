@@ -1,6 +1,6 @@
-import json
 import time
 from dataclasses import dataclass, field
+from json import dumps
 from typing import Final, final
 lazy from collections.abc import Callable, Sequence
 lazy from pathlib import Path
@@ -26,6 +26,7 @@ from librarian.shell.infrastructure.shared.database import (
     transaction,
 )
 lazy from librarian.core.notices import Message
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.shell.infrastructure.shared.database import Parameters
 
 SCHEMA: Final = """
@@ -71,8 +72,8 @@ def _purge(db: Connection, now: float) -> None:
     _ = db.execute("DELETE FROM leases WHERE expires_at <= ?", (now,))
 
 
-def _ids(values: Sequence[str]) -> str:
-    return json.dumps(list(values))
+def _ids(symbol_ids: Sequence[SymbolId]) -> str:
+    return dumps([str(symbol_id) for symbol_id in symbol_ids])
 
 
 @final
@@ -121,7 +122,7 @@ class LeaseStore:
                     "INSERT INTO leases(agent, symbol_id, mode, intent, base_commit, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, agent, symbol_id, mode, intent, base_commit, expires_at",
                     (
                         agent,
-                        request.symbol_id,
+                        str(request.symbol_id),
                         request.mode.value,
                         intent,
                         base_commit,
@@ -141,7 +142,7 @@ class LeaseStore:
                 (now + self.ttl, agent),
             ).rowcount
 
-    def release(self, agent: str, symbol_ids: Sequence[str] = ()) -> int:
+    def release(self, agent: str, symbol_ids: Sequence[SymbolId] = ()) -> int:
         with transaction(self.path) as db:
             if not symbol_ids:
                 return db.execute(
@@ -157,10 +158,10 @@ class LeaseStore:
             _purge(db, self.clock())
             return fetch(db, LEASES, sql, parameters)
 
-    def who_owns(self, symbol_id: str) -> FrozenList[Lease]:
+    def who_owns(self, symbol_id: SymbolId) -> FrozenList[Lease]:
         return self._live(
             "SELECT id, agent, symbol_id, mode, intent, base_commit, expires_at FROM leases WHERE symbol_id = ? ORDER BY id",
-            (symbol_id,),
+            (str(symbol_id),),
         )
 
     def leases_for(self, agent: str) -> FrozenList[Lease]:
@@ -181,7 +182,7 @@ class LeaseStore:
             _ = db.executemany(
                 "INSERT INTO notices(agent, symbol_id, message, created_at) VALUES (?, ?, ?, ?)",
                 (
-                    (message.agent, message.symbol_id, message.text, now)
+                    (message.agent, str(message.symbol_id), message.text, now)
                     for message in found
                 ),
             )

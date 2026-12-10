@@ -24,6 +24,7 @@ from librarian.core.indexers import (
     wanted,
 )
 from librarian.core.symbols import SymbolKind
+from tests.support import repo_path, symbol, symbols
 
 PYTHON, TYPESCRIPT, RUST = INDEXERS
 
@@ -37,43 +38,40 @@ def test_a_target_kind_names_the_edge_kind() -> None:
 
 def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
     targets = FrozenList((
-        NamedTarget("b.py::helper", SymbolKind.FUNCTION),
-        NamedTarget("b.py::Model", SymbolKind.CLASS),
-        NamedTarget("a.py::run", SymbolKind.FUNCTION),
+        NamedTarget(symbol("b.py::helper"), SymbolKind.FUNCTION),
+        NamedTarget(symbol("b.py::Model"), SymbolKind.CLASS),
+        NamedTarget(symbol("a.py::run"), SymbolKind.FUNCTION),
     ))
-    model = Edge(
-        "a.py::run", "b.py::Model", EdgeKind.TYPE, "a.py", Evidence.NAME
-    )
+    run, path = symbol("a.py::run"), repo_path("a.py")
+    model = Edge(run, symbol("b.py::Model"), EdgeKind.TYPE, path, Evidence.NAME)
     helper = Edge(
-        "a.py::run", "b.py::helper", EdgeKind.CALL, "a.py", Evidence.NAME
+        run, symbol("b.py::helper"), EdgeKind.CALL, path, Evidence.NAME
     )
-    assert edges_from_names("a.py::run", targets, None) == FrozenList((
-        model,
-        helper,
-    ))
-    calls = edges_from_names("a.py::run", targets, (EdgeKind.CALL,))
+    assert edges_from_names(run, targets, None) == FrozenList((model, helper))
+    calls = edges_from_names(run, targets, (EdgeKind.CALL,))
     assert calls == FrozenList((helper,))
 
 
 def test_a_walk_of_depth_zero_goes_nowhere() -> None:
-    assert not start_walk(("a",), 0).frontier
-    assert start_walk(("a",), 1).frontier == FrozenList(("a",))
+    assert not start_walk(symbols("a.py::a"), 0).frontier
+    assert start_walk(symbols("a.py::a"), 1).frontier == symbols("a.py::a")
 
 
 def test_a_step_reaches_new_users_and_remembers_them() -> None:
+    a, b, z = symbols("a.py::a", "b.py::b", "z.py::z")
     uses = FrozenOrderedDict({
-        "a": FrozenList((Edge("b", "a", EdgeKind.CALL, "b.py"),))
+        a: FrozenList((Edge(b, a, EdgeKind.CALL, repo_path("b.py")),))
     })
-    walk = step(start_walk(("a", "z"), None), uses, None)
-    assert walk.reached == FrozenOrderedDict({"b": 1})
-    assert walk.seen == FrozenOrderedSet(("a", "z", "b"))
-    assert walk.frontier == FrozenList(("b",))
+    walk = step(start_walk((a, z), None), uses, None)
+    assert walk.reached == FrozenOrderedDict({b: 1})
+    assert walk.seen == FrozenOrderedSet((a, z, b))
+    assert walk.frontier == FrozenList((b,))
 
 
 def test_the_path_ends_at_the_first_separator() -> None:
-    assert is_test("tests/a.py::helper")
-    assert is_test("a.py::test_total")
-    assert not is_test("a.py::helpers::test_total")
+    assert is_test(symbol("tests/a.py::helper"))
+    assert is_test(symbol("a.py::test_total"))
+    assert not is_test(symbol("a.py::helpers::test_total"))
 
 
 def test_indexers_match_by_suffix_or_file_name() -> None:
