@@ -33,6 +33,7 @@ class ClaimView(TypedDict, closed=True):
     granted: Listed[HoldView]
     conflicts: Listed[str]
     error: str | None
+    tests: Listed[str]
 
 
 class Renewed(TypedDict, closed=True):
@@ -94,6 +95,7 @@ def claim_view(result: ClaimResult) -> ClaimView:
         granted=hold_views(result.granted),
         conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,
+        tests=FrozenList(map(str, result.tests)),
     )
 
 

@@ -118,6 +118,7 @@ def test_two_body_writes_conflict(repo: Path) -> None:
             f"{TOTAL}: you write its body, a writes its body (intent: 'fsum')",
         )),
         "error": None,
+        "tests": FrozenList(),
     }
 
 
@@ -171,6 +172,7 @@ def test_an_aspect_the_kind_lacks_is_refused(repo: Path) -> None:
         "granted": FrozenList(),
         "conflicts": FrozenList(),
         "error": f"{TOTAL} is a function and has no members to write",
+        "tests": FrozenList(),
     }
     assert tools.claim(_writes(Aspect.SIGNATURE, TOPLEVEL)).get("error") == (
         f"{TOPLEVEL} is a toplevel and has no signature to write"

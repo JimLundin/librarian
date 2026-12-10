@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Final, final
@@ -8,6 +8,7 @@ lazy from types import CodeType
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.check import (
     AUTO_INTENT,
     Decision,
@@ -189,16 +190,33 @@ class Librarian:
             case session:
                 return resolve(symbols, session.graph)
 
+    def _held(
+        self, agent: AgentName, terms: Terms, session: KeySession
+    ) -> ClaimResult:
+        return self.holds.claim(
+            agent, partial(plan_claim, agent, terms, session), self._base()
+        )
+
+    def _tested(self, result: ClaimResult, session: KeySession) -> ClaimResult:
+        writes = granted_writes(result.granted, session)
+        if not writes:
+            return result
+        recorded = self.graph.recorded_tests(writes)
+        return replace(result, tests=hold_tests(writes, recorded, session))
+
     def claim(self, agent: AgentName, terms: Terms) -> ClaimResult:
         match self._session():
             case InvalidPath() as invalid:
                 return ClaimResult(FrozenList(), FrozenList(), str(invalid))
             case session:
-                return self.holds.claim(
-                    agent,
-                    partial(plan_claim, agent, terms, session),
-                    self._base(),
-                )
+                return self._tested(self._held(agent, terms, session), session)
+
+    def _auto_claim(self, agent: AgentName, terms: Terms) -> ClaimResult:
+        match self._session():
+            case InvalidPath() as invalid:
+                return ClaimResult(FrozenList(), FrozenList(), str(invalid))
+            case session:
+                return self._held(agent, terms, session)
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent)
@@ -278,7 +296,9 @@ class Librarian:
             )
         return decide(
             change.changes,
-            self.claim(agent, Terms(change.edits, FrozenList(), AUTO_INTENT)),
+            self._auto_claim(
+                agent, Terms(change.edits, FrozenList(), AUTO_INTENT)
+            ),
         )
 
     def _check_edit(self, request: WriteRequest, path: str) -> Decision | None:

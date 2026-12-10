@@ -9,6 +9,7 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter
 
+from librarian.core.affects import RecordedTest
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
@@ -387,6 +388,8 @@ type MetaValueRows = Listed[MetaValue]
 META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows)
 type RecordingRows = Listed[RecordingRow]
 RECORDINGS: Final = TypeAdapter[RecordingRows](RecordingRows)
+type RecordedTestRows = Listed[RecordedTest]
+RECORDED_TESTS: Final = TypeAdapter[RecordedTestRows](RecordedTestRows)
 type RanRows = Listed[RanRow]
 RAN: Final = TypeAdapter[RanRows](RanRows)
 type ExactnessRows = Listed[Exactness]
@@ -865,6 +868,17 @@ class GraphStore:
                 )
             case _:
                 return None
+
+    def recorded_tests(
+        self, symbol_ids: Iterable[SymbolId]
+    ) -> FrozenList[RecordedTest]:
+        with connect(self.path) as db:
+            return fetch(
+                db,
+                RECORDED_TESTS,
+                "SELECT r.test, r.content, (SELECT json_group_array(g.symbol) FROM graph_ran g WHERE g.test = r.test AND g.symbol IN (SELECT value FROM json_each(?))) AS ran FROM graph_recordings r ORDER BY r.test",
+                (_ids(symbol_ids),),
+            )
 
     def impact(
         self,

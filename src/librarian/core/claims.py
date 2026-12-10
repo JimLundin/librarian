@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
@@ -49,7 +49,7 @@ lazy from librarian.core.holds import (
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.tree import FileTree
+lazy from librarian.core.tree import FileTree, RepoPath
 
 AGENT_ENV: Final = "LIBRARIAN_AGENT"
 DEFAULT_TTL: Final = 15 * 60
@@ -137,6 +137,7 @@ class ClaimResult:
     granted: FrozenList[Held]
     conflicts: FrozenList[Conflict]
     error: str | None
+    tests: FrozenList[RepoPath] = field(default_factory=FrozenList)
 
     @property
     def ok(self) -> bool:
