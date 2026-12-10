@@ -38,7 +38,7 @@ class Fixture:
 @final
 @dataclass(frozen=True, slots=True)
 class FixtureRequest:
-    test: str
+    requester: str
     name: str
 
 
@@ -131,6 +131,10 @@ def _declared(
     )
 
 
+def _requests_fixtures(function: Function) -> bool:
+    return function.name.startswith(TEST_FUNCTION) or _is_fixture(function.node)
+
+
 def fixture_sites(path: str, source: bytes) -> FixtureSites:
     if spec_for(path) is not PYTHON:
         return NO_SITES
@@ -149,7 +153,7 @@ def fixture_sites(path: str, source: bytes) -> FixtureSites:
         FrozenList(
             FixtureRequest(function.id, name)
             for function in functions
-            if function.name.startswith(TEST_FUNCTION)
+            if _requests_fixtures(function)
             for name in _parameters(function.node)
         ),
     )
@@ -172,12 +176,13 @@ def _resolved(
     files: Mapping[str, File],
     tree: FileTree,
 ) -> str | None:
-    path = path_of(request.test)
+    path = path_of(request.requester)
     return next(
         (
             found
             for module in _resolution(files.get(path), path, tree)
             if (found := defined.get((module, request.name))) is not None
+            and found != request.requester
         ),
         None,
     )
@@ -199,10 +204,10 @@ def fixture_edges(
     )
     return FrozenList(
         Edge(
-            request.test,
+            request.requester,
             fixture,
             EdgeKind.CALL,
-            path_of(request.test),
+            path_of(request.requester),
             Evidence.FIXTURE,
         )
         for request in requests

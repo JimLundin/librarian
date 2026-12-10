@@ -113,10 +113,10 @@ CREATE TABLE IF NOT EXISTS graph_fixtures (
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_fixtures_path ON graph_fixtures(path);
 CREATE TABLE IF NOT EXISTS graph_requests (
-    test TEXT NOT NULL,
+    requester TEXT NOT NULL,
     name TEXT NOT NULL,
     path TEXT NOT NULL,
-    PRIMARY KEY (test, name)
+    PRIMARY KEY (requester, name)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_requests_path ON graph_requests(path);
 CREATE TABLE IF NOT EXISTS graph_fixture_edges (
@@ -302,7 +302,7 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?)",
         (
-            (request.test, request.name, file.path)
+            (request.requester, request.name, file.path)
             for file, contents in found
             for request in contents.requests
         ),
@@ -342,7 +342,7 @@ def _fixture_edges(db: sqlite3.Connection) -> FrozenList[Edge]:
                 fetch(
                     db,
                     FIXTURE_REQUESTS,
-                    "SELECT test, name FROM graph_requests",
+                    "SELECT requester, name FROM graph_requests",
                 ),
                 fetch(db, FIXTURES, "SELECT id, name FROM graph_fixtures"),
                 file_tree(paths),
