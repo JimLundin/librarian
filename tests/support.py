@@ -41,6 +41,38 @@ class Invoice:
         return self.amount() * RATE
 '''
 
+BUILD: Final = (
+    '[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n'
+)
+PACKAGE: Final = f'[project]\nname = "pkg"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n\n{BUILD}'
+PACKAGE_LOCK: Final = """\
+version = 1
+revision = 5
+requires-python = ">=3.12"
+
+[[package]]
+name = "pkg"
+version = "0.1.0"
+source = { editable = "." }
+"""
+
+
+def write_file(root: Path, path: str, text: str) -> None:
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _ = target.write_text(text)
+
+
+def python_package(root: Path, files: Mapping[str, str]) -> None:
+    init(root)
+    write_file(root, ".gitignore", ".venv/\n")
+    write_file(root, "pyproject.toml", PACKAGE)
+    write_file(root, "uv.lock", PACKAGE_LOCK)
+    for path, text in files.items():
+        write_file(root, path, text)
+    stage(root)
+    commit(root, "init")
+
 
 @final
 @dataclass(frozen=True, slots=True)

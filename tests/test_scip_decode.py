@@ -9,6 +9,7 @@ from librarian.core.scip import (
     Document,
     Field,
     Implementation,
+    LocalType,
     Occurrence,
     TruncatedVarintError,
     UnsupportedWireError,
@@ -235,6 +236,7 @@ def test_a_document_reads_path_occurrences_and_implementations() -> None:
             Implementation("impl", "other"),
             Implementation("second", "third"),
         )),
+        FrozenList(),
     )
 
 
@@ -242,6 +244,24 @@ def test_an_implementation_of_an_empty_symbol_is_kept() -> None:
     data = field_bytes(3, info(b"impl", relationship(b"", 1)))
     assert document(data).implementations == FrozenList((
         Implementation("impl", ""),
+    ))
+
+
+def documented(symbol: bytes, documentation: bytes) -> bytes:
+    return field_bytes(
+        3, field_bytes(1, symbol) + field_bytes(3, documentation)
+    )
+
+
+def test_a_document_reads_the_type_scip_gives_a_local() -> None:
+    data = (
+        documented(b"local 0", b"```python\nsrc.pkg.Plain\n```")
+        + documented(b"local 1", b"```python\n(variable) each: Plain\n```")
+        + documented(b"py a/f().", b"```python\nsrc.pkg.Plain\n```")
+        + field_bytes(3, field_bytes(1, b"local 2"))
+    )
+    assert document(data).local_types == FrozenList((
+        LocalType("local 0", "src.pkg.Plain"),
     ))
 
 
@@ -260,7 +280,7 @@ def test_an_index_reads_only_its_documents() -> None:
 
 def test_indexable_keeps_documents_in_known_languages() -> None:
     documents = tuple(
-        Document(path, FrozenList(), FrozenList())
+        Document(path, FrozenList(), FrozenList(), FrozenList())
         for path in ("a.py", "notes.txt", "b.rs")
     )
     assert indexable(documents) == FrozenList(("a.py", "b.rs"))

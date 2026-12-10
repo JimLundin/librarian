@@ -3,13 +3,24 @@ import re
 from dataclasses import dataclass
 from enum import IntEnum
 from itertools import chain, starmap
-from typing import Final, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, kind_for_target
 from librarian.core.grouping import group
+from librarian.core.implicit import (
+    CONSTRUCTION_DUNDERS,
+    Construction,
+    Conversion,
+    Dunder,
+    ImplicitCall,
+    Named,
+    Receiver,
+    Span,
+    implicit_calls,
+)
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
     TOPLEVEL,
@@ -37,6 +48,7 @@ OCCURRENCE_ROLES: Final = 3
 OCCURRENCE_SINGLE_LINE: Final = 8
 OCCURRENCE_MULTI_LINE: Final = 9
 INFO_SYMBOL: Final = 1
+INFO_DOCUMENTATION: Final = 3
 INFO_RELATIONSHIPS: Final = 4
 RELATIONSHIP_SYMBOL: Final = 1
 RELATIONSHIP_IS_IMPLEMENTATION: Final = 3
@@ -47,6 +59,10 @@ RUST_TRAIT_IMPL: Final = re.compile(
     r"impl#\[[^\]]*\]\[([^\]]+)\]([^/#\[\]().]+)\(\)\.$"
 )
 METHOD: Final = re.compile(r"(?:^|[/ ])([^/# ]+)#([^/#().]+)\(\)\.$")
+TYPE_FENCE: Final = ("```python\n", "\n```")
+PYTHON_SCHEME: Final = "scip-python"
+SYMBOL_FIELDS: Final = 4
+CLASS_SUFFIX: Final = "#"
 
 
 class Wire(IntEnum):
@@ -105,10 +121,18 @@ class Implementation:
 
 @final
 @dataclass(frozen=True, slots=True)
+class LocalType:
+    local: str
+    type_name: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Document:
     relative_path: str
     occurrences: FrozenList[Occurrence]
     implementations: FrozenList[Implementation]
+    local_types: FrozenList[LocalType]
 
 
 @final
@@ -118,6 +142,7 @@ class Snapshot:
     hash: str
     symbols: Listed[Symbol]
     imports: Listed[int]
+    implicit: Listed[ImplicitCall]
 
 
 @final
@@ -283,18 +308,28 @@ def _implementations(info: bytes) -> FrozenList[Implementation]:
     )
 
 
+def _local_type(info: bytes) -> LocalType | None:
+    found = fields(info)
+    local = _text(found, INFO_SYMBOL)
+    type_name = _fenced_name(_text(found, INFO_DOCUMENTATION))
+    if not local.startswith(LOCAL) or type_name is None:
+        return None
+    return LocalType(local, type_name)
+
+
 def document(buf: bytes) -> Document:
     found = fields(buf)
+    infos = _blobs(found, DOCUMENT_SYMBOLS)
     return Document(
         _text(found, DOCUMENT_PATH),
         FrozenList(
             occurrence(blob) for blob in _blobs(found, DOCUMENT_OCCURRENCES)
         ),
         FrozenList(
-            chain.from_iterable(
-                _implementations(info)
-                for info in _blobs(found, DOCUMENT_SYMBOLS)
-            )
+            chain.from_iterable(_implementations(info) for info in infos)
+        ),
+        FrozenList(
+            typed for info in infos if (typed := _local_type(info)) is not None
         ),
     )
 
@@ -315,6 +350,7 @@ def snapshot(path: str, source: bytes) -> Snapshot:
         content_hash(source),
         FrozenList(extract(path, source).values()),
         FrozenList(import_lines(path, source)),
+        FrozenList(implicit_calls(path, source)),
     )
 
 
@@ -475,6 +511,210 @@ def _reference_edges(
     )
 
 
+def _dotted(names: Sequence[str]) -> str | None:
+    if not all(name.isidentifier() for name in names):
+        return None
+    return ".".join(names)
+
+
+def _fenced_name(documentation: str) -> str | None:
+    opening, closing = TYPE_FENCE
+    if not documentation.startswith(opening):
+        return None
+    inner = documentation.removeprefix(opening)
+    if not inner.endswith(closing):
+        return None
+    return _dotted(inner.removesuffix(closing).split("."))
+
+
+def qualified_class(symbol: str) -> str | None:
+    match symbol.split(" ", SYMBOL_FIELDS):
+        case [scheme, _, _, _, descriptor] if scheme == PYTHON_SCHEME:
+            module, _, classes = descriptor.rpartition("/")
+            if not classes.endswith(CLASS_SUFFIX):
+                return None
+            return _dotted((
+                *module.strip("`").split("."),
+                *classes.removesuffix(CLASS_SUFFIX).split(CLASS_SUFFIX),
+            ))
+        case _:
+            return None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Classes:
+    defined: FrozenOrderedDict[str, Target]
+    bases: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+    named: FrozenOrderedDict[str, str]
+
+    def lineage(self, cls: str) -> FrozenOrderedSet[str]:
+        order: list[str] = []
+        stack = [cls]
+        while stack:
+            current = stack.pop()
+            if current in order:
+                continue
+            order.append(current)
+            stack.extend(reversed(self.bases.get(current, ())))
+        return FrozenOrderedSet(order)
+
+    def implementation(self, cls: str, dunder: Dunder) -> Target | None:
+        return next(
+            (
+                target
+                for ancestor in self.lineage(cls)
+                if (target := self.defined.get(dunder.method_of(ancestor)))
+                is not None
+            ),
+            None,
+        )
+
+    def constructed(self, symbol: str) -> str | None:
+        target = self.defined.get(symbol)
+        if target is None or target.kind is not SymbolKind.CLASS:
+            return None
+        return symbol
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Sites:
+    symbols: FrozenOrderedDict[Span, str]
+    local_types: FrozenOrderedDict[str, str]
+
+    def symbol_at(self, span: Span) -> str:
+        return self.symbols.get(span, "")
+
+    def type_name(self, span: Span) -> str:
+        return self.local_types.get(self.symbol_at(span), "")
+
+
+def _classes(
+    documents: Sequence[Document], defined: Mapping[str, Target]
+) -> Classes:
+    return Classes(
+        FrozenOrderedDict(defined),
+        group(
+            FrozenList(
+                (pair.implementer, pair.implemented)
+                for doc in documents
+                for pair in doc.implementations
+            )
+        ),
+        FrozenOrderedDict(
+            (name, symbol)
+            for symbol, target in defined.items()
+            if target.kind is SymbolKind.CLASS
+            and (name := qualified_class(symbol)) is not None
+        ),
+    )
+
+
+def _sites(doc: Document) -> Sites:
+    return Sites(
+        FrozenOrderedDict(
+            (Span(found.start, found.end), found.symbol)
+            for found in doc.occurrences
+            if not found.is_definition
+        ),
+        FrozenOrderedDict(
+            (typed.local, typed.type_name) for typed in doc.local_types
+        ),
+    )
+
+
+def _class_of(receiver: Receiver, sites: Sites, classes: Classes) -> str | None:
+    match receiver:
+        case Named(name):
+            return classes.named.get(sites.type_name(name))
+        case Construction(callee):
+            return classes.constructed(sites.symbol_at(callee))
+        case _:
+            assert_never(receiver)
+
+
+def _rendered(
+    found: Conversion, sites: Sites, classes: Classes
+) -> FrozenList[Target]:
+    cls = _class_of(found.receiver, sites, classes)
+    if cls is None:
+        return FrozenList()
+    return FrozenList(
+        next(
+            (
+                (target,)
+                for dunder in found.rendering.lookup
+                if (target := classes.implementation(cls, dunder)) is not None
+            ),
+            (),
+        )
+    )
+
+
+def _initialised(
+    found: Construction, sites: Sites, classes: Classes
+) -> FrozenList[Target]:
+    cls = _class_of(found, sites, classes)
+    if cls is None:
+        return FrozenList()
+    return FrozenList(
+        target
+        for dunder in CONSTRUCTION_DUNDERS
+        if (target := classes.implementation(cls, dunder)) is not None
+    )
+
+
+def implemented(
+    call: ImplicitCall, sites: Sites, classes: Classes
+) -> FrozenList[Target]:
+    match call:
+        case Construction():
+            return _initialised(call, sites, classes)
+        case Conversion():
+            return _rendered(call, sites, classes)
+        case _:
+            assert_never(call)
+
+
+def _implicit_edges(
+    documents: Sequence[Document],
+    containers: Mapping[str, FrozenList[Symbol]],
+    defined: Mapping[str, Target],
+    snapshots: Mapping[str, Snapshot],
+) -> FrozenList[Edge]:
+    classes = _classes(documents, defined)
+    return FrozenList(
+        chain.from_iterable(
+            _document_implicit_edges(doc, symbols, snap, classes)
+            for doc in documents
+            if (symbols := containers.get(doc.relative_path)) is not None
+            and (snap := snapshots.get(doc.relative_path)) is not None
+        )
+    )
+
+
+def _document_implicit_edges(
+    doc: Document, symbols: Sequence[Symbol], snap: Snapshot, classes: Classes
+) -> FrozenList[Edge]:
+    sites = _sites(doc)
+    return FrozenList(
+        Edge(
+            _owner(doc.relative_path, symbols, call.at),
+            target.id,
+            kind_for_target(target.kind),
+            doc.relative_path,
+        )
+        for call in snap.implicit
+        for target in implemented(call, sites, classes)
+    )
+
+
+def _owner(path: str, symbols: Sequence[Symbol], at: Position) -> str:
+    owner = innermost(symbols, at)
+    return owner.id if owner is not None else symbol_id(path, TOPLEVEL)
+
+
 def _kept(edge: Edge) -> bool:
     return edge.src != edge.dst and not edge.dst.startswith(edge.src + ".")
 
@@ -501,5 +741,6 @@ def scip_edges(
         _implementation_edges(_declared_implementations(documents, defined)),
         _implementation_edges(_rust_implementations(defined)),
         _reference_edges(documents, containers, defined, snapshots),
+        _implicit_edges(documents, containers, defined, snapshots),
     )
     return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))

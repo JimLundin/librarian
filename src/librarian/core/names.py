@@ -33,12 +33,17 @@ def _final(node: Node | None, spec: LanguageSpec) -> Node | None:
             return node
 
 
-def callee_name(call: Node, spec: LanguageSpec) -> str | None:
+def callee(call: Node, spec: LanguageSpec) -> Node | None:
     field = spec.call_fields.get(call.type, "")
-    callee = _final(call.child_by_field_name(field), spec)
-    if callee is None or callee.type not in spec.identifier_types:
+    found = _final(call.child_by_field_name(field), spec)
+    if found is None or found.type not in spec.identifier_types:
         return None
-    return text(callee)
+    return found
+
+
+def callee_name(call: Node, spec: LanguageSpec) -> str | None:
+    found = callee(call, spec)
+    return text(found) if found is not None else None
 
 
 def references(
