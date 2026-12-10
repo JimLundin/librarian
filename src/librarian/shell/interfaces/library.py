@@ -3,9 +3,12 @@ from dataclasses import dataclass
 from typing import final
 lazy from pathlib import Path
 
-from librarian.core.keys import CheckName, Key, KeySession, Reads, Scope
+from librarian.core.holds import fingerprint
+from librarian.core.keys import KeySession
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
+lazy from librarian.core.holds import Claim
+lazy from librarian.core.keys import Key
 
 
 @final
@@ -34,5 +37,5 @@ class Keys:
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def key(self, check: CheckName, scope: Scope, reads: Reads) -> Key:
-        return self.session.key(check, scope, reads)
+    def key(self, claim: Claim) -> Key:
+        return fingerprint(claim, self.session)

@@ -1,25 +1,32 @@
+from hashlib import sha256
 from pathlib import PurePath
 from sys import addaudithook
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
+from librarian.core.holds import CheckRun, Claim, Intent, fingerprint
 from librarian.core.keys import (
     CheckName,
     InputName,
     KeySession,
     Part,
-    Reads,
     Scope,
     Tool,
     Version,
-    content_key,
 )
-from librarian.core.selection import Exactly, OfLanguage, Under, Union
-from librarian.core.tree import ROOT, Directory, InvalidPath, Language, RepoPath
+from librarian.core.selection import (
+    Exactly,
+    Graph,
+    OfLanguage,
+    Under,
+    Union,
+    import_graph,
+)
+from librarian.core.tree import ROOT, InvalidPath, Language, RepoPath, file_tree
 from tests.support import repo_path, stage, tracked_directory, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
@@ -35,12 +42,26 @@ INPUTS: Final = FrozenOrderedDict[InputName, Digest]((
     (InputName("schema"), Digest("1a2b")),
     (InputName("config"), Digest("3c4d")),
 ))
-EVERYTHING: Final[Selection] = Under(Directory(ROOT, FrozenList()))
-READS: Final = Reads(EVERYTHING, PINS, INPUTS)
+RUN: Final = CheckRun(CHECK, SCOPE, PINS, INPUTS)
+INTENT: Final = Intent("check")
 FILES: Final = FrozenOrderedDict[RepoPath, Digest]((
     (repo_path("a.py"), Digest("1a")),
     (repo_path("b.py"), Digest("2b")),
 ))
+TREE: Final = file_tree(FrozenList(FILES))
+
+
+def _claim(run: CheckRun, reads: Selection) -> Claim:
+    return Claim(run, FrozenList(), reads, INTENT)
+
+
+def _pure(digests: Mapping[RepoPath, Digest] = FILES) -> KeySession:
+    graph = Graph.of(import_graph((), TREE), (), ())
+    return KeySession(TREE, graph, FrozenOrderedDict(digests))
+
+
+def _fingerprint(run: CheckRun) -> Key:
+    return fingerprint(_claim(run, Under(TREE.root)), _pure())
 
 
 def _write(root: Path, path: str, text: str) -> None:
@@ -55,9 +76,10 @@ def _session(found: Librarian) -> KeySession:
     return session
 
 
-def _reads(session: KeySession) -> Reads:
+def _reads(session: KeySession) -> Claim:
     tree = session.tree
-    return Reads(
+    return _claim(
+        CheckRun(CHECK, SCOPE, PINS),
         Union(
             FrozenList((
                 OfLanguage(
@@ -66,13 +88,12 @@ def _reads(session: KeySession) -> Reads:
                 Exactly(tracked_file(tree, "lib/helper.py")),
             ))
         ),
-        PINS,
     )
 
 
 def _key(found: Librarian) -> Key:
     session = _session(found)
-    return session.key(CHECK, SCOPE, _reads(session))
+    return fingerprint(_reads(session), session)
 
 
 def _tracked(found: Librarian) -> Librarian:
@@ -111,7 +132,8 @@ def test_a_session_reads_each_edited_file_once(librarian: Librarian) -> None:
     opened = _watched(root)
     session = _session(found)
     for scope in ("src", "lib", "tests"):
-        _ = session.key(CHECK, Scope(repo_path(scope), None), _reads(session))
+        run = CheckRun(CHECK, Scope(repo_path(scope), None), PINS)
+        _ = fingerprint(_claim(run, _reads(session).reads), session)
     assert sorted(opened) == ["lib/helper.py", "src/app.py"]
 
 
@@ -119,10 +141,10 @@ def test_a_session_reads_nothing_after_it_opens(librarian: Librarian) -> None:
     found = _tracked(librarian)
     root = found.checkout.root
     session = _session(found)
-    before = session.key(CHECK, SCOPE, _reads(session))
+    before = fingerprint(_reads(session), session)
     _write(root, "src/app.py", "edited after opening")
     opened = _watched(root)
-    assert session.key(CHECK, SCOPE, _reads(session)) == before
+    assert fingerprint(_reads(session), session) == before
     assert not opened
 
 
@@ -176,35 +198,49 @@ def test_an_untracked_file_never_changes_the_key(librarian: Librarian) -> None:
 
 
 def test_file_pin_and_input_order_do_not_change_the_key() -> None:
-    reads = Reads(
-        EVERYTHING,
+    run = CheckRun(
+        CHECK,
+        SCOPE,
         FrozenOrderedDict[Tool, Version](reversed(PINS.items())),
         FrozenOrderedDict[InputName, Digest](reversed(INPUTS.items())),
     )
     files = FrozenOrderedDict[RepoPath, Digest](reversed(FILES.items()))
-    assert content_key(CHECK, SCOPE, FILES, READS) == content_key(
-        CHECK, SCOPE, files, reads
+    everything = Under(TREE.root)
+    assert _fingerprint(RUN) == fingerprint(
+        _claim(run, everything), _pure(files)
     )
 
 
 def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
     src = repo_path("src")
     keys = FrozenList((
-        content_key(CHECK, SCOPE, FILES, READS),
-        content_key(CheckName("types"), SCOPE, FILES, READS),
-        content_key(CHECK, Scope(repo_path("tests"), None), FILES, READS),
-        content_key(CHECK, Scope(src, Part(ROOT)), FILES, READS),
-        content_key(CHECK, Scope(src, Part(src)), FILES, READS),
-        content_key(
-            CHECK,
-            SCOPE,
-            FILES,
-            Reads(
-                EVERYTHING,
+        _fingerprint(RUN),
+        _fingerprint(CheckRun(CheckName("types"), SCOPE, PINS, INPUTS)),
+        _fingerprint(
+            CheckRun(CHECK, Scope(repo_path("tests"), None), PINS, INPUTS)
+        ),
+        _fingerprint(CheckRun(CHECK, Scope(src, Part(ROOT)), PINS, INPUTS)),
+        _fingerprint(CheckRun(CHECK, Scope(src, Part(src)), PINS, INPUTS)),
+        _fingerprint(
+            CheckRun(
+                CHECK,
+                SCOPE,
                 FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
                 INPUTS,
-            ),
+            )
         ),
-        content_key(CHECK, SCOPE, FILES, Reads(EVERYTHING, PINS)),
+        _fingerprint(CheckRun(CHECK, SCOPE, PINS)),
     ))
     assert len(FrozenOrderedSet(keys)) == len(keys)
+
+
+def test_a_check_key_hashes_one_canonical_document() -> None:
+    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py","1a"],["b.py","2b"]]}'
+    expected = sha256(document.encode()).hexdigest()
+    run = CheckRun(
+        CHECK,
+        Scope(repo_path("src"), Part(ROOT)),
+        FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
+        FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
+    )
+    assert _fingerprint(run) == expected

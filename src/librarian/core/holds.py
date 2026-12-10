@@ -1,15 +1,16 @@
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
-from typing import Final, NewType, final
+from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from ordered.types import OrderedSet
 
+from librarian.core.digests import Digest
 from librarian.core.edges import CONTRACT_KINDS
-from librarian.core.keys import Key
+from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
     Defines,
     Under,
@@ -19,7 +20,7 @@ from librarian.core.selection import (
     select,
     symbols_of,
 )
-lazy from librarian.core.keys import CheckName, KeySession, Scope
+lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import FileTree
@@ -67,6 +68,10 @@ class Agent:
 class CheckRun:
     check: CheckName
     scope: Scope
+    pins: FrozenOrderedDict[Tool, Version]
+    inputs: FrozenOrderedDict[InputName, Digest] = field(
+        default_factory=FrozenOrderedDict[InputName, Digest]
+    )
 
 
 type Holder = Agent | CheckRun
@@ -201,9 +206,26 @@ def conflicts(
     )
 
 
+def _holder(holder: Holder) -> object:
+    match holder:
+        case Agent(name=name):
+            return {"agent": name}
+        case CheckRun(check=check, scope=scope, pins=pins, inputs=inputs):
+            part = str(scope.part.path) if scope.part is not None else None
+            return {
+                "check": check,
+                "scope": {"path": str(scope.path), "part": part},
+                "pins": sorted(pins.items()),
+                "inputs": sorted(inputs.items()),
+            }
+        case _:
+            assert_never(holder)
+
+
 def fingerprint(claim: Claim, session: KeySession) -> Key:
     found = select(claim.reads, session.tree, session.graph)
     document = {
+        "holder": _holder(claim.holder),
         "symbols": sorted(
             (str(symbol.id), symbol.signature) for symbol in symbols_of(found)
         ),

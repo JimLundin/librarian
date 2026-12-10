@@ -4,15 +4,8 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.digests import Digest
-from librarian.core.keys import (
-    CheckName,
-    InputName,
-    Part,
-    Reads,
-    Scope,
-    Tool,
-    Version,
-)
+from librarian.core.holds import CheckRun, Claim, Intent
+from librarian.core.keys import CheckName, InputName, Part, Scope, Tool, Version
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -41,6 +34,7 @@ SCOPE: Final = Scope(repo_path("src"), None)
 PINS: Final = FrozenOrderedDict[Tool, Version]((
     (Tool("ruff"), Version("0.17.6")),
 ))
+RUN: Final = CheckRun(CHECK, SCOPE, PINS)
 SOURCES: Final = (
     ("a.py", "from b import f\n\n\ndef g():\n    return f()\n"),
     ("b.py", "def f():\n    return 1\n"),
@@ -86,8 +80,12 @@ def _reaching(keys: Keys) -> Selection:
     return Union(FrozenList((module, tests)))
 
 
+def _claim(run: CheckRun, reads: Selection) -> Claim:
+    return Claim(run, FrozenList(), reads, Intent("check"))
+
+
 def _key(keys: Keys, selection: Selection) -> Key:
-    return keys.key(CHECK, SCOPE, Reads(selection, PINS))
+    return keys.key(_claim(RUN, selection))
 
 
 def test_keys_outside_a_repository_is_none(tmp_path: Path) -> None:
@@ -125,15 +123,9 @@ def test_many_keys_refresh_the_graph_once(tmp_path: Path) -> None:
 
 
 def _digested(keys: Keys, digest: Digest) -> Key:
-    return keys.key(
-        CHECK,
-        SCOPE,
-        Reads(
-            _exactly(keys, "a.py"),
-            PINS,
-            FrozenOrderedDict(((InputName("schema"), digest),)),
-        ),
-    )
+    inputs = FrozenOrderedDict(((InputName("schema"), digest),))
+    run = CheckRun(CHECK, SCOPE, PINS, inputs)
+    return keys.key(_claim(run, _exactly(keys, "a.py")))
 
 
 def test_an_input_digest_changes_the_key(tmp_path: Path) -> None:
@@ -145,8 +137,8 @@ def test_an_input_digest_changes_the_key(tmp_path: Path) -> None:
 
 def test_a_scope_in_a_part_keys_apart_from_one_without(tmp_path: Path) -> None:
     keys = _keys(_repo(tmp_path / "repo"))
-    reads = Reads(_exactly(keys, "a.py"), PINS)
+    reads = _exactly(keys, "a.py")
     path = repo_path("tests")
-    assert keys.key(CHECK, Scope(path, None), reads) != keys.key(
-        CHECK, Scope(path, Part(path)), reads
-    )
+    alone = CheckRun(CHECK, Scope(path, None), PINS)
+    within = CheckRun(CHECK, Scope(path, Part(path)), PINS)
+    assert keys.key(_claim(alone, reads)) != keys.key(_claim(within, reads))
