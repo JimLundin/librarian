@@ -66,7 +66,7 @@ def _workspace(root: Path) -> None:
 
 
 @NEEDS_INDEXER
-def test_python_index_links_imports_between_workspace_packages(
+def test_python_index_links_calls_between_workspace_packages(
     tmp_path: Path,
 ) -> None:
     root = tmp_path / "workspace"
@@ -75,11 +75,11 @@ def test_python_index_links_imports_between_workspace_packages(
     assert found is not None
     _ = found.build_index()
     _ = found.refresh()
-    imports = found.graph.edges_to(
-        symbol(f"{ALPHA_INIT}::total"), (EdgeKind.IMPORT,)
+    calls = found.graph.edges_to(
+        symbol(f"{ALPHA_INIT}::total"), (EdgeKind.CALL,)
     )
-    assert symbol(f"{BETA_INIT}::<toplevel>") in FrozenOrderedSet(
-        edge.src for edge in imports
+    assert symbol(f"{BETA_INIT}::report") in FrozenOrderedSet(
+        edge.src for edge in calls
     )
 
 

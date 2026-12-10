@@ -9,7 +9,7 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from ordered.types import OrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.edges import CONTRACT_KINDS
+from librarian.core.edges import EdgeKind
 from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
     Defines,
@@ -127,9 +127,7 @@ def agent_claim(
     agent: Agent, writes: Sequence[Write], intent: Intent, tree: FileTree
 ) -> Claim:
     written = Union(FrozenList(write.selection for write in writes))
-    reads = Uses(
-        written, Defines(Under(tree.root)), FrozenOrderedSet(CONTRACT_KINDS)
-    )
+    reads = Uses(written, Defines(Under(tree.root)), FrozenOrderedSet(EdgeKind))
     return Claim(agent, FrozenList(writes), reads, intent)
 
 

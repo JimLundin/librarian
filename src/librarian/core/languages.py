@@ -36,6 +36,8 @@ class LanguageSpec:
     function_types: FrozenOrderedSet[str]
     class_types: FrozenOrderedSet[str]
     contract_types: FrozenOrderedSet[str] = NO_TYPES
+    constant_types: FrozenOrderedSet[str] = NO_TYPES
+    alias_types: FrozenOrderedSet[str] = NO_TYPES
     wrapper_fields: FrozenOrderedDict[str, str] = NO_FIELDS
     leading_types: FrozenOrderedSet[str] = NO_TYPES
     var_decl_types: FrozenOrderedSet[str] = NO_TYPES
@@ -56,7 +58,12 @@ PYTHON: Final = LanguageSpec(
     extensions=FrozenOrderedSet((".py", ".pyi")),
     function_types=FrozenOrderedSet(("function_definition",)),
     class_types=FrozenOrderedSet(("class_definition",)),
-    wrapper_fields=FrozenOrderedDict({"decorated_definition": "definition"}),
+    constant_types=FrozenOrderedSet(("assignment",)),
+    alias_types=FrozenOrderedSet(("type_alias_statement",)),
+    wrapper_fields=FrozenOrderedDict({
+        "decorated_definition": "definition",
+        "expression_statement": "",
+    }),
     call_fields=FrozenOrderedDict({"call": "function"}),
     member_fields=FrozenOrderedDict({"attribute": "attribute"}),
     import_types=FrozenOrderedSet((

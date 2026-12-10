@@ -185,9 +185,7 @@ def _file_import(use: SymbolImport) -> FileImport:
 
 
 def file_imports(
-    scip: Sequence[SymbolImport],
-    names: Sequence[SymbolImport],
-    reach: Mapping[str, FrozenOrderedSet[str]],
+    names: Sequence[SymbolImport], reach: Mapping[str, FrozenOrderedSet[str]]
 ) -> FrozenList[FileImport]:
     found = (_file_import(use) for use in names)
     imported = (
@@ -202,12 +200,4 @@ def file_imports(
         for target in targets
         if target != path
     )
-    return FrozenList(
-        sorted(
-            FrozenOrderedSet((
-                *(_file_import(use) for use in scip),
-                *imported,
-                *resolved,
-            ))
-        )
-    )
+    return FrozenList(sorted(FrozenOrderedSet((*imported, *resolved))))

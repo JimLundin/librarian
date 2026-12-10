@@ -11,10 +11,8 @@ from tests.support import BILLING, make_repo, repo_path, stage, symbol, synced
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
 TOTAL: Final = symbol("billing.py::total")
 TEST: Final = symbol("tests/test_billing.py::test_amount")
-CALLER_TOPLEVEL: Final = symbol("caller.py::<toplevel>")
-IMPORTS: Final = Edge(
-    CALLER_TOPLEVEL, TOTAL, EdgeKind.IMPORT, repo_path("caller.py")
-)
+REPORT: Final = symbol("caller.py::report")
+CALLS: Final = Edge(REPORT, TOTAL, EdgeKind.CALL, repo_path("caller.py"))
 
 
 def test_name_uses_point_at_the_symbol_asked_about(repo: Path) -> None:
@@ -30,8 +28,8 @@ def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     repo: Path,
 ) -> None:
     graph = synced(make_repo(repo)).graph
-    assert graph.edges_from(CALLER_TOPLEVEL) == FrozenList((IMPORTS,))
-    assert not graph.edges_from(CALLER_TOPLEVEL, (EdgeKind.CALL,))
+    assert graph.edges_from(REPORT) == FrozenList((CALLS,))
+    assert not graph.edges_from(REPORT, (EdgeKind.TYPE,))
 
 
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
@@ -74,10 +72,10 @@ def test_a_touched_file_is_fresh_after_the_next_store(repo: Path) -> None:
 
 def test_loading_an_index_replaces_the_one_before(repo: Path) -> None:
     graph = synced(make_repo(repo)).graph
-    assert IMPORTS in graph.edges_from(CALLER_TOPLEVEL)
+    assert CALLS in graph.edges_from(REPORT)
     graph.load_index("empty", NO_CONTENTS)
     assert graph.index_stamp() == "empty"
-    assert IMPORTS not in graph.edges_from(CALLER_TOPLEVEL)
+    assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(symbol("caller.py::report"))
 
 

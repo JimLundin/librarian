@@ -22,6 +22,7 @@ def test_extracts_functions_classes_and_methods() -> None:
     found = extract(P, SRC)
     assert FrozenOrderedSet(found) == FrozenOrderedSet(
         symbols(
+            "billing.py::RATE",
             "billing.py::total",
             "billing.py::Invoice",
             "billing.py::Invoice.amount",
@@ -75,8 +76,18 @@ def test_class_attribute_is_class_body() -> None:
     assert kinds(new) == {symbol("billing.py::Invoice"): ChangeKind.BODY}
 
 
-def test_module_constant_is_toplevel_body() -> None:
+def test_a_module_constant_value_is_its_body() -> None:
     new = BILLING.replace("RATE = 0.25", "RATE = 0.12")
+    assert kinds(new) == {symbol("billing.py::RATE"): ChangeKind.BODY}
+
+
+def test_a_module_constant_type_is_its_signature() -> None:
+    new = BILLING.replace("RATE = 0.25", "RATE: float = 0.25")
+    assert kinds(new) == {symbol("billing.py::RATE"): ChangeKind.SIGNATURE}
+
+
+def test_an_import_is_toplevel_body() -> None:
+    new = BILLING.replace("import math", "import cmath")
     assert kinds(new) == {symbol("billing.py::<toplevel>"): ChangeKind.BODY}
 
 

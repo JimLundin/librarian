@@ -7,7 +7,7 @@ from hypothesis import strategies as st
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
+from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -99,7 +99,7 @@ SESSION: Final = _session()
 USES_OF_RUN: Final = Uses(
     Union(FrozenList((One(RUN),))),
     Defines(Under(TREE.root)),
-    FrozenOrderedSet(CONTRACT_KINDS),
+    FrozenOrderedSet(EdgeKind),
 )
 GRAPH: Final = SESSION.graph
 

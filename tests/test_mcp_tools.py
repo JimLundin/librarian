@@ -205,11 +205,11 @@ def test_notices_are_read_for_the_named_agent(repo: Path) -> None:
 
 def test_edge_kinds_filter_the_graph(repo: Path) -> None:
     tools = _tools(repo)
-    assert list(tools.dependents(TOTAL, [EdgeKind.IMPORT])) == [
-        {"src": TOPLEVEL, "dst": TOTAL, "kind": "import", "exact": True}
-    ]
-    assert tools.dependencies(TOPLEVEL)
-    assert not tools.dependencies(TOPLEVEL, [EdgeKind.CALL])
+    assert tools.dependencies(REPORT, [EdgeKind.CALL]) == FrozenList((
+        {"src": REPORT, "dst": TOTAL, "kind": "call", "exact": True},
+    ))
+    assert tools.dependents(TOTAL)
+    assert not tools.dependents(TOTAL, [EdgeKind.TYPE])
 
 
 def test_impact_honours_depth_and_lists_the_affected(repo: Path) -> None:

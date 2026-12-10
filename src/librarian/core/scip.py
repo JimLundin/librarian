@@ -30,9 +30,11 @@ from librarian.core.implicit import (
     TypeRef,
     dispatch,
     implicit_calls,
+    module_names,
 )
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
+    Alias,
     Class,
     Declaration,
     Position,
@@ -77,6 +79,8 @@ PYTHON_SCHEME: Final = "scip-python"
 SYMBOL_FIELDS: Final = 4
 CLASS_SUFFIX: Final = "#"
 MODULE_SUFFIX: Final = "/"
+FIELD_SUFFIX: Final = "."
+METHOD_SUFFIX: Final = "()."
 ITERABLE_FORMS: Final = FrozenOrderedSet((
     "builtins.list",
     "builtins.tuple",
@@ -167,6 +171,7 @@ class Snapshot:
     hash: str
     symbols: Listed[WireSymbol]
     imports: Listed[int]
+    module_names: Listed[TypeRef]
     implicit: Listed[ImplicitCall]
     dispatch: Dispatch
 
@@ -214,8 +219,20 @@ class Target:
 class Container:
     path: RepoPath
     symbols: FrozenList[Declaration]
+    named: FrozenOrderedDict[Position, Declaration]
     toplevel: TopLevel
     snapshot: Snapshot
+
+    def owners(self, at: Position) -> FrozenList[SymbolId]:
+        match innermost(self.symbols, at):
+            case None:
+                return FrozenList((self.toplevel.id,))
+            case owner:
+                return FrozenList(
+                    symbol.id
+                    for symbol in self.symbols
+                    if symbol.span == owner.span
+                )
 
 
 def _varint(buf: bytes, start: int) -> tuple[int, int]:
@@ -386,6 +403,7 @@ def snapshot(path: RepoPath, source: bytes) -> Snapshot:
         content_hash(source),
         FrozenList(extract(path, source).values()),
         FrozenList(import_lines(path, source)),
+        FrozenList(module_names(path, source)),
         FrozenList(implicit_calls(path, source)),
         dispatch(path, source),
     )
@@ -452,7 +470,10 @@ def _container(snap: Snapshot) -> Container | None:
     match _toplevel(snap.symbols):
         case TopLevel() as toplevel:
             symbols = declarations(snap.symbols)
-            return Container(snap.path, symbols, toplevel, snap)
+            named = FrozenOrderedDict(
+                (symbol.name_at, symbol) for symbol in symbols
+            )
+            return Container(snap.path, symbols, named, toplevel, snap)
         case None:
             return None
 
@@ -470,11 +491,13 @@ def _toplevel(symbols: Sequence[Symbol]) -> TopLevel | None:
 
 
 def _definition_target(container: Container, found: Occurrence) -> Target:
-    empty = found.start == found.end
-    owner = None if empty else innermost(container.symbols, found.start)
-    if owner is None:
-        return Target(container.toplevel, empty)
-    return Target(owner, owner.name_at == found.start)
+    if found.start == found.end:
+        return Target(container.toplevel, own=True)
+    named = container.named.get(found.start)
+    if named is not None:
+        return Target(named, own=True)
+    owner = innermost(container.symbols, found.start)
+    return Target(owner or container.toplevel, own=False)
 
 
 def _is_named_definition(found: Occurrence) -> bool:
@@ -482,6 +505,29 @@ def _is_named_definition(found: Occurrence) -> bool:
         found.is_definition
         and bool(found.symbol)
         and not found.symbol.startswith(LOCAL)
+        and not found.names_module
+    )
+
+
+def _alias_at(container: Container, found: Occurrence) -> Alias | None:
+    if not found.is_definition or not found.names_module:
+        return None
+    match container.named.get(found.start):
+        case Alias() as alias:
+            return alias
+        case _:
+            return None
+
+
+def _aliases(
+    documents: Sequence[Document], containers: Mapping[str, Container]
+) -> FrozenOrderedDict[tuple[str, str], Target]:
+    return FrozenOrderedDict(
+        ((found.symbol, alias.id.name), Target(alias, own=True))
+        for doc in documents
+        if (container := containers.get(doc.relative_path)) is not None
+        for found in doc.occurrences
+        if (alias := _alias_at(container, found)) is not None
     )
 
 
@@ -542,33 +588,72 @@ def _implementation_edges(
     )
 
 
-def _reference_kind(
-    found: Occurrence, target: Target, imports: Sequence[int]
-) -> EdgeKind:
-    if found.is_import or found.names_module or found.start.line in imports:
-        return EdgeKind.IMPORT
+def _reference_kind(target: Target) -> EdgeKind:
     if not target.own:
         return EdgeKind.MEMBER
     return kind_for_target(target.symbol)
 
 
+@final
+@dataclass(frozen=True, slots=True)
+class Referable:
+    defined: FrozenOrderedDict[str, Target]
+    aliases: FrozenOrderedDict[tuple[str, str], Target]
+
+    def target(
+        self, found: Occurrence, names: Mapping[Span, str]
+    ) -> Target | None:
+        if not found.names_module:
+            return self.defined.get(found.symbol)
+        match names.get(Span(found.start, found.end)):
+            case None:
+                return None
+            case name:
+                return self.aliases.get((found.symbol, name))
+
+
+def _is_reference(found: Occurrence, imports: OrderedSet[int]) -> bool:
+    return not (
+        found.is_definition or found.is_import or found.start.line in imports
+    )
+
+
+def _references(doc: Document, container: Container) -> FrozenList[Occurrence]:
+    imports = FrozenOrderedSet(container.snapshot.imports)
+    return FrozenList(
+        found for found in doc.occurrences if _is_reference(found, imports)
+    )
+
+
 def _reference_edges(
     documents: Sequence[Document],
     containers: Mapping[str, Container],
-    defined: Mapping[str, Target],
+    referable: Referable,
 ) -> FrozenList[Edge]:
     return FrozenList(
-        Edge(
-            _owner(container, found.start),
-            target.id,
-            _reference_kind(found, target, container.snapshot.imports),
-            container.path,
+        chain.from_iterable(
+            _document_reference_edges(doc, container, referable)
+            for doc in documents
+            if (container := containers.get(doc.relative_path)) is not None
         )
-        for doc in documents
-        if (container := containers.get(doc.relative_path)) is not None
-        for found in doc.occurrences
-        if not found.is_definition
-        and (target := defined.get(found.symbol)) is not None
+    )
+
+
+def _document_reference_edges(
+    doc: Document, container: Container, referable: Referable
+) -> FrozenList[Edge]:
+    names = _spelled(container.snapshot)
+    return FrozenList(
+        Edge(owner, target.id, _reference_kind(target), container.path)
+        for found in _references(doc, container)
+        if (target := referable.target(found, names)) is not None
+        for owner in container.owners(found.start)
+    )
+
+
+def _spelled(snap: Snapshot) -> FrozenOrderedDict[Span, str]:
+    return FrozenOrderedDict(
+        (named.name, named.text) for named in snap.module_names
     )
 
 
@@ -667,12 +752,16 @@ def _classes(
     )
 
 
-def _spans(
-    occurrences: Sequence[Occurrence], *, definitions: bool
-) -> FrozenOrderedDict[Span, str]:
+def _scoped(found: Occurrence, path: str) -> str:
+    if found.symbol.startswith(LOCAL):
+        return f"{found.symbol} {path}"
+    return found.symbol
+
+
+def _spans(doc: Document, *, definitions: bool) -> FrozenOrderedDict[Span, str]:
     return FrozenOrderedDict(
-        (Span(found.start, found.end), found.symbol)
-        for found in occurrences
+        (Span(found.start, found.end), _scoped(found, doc.relative_path))
+        for found in doc.occurrences
         if found.is_definition is definitions
     )
 
@@ -690,11 +779,8 @@ class Names:
         return self.referenced.get(span, self.defined.get(span, ""))
 
 
-def names_of(occurrences: Sequence[Occurrence]) -> Names:
-    return Names(
-        _spans(occurrences, definitions=True),
-        _spans(occurrences, definitions=False),
-    )
+def names_of(doc: Document) -> Names:
+    return Names(_spans(doc, definitions=True), _spans(doc, definitions=False))
 
 
 @final
@@ -737,6 +823,11 @@ class Types:
             if (cls := classes.constructed(key)) is not None
         )
 
+    def returned(self, symbol: str, classes: Classes) -> FrozenOrderedSet[str]:
+        return self.members(
+            self.returns.get(symbol, UNDECLARED).members, classes
+        )
+
     def classes_of(
         self, symbol: str, classes: Classes
     ) -> FrozenOrderedSet[str]:
@@ -745,7 +836,9 @@ class Types:
         )
 
     def elements_of(self, symbol: str) -> FrozenList[str]:
-        declared = self.declared.get(symbol, UNDECLARED)
+        declared = self.declared.get(
+            symbol, self.returns.get(symbol, UNDECLARED)
+        )
         return FrozenList(
             chain(
                 declared.elements,
@@ -857,7 +950,9 @@ def _receiver_classes(
         case Named(name):
             return types.classes_of(names.symbol_at(name), classes)
         case Construction():
-            return _constructed(receiver, names, classes)
+            return _constructed(receiver, names, classes) | types.returned(
+                names.symbol_at(receiver.callee), classes
+            )
         case _:
             assert_never(receiver)
 
@@ -895,7 +990,20 @@ def dispatched(
     return FrozenList(
         target
         for cls in receivers
-        if (target := classes.member(cls, descriptor)) is not None
+        if (target := _accessed(cls, descriptor, classes)) is not None
+    )
+
+
+def _accessed(cls: str, descriptor: str, classes: Classes) -> Target | None:
+    name = descriptor.removesuffix(METHOD_SUFFIX).removesuffix(FIELD_SUFFIX)
+    spellings = (descriptor, f"{name}{FIELD_SUFFIX}", f"{name}{METHOD_SUFFIX}")
+    return next(
+        (
+            target
+            for spelling in spellings
+            if (target := classes.member(cls, spelling)) is not None
+        ),
+        None,
     )
 
 
@@ -905,7 +1013,7 @@ def _typed_edges(
     classes: Classes,
 ) -> FrozenList[Edge]:
     found = FrozenList(
-        (container, names_of(doc.occurrences))
+        (container, names_of(doc))
         for doc in documents
         if (container := containers.get(doc.relative_path)) is not None
     )
@@ -941,22 +1049,10 @@ def _document_typed_edges(
         )
     )
     return FrozenList(
-        Edge(
-            _owner(container, at),
-            target.id,
-            kind_for_target(target.symbol),
-            container.path,
-        )
+        Edge(owner, target.id, kind_for_target(target.symbol), container.path)
         for at, target in chain(implicit, accesses)
+        for owner in container.owners(at)
     )
-
-
-def _owner(container: Container, at: Position) -> SymbolId:
-    match innermost(container.symbols, at):
-        case None:
-            return container.toplevel.id
-        case owner:
-            return owner.id
 
 
 def _kept(edge: Edge) -> bool:
@@ -981,10 +1077,11 @@ def scip_edges(
     containers = _containers(documents, meta.snapshots())
     defined = _defined(documents, containers)
     classes = _classes(documents, defined)
+    referable = Referable(defined, _aliases(documents, containers))
     edges = chain(
         _implementation_edges(_declared_implementations(documents, defined)),
         _implementation_edges(_rust_implementations(defined)),
-        _reference_edges(documents, containers, defined),
+        _reference_edges(documents, containers, referable),
         _typed_edges(documents, containers, classes),
     )
     return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))

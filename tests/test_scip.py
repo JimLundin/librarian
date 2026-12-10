@@ -99,7 +99,6 @@ def test_scip_graph_is_exact(scip_repo: Path) -> None:
     assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
         symbol("billing.py::Invoice.amount"),
         symbol("caller.py::report"),
-        symbol("caller.py::<toplevel>"),
     ))
     assert dependents(
         graph, symbol("billing.py::Invoice.amount")
@@ -125,7 +124,6 @@ def test_typed_edges(scip_repo: Path) -> None:
     assert found == FrozenOrderedSet((
         (symbol("billing.py::Invoice.amount"), EdgeKind.CALL),
         (symbol("caller.py::report"), EdgeKind.CALL),
-        (symbol("caller.py::<toplevel>"), EdgeKind.IMPORT),
     ))
 
 
@@ -257,7 +255,7 @@ def test_no_index_means_names(repo: Path) -> None:
     )
 
 
-def test_empty_range_definition_is_the_module() -> None:
+def test_a_reference_to_a_module_links_nothing() -> None:
     data = index(
         doc(
             "mod.py",
@@ -273,10 +271,7 @@ def test_empty_range_definition_is_the_module() -> None:
             "caller.py": CALLER,
         },
     )
-    assert not users(found, symbol("mod.py::total"))
-    assert users(found, symbol("mod.py::<toplevel>")) == FrozenOrderedSet((
-        symbol("caller.py::<toplevel>"),
-    ))
+    assert not found
 
 
 def test_is_implementation_relationship_links_impl_to_contract() -> None:
@@ -429,7 +424,9 @@ def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
     )
     assert (_billing("Invoice.amount"), EdgeKind.MEMBER) in kinds
     assert (symbol("src/report.rs::summary"), EdgeKind.TYPE) in kinds
-    assert (symbol("src/report.rs::<toplevel>"), EdgeKind.IMPORT) in kinds
+    assert symbol("src/report.rs::<toplevel>") not in FrozenOrderedSet(
+        src for src, _ in kinds
+    )
     assert (
         _billing("Invoice as Priced.price"),
         EdgeKind.IMPLEMENTS,

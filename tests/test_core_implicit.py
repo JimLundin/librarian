@@ -24,6 +24,7 @@ from librarian.core.implicit import (
 )
 from librarian.core.scip import (
     Classes,
+    Document,
     Names,
     Occurrence,
     Resolved,
@@ -206,6 +207,28 @@ def test_str_falls_back_to_repr_on_the_declared_class() -> None:
 def test_a_constructed_receiver_has_the_constructed_class() -> None:
     call = Conversion(Rendering.REPR, Construction(CALLEE))
     assert ids(call, BASE) == symbols("a.py::Base.__repr__")
+
+
+def test_a_called_receiver_has_the_classes_its_callee_returns() -> None:
+    types = Types(
+        FrozenOrderedDict(),
+        FrozenOrderedDict(),
+        FrozenOrderedDict({FUNCTION: resolved(LABEL, NOTE)}),
+    )
+    call = Conversion(Rendering.STR, Construction(CALLEE))
+    assert ids(call, FUNCTION, types) == symbols(
+        "a.py::Label.__str__", "a.py::Note.__str__"
+    )
+
+
+def test_a_converter_in_annotated_metadata_renders_the_annotated_type() -> None:
+    source = (
+        b"type W = Annotated[S, Serializer(str)]\nx: Annotated[S, str(y)]\n"
+    )
+    assert conversions(source) == FrozenList((
+        Conversion(Rendering.STR, Construction(span(1, 19, 20))),
+        Conversion(Rendering.STR, Named(span(2, 20, 21))),
+    ))
 
 
 def test_str_of_a_union_links_every_members_str() -> None:
@@ -433,6 +456,7 @@ def test_an_iteration_pairs_its_variable_with_its_iterable() -> None:
         Iteration(span(1, 12, 13), span(1, 17, 22)),
         Iteration(span(2, 7, 8), span(2, 17, 21)),
         Iteration(span(3, 4, 5), span(3, 9, 11)),
+        Iteration(span(5, 7, 8), span(5, 12, 13)),
     ))
 
 
@@ -459,6 +483,7 @@ UNION_CLASSES: Final = Classes(
         HOOK: class_target("Hook"),
         f"{HOOK}run().": target("Hook.run"),
         GATE: class_target("Gate"),
+        f"{GATE}name().": target("Gate.name"),
         QUIET: class_target("Quiet"),
         FUNCTION: target("build"),
     }),
@@ -480,6 +505,12 @@ def dispatched_ids(
 def test_an_access_links_the_method_on_every_member_that_has_it() -> None:
     assert dispatched_ids(f"{HOOK}run().", (HOOK, GATE, QUIET)) == symbols(
         "a.py::Hook.run", "a.py::Runner.run"
+    )
+
+
+def test_an_access_links_a_property_where_a_member_declares_a_field() -> None:
+    assert dispatched_ids(f"{HOOK}name.", (HOOK, GATE)) == symbols(
+        "a.py::Gate.name"
     )
 
 
@@ -524,10 +555,16 @@ def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
     return Occurrence(symbol, roles, found.start, found.end)
 
 
+def document_of(path: str, *occurrences: Occurrence) -> Document:
+    return Document(path, FrozenList(occurrences), FrozenList())
+
+
 def types_of(
     found: Dispatch, occurrences: Sequence[Occurrence], classes: Classes
 ) -> Types:
-    return declared_types(((found, names_of(occurrences)),), classes)
+    return declared_types(
+        ((found, names_of(document_of("a.py", *occurrences))),), classes
+    )
 
 
 def declaring(*declared: Declared) -> Dispatch:
@@ -642,7 +679,29 @@ def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
         occurrence_at(ITERABLE, "f().(items)", 0),
     )
     types = types_of(found, occurrences, UNION_CLASSES)
-    return types.classes_of("local 0", UNION_CLASSES)
+    return types.classes_of("local 0 a.py", UNION_CLASSES)
+
+
+def test_a_local_name_takes_the_type_declared_in_its_own_file() -> None:
+    found = declaring(Declared(ITEMS, naming(TypeRef(ELEMENT, "T"))))
+    files = FrozenList(
+        names_of(
+            document_of(
+                path,
+                occurrence_at(ITEMS, "local 0", 1),
+                occurrence_at(ELEMENT, declared, 0),
+                occurrence_at(ITERABLE, "local 0", 0),
+            )
+        )
+        for path, declared in (("a.py", HOOK), ("b.py", GATE))
+    )
+    types = declared_types(
+        FrozenList((found, names) for names in files), UNION_CLASSES
+    )
+    assert FrozenList(
+        types.classes_of(names.symbol_at(ITERABLE), UNION_CLASSES)
+        for names in files
+    ) == FrozenList((FrozenOrderedSet((HOOK,)), FrozenOrderedSet((GATE,))))
 
 
 SEQUENCE_OF_HOOKS: Final = holding(
@@ -657,6 +716,27 @@ def test_a_variable_takes_the_element_type_its_iterable_declares(
     declared: DeclaredType,
 ) -> None:
     assert iterated(declared, SEQUENCE) == FrozenOrderedSet((HOOK,))
+
+
+def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
+    found = Dispatch(
+        FrozenList(),
+        FrozenList((Declared(ITEMS, SEQUENCE_OF_HOOKS),)),
+        FrozenList(),
+        FrozenList((Iteration(VARIABLE, ITERABLE),)),
+        FrozenList(),
+    )
+    occurrences = (
+        occurrence_at(ITEMS, FUNCTION, 1),
+        occurrence_at(FORM, SEQUENCE, 0),
+        occurrence_at(ELEMENT, HOOK, 0),
+        occurrence_at(VARIABLE, "local 0", 1),
+        occurrence_at(ITERABLE, FUNCTION, 0),
+    )
+    types = types_of(found, occurrences, UNION_CLASSES)
+    assert types.classes_of("local 0 a.py", UNION_CLASSES) == (
+        FrozenOrderedSet((HOOK,))
+    )
 
 
 @pytest.mark.parametrize(
@@ -710,7 +790,7 @@ def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
         occurrence_at(RETURN, returned, 0),
     )
     types = types_of(found, occurrences, UNION_CLASSES)
-    return types.classes_of("local 0", UNION_CLASSES)
+    return types.classes_of("local 0 a.py", UNION_CLASSES)
 
 
 @pytest.mark.parametrize(

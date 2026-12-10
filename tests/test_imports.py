@@ -100,7 +100,7 @@ def test_a_file_without_a_grammar_imports_nothing() -> None:
 
 
 def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
-    a, c, d = repo_path("a.py"), repo_path("c.py"), repo_path("d.py")
+    a, d = repo_path("a.py"), repo_path("d.py")
     run = symbol("b.py::run")
     names = (
         SymbolImport(a, symbol("a.py::own")),
@@ -108,12 +108,10 @@ def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
         SymbolImport(a, symbol("c.py::run")),
         SymbolImport(d, run),
     )
-    scip = (SymbolImport(c, run),)
     reach = FrozenOrderedDict({"a.py": FrozenOrderedSet(("b.py",))})
-    assert file_imports(scip, names, reach) == FrozenList((
+    assert file_imports(names, reach) == FrozenList((
         FileImport("a.py", "a.py"),
         FileImport("a.py", "b.py"),
-        FileImport("c.py", "b.py"),
     ))
 
 
@@ -130,7 +128,7 @@ def test_alias() -> None:
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
     reach = importable(imported_paths(path, ALIASED.encode()), FILES)
-    assert file_imports((), (), reach) == FrozenList((
+    assert file_imports((), reach) == FrozenList((
         FileImport(path, "pkg/src/pkg/__init__.py"),
         FileImport(path, "pkg/src/pkg/a.py"),
         FileImport(path, "pkg/src/pkg/b.py"),

@@ -10,13 +10,7 @@ from ordered.types import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
 
 from librarian.core.digests import Digest
-from librarian.core.edges import (
-    CONTRACT_KINDS,
-    Edge,
-    EdgeKind,
-    Evidence,
-    of_kinds,
-)
+from librarian.core.edges import Edge, EdgeKind, Evidence, of_kinds
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
 from librarian.core.graph import (
     NameLink,
@@ -39,7 +33,9 @@ from librarian.core.scip import (
 )
 from librarian.core.selection import FileImport
 from librarian.core.symbols import (
+    Alias,
     Class,
+    Constant,
     Contract,
     File,
     Function,
@@ -80,7 +76,7 @@ from librarian.shell.infrastructure.shared.database import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "7"
+SCHEMA_VERSION: Final = "8"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -235,7 +231,18 @@ class SymbolRow:
     @property
     def symbol(self) -> Symbol:
         match self.kind, self.span, self.name_at:
-            case SymbolKind.FUNCTION, Span() as span, Position() as name_at:
+            case SymbolKind.TOPLEVEL, Span() as span, _:
+                return TopLevel(self.id.path, span, self.body)
+            case SymbolKind.FILE, _, _:
+                return File(self.id.path, self.body)
+            case _, Span() as span, Position() as name_at:
+                return self._declaration(span, name_at)
+            case _:
+                raise SymbolRowError(self.id)
+
+    def _declaration(self, span: Span, name_at: Position) -> Symbol:
+        match self.kind:
+            case SymbolKind.FUNCTION:
                 return Function(
                     self.id,
                     self.parent,
@@ -244,7 +251,7 @@ class SymbolRow:
                     self.signature,
                     self.body,
                 )
-            case SymbolKind.CLASS, Span() as span, Position() as name_at:
+            case SymbolKind.CLASS:
                 return Class(
                     self.id,
                     self.parent,
@@ -253,14 +260,16 @@ class SymbolRow:
                     self.signature,
                     self.body,
                 )
-            case SymbolKind.CONTRACT, Span() as span, Position() as name_at:
+            case SymbolKind.CONTRACT:
                 return Contract(
                     self.id, self.parent, span, name_at, self.signature
                 )
-            case SymbolKind.TOPLEVEL, Span() as span, _:
-                return TopLevel(self.id.path, span, self.body)
-            case SymbolKind.FILE, _, _:
-                return File(self.id.path, self.body)
+            case SymbolKind.CONSTANT:
+                return Constant(
+                    self.id, span, name_at, self.signature, self.body
+                )
+            case SymbolKind.ALIAS:
+                return Alias(self.id, span, name_at, self.signature)
             case _:
                 raise SymbolRowError(self.id)
 
@@ -291,6 +300,11 @@ def _placement(symbol: Symbol) -> Placement:
             | Contract(parent=parent, span=span, name_at=name_at)
         ):
             return Placement(parent, span, name_at)
+        case (
+            Constant(span=span, name_at=name_at)
+            | Alias(span=span, name_at=name_at)
+        ):
+            return Placement(None, span, name_at)
         case TopLevel(span=span):
             return Placement(None, span, None)
         case File():
@@ -752,12 +766,6 @@ class GraphStore:
 
     def file_imports(self) -> FrozenList[FileImport]:
         with connect(self.path) as db:
-            scip = fetch(
-                db,
-                SYMBOL_IMPORTS,
-                "SELECT path, dst AS target FROM graph_edges WHERE kind = ?",
-                (EdgeKind.IMPORT.value,),
-            )
             names = fetch(
                 db,
                 SYMBOL_IMPORTS,
@@ -770,13 +778,13 @@ class GraphStore:
                 "SELECT path, target, rooted FROM graph_imports",
             )
             files = FrozenList(_stored(db))
-        return file_imports(scip, names, importable(imported, files))
+        return file_imports(names, importable(imported, files))
 
     def impact(
         self,
         symbol_ids: Sequence[SymbolId],
         depth: int | None = None,
-        kinds: Sequence[EdgeKind] | None = CONTRACT_KINDS,
+        kinds: Sequence[EdgeKind] | None = None,
     ) -> FrozenOrderedDict[SymbolId, int]:
         walk = start_walk(symbol_ids, depth)
         while walk.frontier:

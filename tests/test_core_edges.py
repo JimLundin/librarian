@@ -1,7 +1,7 @@
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind, of_kinds
+from librarian.core.edges import Edge, EdgeKind, of_kinds
 from librarian.core.grouping import group
 from librarian.core.languages import (
     PYTHON,
@@ -16,27 +16,14 @@ from librarian.core.languages import (
 from tests.support import repo_path, symbol
 
 
-def test_every_kind_but_import_is_a_contract() -> None:
-    assert (
-        FrozenList((
-            EdgeKind.CALL,
-            EdgeKind.TYPE,
-            EdgeKind.MEMBER,
-            EdgeKind.IMPLEMENTS,
-            EdgeKind.REF,
-        ))
-        == CONTRACT_KINDS
-    )
-
-
 def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
     a, b = repo_path("a.py"), repo_path("b.py")
     late = Edge(symbol("b.py::b"), symbol("b.py::x"), EdgeKind.CALL, b)
     typed = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.TYPE, a)
     called = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.CALL, a)
-    imported = Edge(symbol("a.py::a"), symbol("b.py::x"), EdgeKind.IMPORT, a)
-    edges = (late, typed, called, imported)
-    assert of_kinds(edges, None) == FrozenList((imported, called, typed, late))
+    member = Edge(symbol("a.py::a"), symbol("b.py::x"), EdgeKind.MEMBER, a)
+    edges = (late, typed, called, member)
+    assert of_kinds(edges, None) == FrozenList((member, called, typed, late))
     assert of_kinds(edges, (EdgeKind.CALL,)) == FrozenList((called, late))
     assert of_kinds(edges, ()) == FrozenList()
 

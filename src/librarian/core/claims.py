@@ -24,7 +24,9 @@ from librarian.core.holds import (
 from librarian.core.selection import Exactly, One, Union
 from librarian.core.symbols import (
     MODULE,
+    Alias,
     Class,
+    Constant,
     Contract,
     File,
     Function,
@@ -214,9 +216,9 @@ def _aspects(symbol: Symbol) -> FrozenOrderedSet[Aspect]:
     match symbol:
         case Class():
             return FrozenOrderedSet(Aspect)
-        case Function():
+        case Function() | Constant():
             return FrozenOrderedSet((Aspect.BODY, Aspect.SIGNATURE))
-        case Contract():
+        case Contract() | Alias():
             return FrozenOrderedSet((Aspect.SIGNATURE,))
         case TopLevel() | File():
             return FrozenOrderedSet((Aspect.BODY,))

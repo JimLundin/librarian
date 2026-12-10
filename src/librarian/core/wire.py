@@ -12,7 +12,9 @@ from pydantic import (
 from pydantic_core import core_schema
 
 from librarian.core.symbols import (
+    Alias,
     Class,
+    Constant,
     Contract,
     File,
     Function,
@@ -53,7 +55,15 @@ def _tag(value: object) -> str | None:
     match value:
         case {"kind": str() as kind}:
             return kind
-        case Function() | Class() | Contract() | TopLevel() | File():
+        case (
+            Function()
+            | Class()
+            | Contract()
+            | Constant()
+            | Alias()
+            | TopLevel()
+            | File()
+        ):
             return kind_of(value).value
         case _:
             return None
@@ -74,6 +84,8 @@ def _symbol_schema(
             SymbolKind.FUNCTION.value: handler.generate_schema(Function),
             SymbolKind.CLASS.value: handler.generate_schema(Class),
             SymbolKind.CONTRACT.value: handler.generate_schema(Contract),
+            SymbolKind.CONSTANT.value: handler.generate_schema(Constant),
+            SymbolKind.ALIAS.value: handler.generate_schema(Alias),
             SymbolKind.TOPLEVEL.value: handler.generate_schema(TopLevel),
             SymbolKind.FILE.value: handler.generate_schema(File),
         },

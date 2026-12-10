@@ -19,6 +19,16 @@ ID_SEPARATOR: Final = "::"
 QUALIFIER: Final = "."
 NO_NAME: Final = Name("")
 NO_DIGEST: Final = Digest("")
+BOUND_NAME: Final = "left"
+BOUND_VALUE: Final = "right"
+ANNOTATION: Final = "type"
+NAME_WRAPPERS: Final = FrozenOrderedSet(("type", "generic_type"))
+NAME_PATTERNS: Final = FrozenOrderedSet((
+    "pattern_list",
+    "tuple_pattern",
+    "list_pattern",
+    "list_splat_pattern",
+))
 RUST_TYPE_WRAPPERS: Final = FrozenOrderedSet((
     "generic_type",
     "scoped_type_identifier",
@@ -30,6 +40,8 @@ class SymbolKind(StrEnum):
     FUNCTION = auto()
     CLASS = auto()
     CONTRACT = auto()
+    CONSTANT = auto()
+    ALIAS = auto()
     TOPLEVEL = auto()
     FILE = auto()
 
@@ -153,6 +165,25 @@ class Contract:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Constant:
+    id: WireId
+    span: Span
+    name_at: Position
+    signature: Digest
+    body: Digest
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Alias:
+    id: WireId
+    span: Span
+    name_at: Position
+    signature: Digest
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class TopLevel:
     path: WirePath
     span: Span
@@ -174,7 +205,7 @@ class File:
         return SymbolId(self.path, WHOLE_FILE)
 
 
-type Declaration = Function | Class | Contract
+type Declaration = Function | Class | Contract | Constant | Alias
 type Symbol = Declaration | TopLevel | File
 
 
@@ -276,20 +307,30 @@ type WireId = Annotated[
 ]
 
 
-def kind_of(symbol: Symbol) -> SymbolKind:
-    match symbol:
+def _declared_kind(declaration: Declaration) -> SymbolKind:
+    match declaration:
         case Function():
             return SymbolKind.FUNCTION
         case Class():
             return SymbolKind.CLASS
         case Contract():
             return SymbolKind.CONTRACT
+        case Constant():
+            return SymbolKind.CONSTANT
+        case Alias():
+            return SymbolKind.ALIAS
+        case _:
+            assert_never(declaration)
+
+
+def kind_of(symbol: Symbol) -> SymbolKind:
+    match symbol:
         case TopLevel():
             return SymbolKind.TOPLEVEL
         case File():
             return SymbolKind.FILE
         case _:
-            assert_never(symbol)
+            return _declared_kind(symbol)
 
 
 def signature_of(symbol: Symbol) -> Digest:
@@ -298,6 +339,8 @@ def signature_of(symbol: Symbol) -> Digest:
             Function(signature=signature)
             | Class(signature=signature)
             | Contract(signature=signature)
+            | Constant(signature=signature)
+            | Alias(signature=signature)
         ):
             return signature
         case TopLevel() | File():
@@ -308,11 +351,16 @@ def signature_of(symbol: Symbol) -> Digest:
 
 def body_of(symbol: Symbol) -> Digest:
     match symbol:
-        case Function(body=body) | Class(body=body) | TopLevel(body=body):
+        case (
+            Function(body=body)
+            | Class(body=body)
+            | Constant(body=body)
+            | TopLevel(body=body)
+        ):
             return body
         case File(content=content):
             return content
-        case Contract():
+        case Contract() | Alias():
             return NO_DIGEST
         case _:
             assert_never(symbol)
@@ -394,7 +442,7 @@ def innermost(
 
 def _declaration(symbol: Symbol) -> Declaration | None:
     match symbol:
-        case Function() | Class() | Contract():
+        case Function() | Class() | Contract() | Constant() | Alias():
             return symbol
         case TopLevel() | File():
             return None
@@ -451,7 +499,7 @@ def _scope(
 
 
 def _run(scope: Scope, run: Run, spec: LanguageSpec, source: bytes) -> Found:
-    found = _declarations(run.node, spec, source)
+    found = _declarations(scope, run.node, spec, source)
     if not found:
         return Found(
             FrozenList(),
@@ -575,6 +623,79 @@ def _contract(
     ))
 
 
+def _constant(
+    _scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    _spec: LanguageSpec,
+    source: bytes,
+) -> FrozenList[Symbol]:
+    declared = (syntax.name_node, syntax.node.child_by_field_name(ANNOTATION))
+    value = syntax.node.child_by_field_name(BOUND_VALUE)
+    return FrozenList((
+        Constant(
+            header.id,
+            header.span,
+            header.name_at,
+            _hash(
+                _normalize(
+                    b":".join(
+                        _bytes(source, node)
+                        for node in declared
+                        if node is not None
+                    )
+                )
+            ),
+            _hash(_bytes(source, value) if value is not None else b""),
+        ),
+    ))
+
+
+def _alias(
+    _scope: Scope,
+    syntax: DeclarationSyntax,
+    header: Header,
+    _spec: LanguageSpec,
+    source: bytes,
+) -> FrozenList[Symbol]:
+    return FrozenList((
+        Alias(
+            header.id,
+            header.span,
+            header.name_at,
+            _signature(header, syntax.node.end_byte, source),
+        ),
+    ))
+
+
+def _bound_names(node: Node | None, spec: LanguageSpec) -> FrozenList[Node]:
+    match node:
+        case Node(type=kind) if kind in spec.identifier_types:
+            return FrozenList((node,))
+        case Node(type=kind, named_children=[first, *_]) if (
+            kind in NAME_WRAPPERS
+        ):
+            return _bound_names(first, spec)
+        case Node(type=kind) if kind in NAME_PATTERNS:
+            return FrozenList(
+                name
+                for child in node.named_children
+                for name in _bound_names(child, spec)
+            )
+        case _:
+            return FrozenList()
+
+
+def _name_nodes(
+    definition: Node, spec: LanguageSpec
+) -> FrozenList[Node | None]:
+    named = definition.child_by_field_name(spec.name_field)
+    bound = _bound_names(definition.child_by_field_name(BOUND_NAME), spec)
+    if named is not None or not bound:
+        return FrozenList((named,))
+    return FrozenList(bound)
+
+
 def _only_named_child(node: Node) -> Node | None:
     match node.named_children:
         case [only]:
@@ -593,11 +714,23 @@ def _definition(child: Node, spec: LanguageSpec) -> Node:
             return child.child_by_field_name(field) or child
 
 
-def _builder(node: Node, spec: LanguageSpec) -> Build | None:
+def _bindings(
+    scope: Scope, spec: LanguageSpec
+) -> FrozenList[tuple[Build, FrozenOrderedSet[str]]]:
+    if scope.parent is not None:
+        return FrozenList()
+    return FrozenList((
+        (_constant, spec.constant_types),
+        (_alias, spec.alias_types),
+    ))
+
+
+def _builder(node: Node, spec: LanguageSpec, scope: Scope) -> Build | None:
     builders = FrozenList[tuple[Build, FrozenOrderedSet[str]]]((
         (_function, spec.function_types),
         (_class, spec.class_types),
         (_contract, spec.contract_types),
+        *_bindings(scope, spec),
     ))
     return next(
         (build for build, types in builders if node.type in types), None
@@ -605,20 +738,22 @@ def _builder(node: Node, spec: LanguageSpec) -> Build | None:
 
 
 def _declarations(
-    child: Node, spec: LanguageSpec, source: bytes
+    scope: Scope, child: Node, spec: LanguageSpec, source: bytes
 ) -> FrozenList[DeclarationSyntax]:
     definition = _definition(child, spec)
-    build = _builder(definition, spec)
+    build = _builder(definition, spec, scope)
     if build is None:
         return _bound_functions(definition, spec, source)
-    named = _named(definition, build, spec)
-    return FrozenList((named,) if named is not None else ())
+    return FrozenList(
+        named
+        for name_node in _name_nodes(definition, spec)
+        if (named := _named(definition, build, spec, name_node)) is not None
+    )
 
 
 def _named(
-    definition: Node, build: Build, spec: LanguageSpec
+    definition: Node, build: Build, spec: LanguageSpec, name_node: Node | None
 ) -> DeclarationSyntax | None:
-    name_node = definition.child_by_field_name(spec.name_field)
     names = _custom_names(definition, spec) or (
         (text(name_node), text(name_node)) if name_node is not None else None
     )

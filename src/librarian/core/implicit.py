@@ -1,7 +1,8 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
+from itertools import chain
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterable
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
@@ -66,7 +67,8 @@ CLASS_BOUND_METHODS: Final = FrozenOrderedSet((
     "__class_getitem__",
 ))
 UNION_FORMS: Final = FrozenOrderedSet(("Optional", "Union"))
-QUALIFIED_FORMS: Final = FrozenOrderedSet(("Annotated", "Final"))
+ANNOTATED: Final = "Annotated"
+QUALIFIED_FORMS: Final = FrozenOrderedSet((ANNOTATED, "Final"))
 BARE_QUALIFIER: Final = "Final"
 UNION_OPERATOR: Final = "|"
 GENERIC_FORMS: Final = FrozenOrderedSet(("generic_type", "subscript"))
@@ -273,6 +275,44 @@ def _site(node: Node) -> FrozenList[ImplicitCall]:
             return _interpolation(node)
         case "raise_statement":
             return _raised(node)
+        case form if form in GENERIC_FORMS:
+            return _annotated(node)
+        case _:
+            return FrozenList()
+
+
+def _called(name: Node) -> bool:
+    match name.parent:
+        case Node(type="call") as call:
+            return call.child_by_field_name("function") == name
+        case _:
+            return False
+
+
+def _converter(found: Node) -> Rendering | None:
+    if found.type != "identifier" or _called(found):
+        return None
+    return CONVERTERS.get(text(found))
+
+
+def _converters(metadata: Sequence[Node]) -> FrozenOrderedSet[Rendering]:
+    return FrozenOrderedSet(
+        rendering
+        for each in metadata
+        for found in _nodes(each)
+        if (rendering := _converter(found)) is not None
+    )
+
+
+def _annotated(node: Node) -> FrozenList[ImplicitCall]:
+    form, arguments = _generic(node)
+    match _type_ref(form), arguments:
+        case TypeRef(text=name), [annotated, *metadata] if name == ANNOTATED:
+            return FrozenList(
+                Conversion(rendering, Construction(member.name))
+                for rendering in _converters(metadata)
+                for member in _declared_type(annotated).members
+            )
         case _:
             return FrozenList()
 
@@ -536,11 +576,21 @@ def _iteration(node: Node) -> Iteration | None:
         return None
     match (
         node.child_by_field_name("left"),
-        _name(node.child_by_field_name("right")),
+        _iterated(node.child_by_field_name("right")),
     ):
         case Node(type="identifier") as variable, Span() as iterable:
             return Iteration(span_of(variable), iterable)
         case _:
+            return None
+
+
+def _iterated(iterable: Node | None) -> Span | None:
+    match _receiver(iterable):
+        case Named(name):
+            return name
+        case Construction(callee):
+            return callee
+        case None:
             return None
 
 
@@ -585,4 +635,75 @@ def dispatch(path: RepoPath, source: bytes) -> Dispatch:
         FrozenList(
             found for node in nodes if (found := _access(node)) is not None
         ),
+    )
+
+
+def _imported_name(node: Node | None) -> tuple[str, str] | None:
+    match node:
+        case Node(type="dotted_name", named_children=[*_, last]):
+            return text(last), text(last)
+        case Node(type="aliased_import"):
+            return _renamed(node)
+        case _:
+            return None
+
+
+def _renamed(node: Node) -> tuple[str, str] | None:
+    match (
+        node.child_by_field_name("alias"),
+        _imported_name(node.child_by_field_name("name")),
+    ):
+        case Node() as alias, (_, original):
+            return text(alias), original
+        case _:
+            return None
+
+
+def _bound_names(node: Node) -> FrozenList[tuple[str, str]]:
+    match node.type:
+        case "import_from_statement":
+            return FrozenList(
+                found
+                for name in node.children_by_field_name("name")
+                if (found := _imported_name(name)) is not None
+            )
+        case "type_alias_statement":
+            return FrozenList(
+                (name, name) for name in map(text, _alias_names(node))
+            )
+        case _:
+            return FrozenList()
+
+
+def _alias_names(node: Node) -> FrozenList[Node]:
+    left = node.child_by_field_name("left")
+    match left.named_children if left is not None else ():
+        case [Node(type="identifier") as name]:
+            return FrozenList((name,))
+        case [Node(type="generic_type", named_children=[name, *_])]:
+            return FrozenList((name,))
+        case _:
+            return FrozenList()
+
+
+def module_names(path: RepoPath, source: bytes) -> FrozenList[TypeRef]:
+    if spec_for(str(path)) is not PYTHON:
+        return FrozenList()
+    root = parse(PYTHON, source).root_node
+    bound = FrozenOrderedDict(
+        pair for node in root.children for pair in _bound_names(node)
+    )
+    return FrozenList(
+        chain.from_iterable(_named_in(child, bound) for child in root.children)
+    )
+
+
+def _named_in(node: Node, bound: Mapping[str, str]) -> FrozenList[TypeRef]:
+    if node.type in PYTHON.import_types:
+        return FrozenList()
+    return FrozenList(
+        TypeRef(span_of(found), name)
+        for found in _nodes(node)
+        if found.type == "identifier"
+        and (name := bound.get(text(found))) is not None
     )

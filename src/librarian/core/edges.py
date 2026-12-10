@@ -1,12 +1,14 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from typing import Final, assert_never, final
+from typing import assert_never, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import (
+    Alias,
     Class,
+    Constant,
     Contract,
     File,
     Function,
@@ -21,7 +23,6 @@ class EdgeKind(StrEnum):
     CALL = auto()
     TYPE = auto()
     MEMBER = auto()
-    IMPORT = auto()
     IMPLEMENTS = auto()
     REF = auto()
 
@@ -30,11 +31,6 @@ class Evidence(StrEnum):
     SCIP = auto()
     NAME = auto()
     FIXTURE = auto()
-
-
-CONTRACT_KINDS: Final = FrozenList(
-    kind for kind in EdgeKind if kind is not EdgeKind.IMPORT
-)
 
 
 @final
@@ -51,9 +47,9 @@ def kind_for_target(target: Symbol | None) -> EdgeKind:
     match target:
         case Function():
             return EdgeKind.CALL
-        case Class() | Contract():
+        case Class() | Contract() | Alias():
             return EdgeKind.TYPE
-        case TopLevel() | File() | None:
+        case Constant() | TopLevel() | File() | None:
             return EdgeKind.REF
         case _:
             assert_never(target)

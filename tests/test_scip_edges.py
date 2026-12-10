@@ -78,33 +78,77 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
         _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
         _edge("a.py::C.m", "a.py::C", EdgeKind.TYPE, "a.py"),
         _edge("a.py::C.m", "a.py::<toplevel>", EdgeKind.MEMBER, "a.py"),
-        _edge("a.py::<toplevel>", "a.py::C", EdgeKind.IMPORT, "a.py"),
-        _edge("a.py::C.m", "a.py::ff", EdgeKind.IMPORT, "a.py"),
         _edge("a.py::<toplevel>", "a.py::C", EdgeKind.TYPE, "a.py"),
     ))
 
 
-def test_an_empty_range_definition_is_an_import_of_the_module() -> None:
+ALIASED: Final = (
+    b"def read(t):\n    return t\n\n\ntype Id = Annotated[int, read]\n"
+)
+ALIAS_USER: Final = (
+    b"from b import Id\n\n\ndef f(x: Id) -> None:\n    return None\n"
+)
+
+
+def test_a_use_of_an_alias_links_the_alias_and_its_value_its_uses() -> None:
     data = index(
         document(
+            "b.py",
+            occurrence("py b/__init__:", (0, 0, 0), DEFINITION),
+            occurrence("py b/read().", (0, 4, 8), DEFINITION),
+            occurrence("py b/", (4, 5, 7), DEFINITION),
+            occurrence("py b/read().", (4, 25, 29)),
+        ),
+        document(
             "a.py",
-            occurrence("py a/", (0, 0, 0), DEFINITION),
-            occurrence("py a/", (4, 11, 13)),
-        )
+            occurrence("py a/f().", (3, 4, 5), DEFINITION),
+            occurrence("py b/__init__:", (0, 5, 6)),
+            occurrence("py b/", (0, 14, 16)),
+            occurrence("py b/", (3, 9, 11)),
+        ),
     )
-    assert edges(data, {"a.py": SOURCE}) == FrozenList((
-        _edge("a.py::f", "a.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
+    assert edges(data, {"a.py": ALIAS_USER, "b.py": ALIASED}) == FrozenList((
+        _edge("b.py::Id", "b.py::read", EdgeKind.CALL, "b.py"),
+        _edge("a.py::f", "b.py::Id", EdgeKind.TYPE, "a.py"),
     ))
 
 
-def test_a_reference_to_a_module_is_an_import_off_the_import_lines() -> None:
-    module = "py `b`/__init__:"
+def test_a_reference_to_a_module_that_names_no_alias_links_nothing() -> None:
     data = index(
-        document("b.py", occurrence(module, (0, 0, 0), DEFINITION)),
-        document("a.py", occurrence(module, (4, 11, 13))),
+        document("b.py", occurrence("py b/__init__:", (0, 0, 0), DEFINITION)),
+        document(
+            "a.py",
+            occurrence("py b/__init__:", (4, 11, 13)),
+            occurrence("py b/", (3, 9, 11)),
+        ),
     )
-    assert edges(data, {"a.py": SOURCE, "b.py": BASE_SOURCE}) == FrozenList((
-        _edge("a.py::f", "b.py::<toplevel>", EdgeKind.IMPORT, "a.py"),
+    assert not edges(data, {"a.py": ALIAS_USER, "b.py": BASE_SOURCE})
+
+
+CONSTANTS: Final = b"def g():\n    return 1\n\n\nLIMIT = g()\nLOW, HIGH = g(), 2\n\n\ndef f():\n    return HIGH\n"
+
+
+def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
+    None
+):
+    data = index(
+        document(
+            "a.py",
+            occurrence("py a/g().", (0, 4, 5), DEFINITION),
+            occurrence("py a/LIMIT.", (4, 0, 5), DEFINITION),
+            occurrence("py a/LOW.", (5, 0, 3), DEFINITION),
+            occurrence("py a/HIGH.", (5, 5, 9), DEFINITION),
+            occurrence("py a/f().", (8, 4, 5), DEFINITION),
+            occurrence("py a/g().", (4, 8, 9)),
+            occurrence("py a/g().", (5, 12, 13)),
+            occurrence("py a/HIGH.", (9, 11, 15)),
+        )
+    )
+    assert edges(data, {"a.py": CONSTANTS}) == FrozenList((
+        _edge("a.py::LIMIT", "a.py::g", EdgeKind.CALL, "a.py"),
+        _edge("a.py::LOW", "a.py::g", EdgeKind.CALL, "a.py"),
+        _edge("a.py::HIGH", "a.py::g", EdgeKind.CALL, "a.py"),
+        _edge("a.py::f", "a.py::HIGH", EdgeKind.REF, "a.py"),
     ))
 
 
