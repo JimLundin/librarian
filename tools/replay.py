@@ -35,7 +35,7 @@ from librarian.core.tree import (
     read_path,
 )
 from librarian.core.wire import Listed
-from librarian.shell.application import DB_ENV, Librarian, record
+from librarian.shell.application import DB_ENV, Librarian, index_stale, record
 from librarian.shell.interfaces.library import Keys
 from tools.replay_recorder import DUMP_ENV, RECORDER_ENV
 
@@ -251,6 +251,15 @@ class Launch:
 class Runs:
     keyed: Finished
     full: Finished
+    timings: Timings
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Picked:
+    keys: Keys
+    files: FrozenList[File]
+    selected: FrozenOrderedSet[RepoPath]
     timings: Timings
 
 
@@ -510,7 +519,7 @@ def _in_tree(
 
 def _rebuilt(librarian: Librarian) -> float:
     started = monotonic()
-    if librarian.index_stale():
+    if index_stale(librarian, ()):
         _ = librarian.build_index()
     return monotonic() - started
 
@@ -614,16 +623,42 @@ def _replayed(
     )
 
 
+def _picked(librarian: Librarian, passed: Mapping[RepoPath, Key]) -> Picked:
+    rebuild = _rebuilt(librarian)
+    refreshing = monotonic()
+    keys = _refreshed(librarian)
+    files = suite_files(keys.tree)
+    keying = monotonic()
+    selected = chosen(_keys(keys, files), passed)
+    return Picked(
+        keys,
+        files,
+        selected,
+        Timings(rebuild, keying - refreshing, monotonic() - keying),
+    )
+
+
+def _record_run(librarian: Librarian, dumps: Path, commit: str) -> None:
+    dumped = _ran(dumps / commit)
+    record(
+        librarian,
+        commit,
+        FrozenOrderedDict((Path(each.test), each.codes) for each in dumped),
+        FrozenOrderedDict(
+            (
+                Path(each.test),
+                FrozenOrderedSet(Path(path) for path in each.opened),
+            )
+            for each in dumped
+        ),
+    )
+
+
 def _by_keys(
     context: Context, commit: str, replay: Replay, full: Finished
 ) -> Replay:
-    rebuild = _rebuilt(context.librarian)
-    refreshing = monotonic()
-    keys = _refreshed(context.librarian)
-    files = suite_files(keys.tree)
-    keying = monotonic()
-    selected = chosen(_keys(keys, files), replay.passed)
-    keyed_at = monotonic()
+    picked = _picked(context.librarian, replay.passed)
+    keys, files, selected = picked.keys, picked.files, picked.selected
     keyed = _outcome(
         _keyed(context, commit, FrozenList(selected)),
         commit=commit,
@@ -641,27 +676,13 @@ def _by_keys(
             assert_never(keyed)
     recording = monotonic()
     if selected:
-        dumped = _ran(context.scratch.dumps / commit)
-        record(
-            keys.librarian,
-            commit,
-            FrozenOrderedDict((Path(each.test), each.codes) for each in dumped),
-            FrozenOrderedDict(
-                (
-                    Path(each.test),
-                    FrozenOrderedSet(Path(path) for path in each.opened),
-                )
-                for each in dumped
-            ),
-        )
+        _record_run(keys.librarian, context.scratch.dumps, commit)
     rekeyed = _keys(
         keys, FrozenList(file for file in files if file.path in selected)
     )
     ran = FrozenOrderedSet(str(path) for path in selected)
-    timings = Timings(
-        rebuild,
-        keying - refreshing,
-        keyed_at - keying + monotonic() - recording,
+    timings = replace(
+        picked.timings, keying=picked.timings.keying + monotonic() - recording
     )
     step = _replayed(commit, files, ran, Runs(keyed, full, timings))
     return replace(

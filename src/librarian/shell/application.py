@@ -365,36 +365,8 @@ class Librarian:
                     partial(by_others, author, changes, session, self._base())
                 )
 
-    def _index_source(
-        self, built: IndexMeta | None, staged: Sequence[str]
-    ) -> IndexSource:
-        return IndexSource(
-            self._plan_index().commands,
-            self.checkout.changed_since(
-                built.commit if built is not None else None
-            ),
-            FrozenList(staged),
-        )
-
-    def _index_stale(self, staged: Sequence[str]) -> bool:
-        built = self.index.built()
-        return stale(built, self._index_source(built, staged))
-
-    def index_stale(self) -> bool:
-        return self._index_stale(())
-
     def _reindex(self, staged: Sequence[str]) -> bool:
-        return self._index_stale(staged) and self._rebuild()
-
-    def _plan_index(self) -> IndexPlan:
-        if self.indexers is not None:
-            return given(configured(self.indexers))
-        return plan(
-            self.checkout.tracked_files(),
-            available(),
-            has_tsconfig=self.checkout.has(TSCONFIG),
-            has_uv_lock=self.checkout.has(UV_LOCK),
-        )
+        return index_stale(self, staged) and self._rebuild()
 
     def _record_index(self, commands: Sequence[str]) -> IndexMeta:
         return self.index.write_meta(
@@ -439,13 +411,42 @@ class Librarian:
         return CodeMap(base, symbols, edges, changes, impact)
 
     def build_index(self) -> IndexPlan:
-        chosen = self._plan_index()
+        chosen = _index_plan(self)
         _ = self.index.build(
             self.checkout.root,
             chosen,
             partial(self._record_index, chosen.commands),
         )
         return chosen
+
+
+def _index_plan(librarian: Librarian) -> IndexPlan:
+    checkout = librarian.checkout
+    if librarian.indexers is not None:
+        return given(configured(librarian.indexers))
+    return plan(
+        checkout.tracked_files(),
+        available(),
+        has_tsconfig=checkout.has(TSCONFIG),
+        has_uv_lock=checkout.has(UV_LOCK),
+    )
+
+
+def _index_source(
+    librarian: Librarian, built: IndexMeta | None, staged: Sequence[str]
+) -> IndexSource:
+    return IndexSource(
+        _index_plan(librarian).commands,
+        librarian.checkout.changed_since(
+            built.commit if built is not None else None
+        ),
+        FrozenList(staged),
+    )
+
+
+def index_stale(librarian: Librarian, staged: Sequence[str]) -> bool:
+    built = librarian.index.built()
+    return stale(built, _index_source(librarian, built, staged))
 
 
 def _sources(
