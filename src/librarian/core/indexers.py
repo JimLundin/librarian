@@ -20,6 +20,7 @@ PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
 SITE_PACKAGES: Final = "site-packages"
 SEARCH_PATHS: Final = 'python -I -c "import sys; print(*sys.path, sep=chr(10))"'
+MANIFEST_LEVELS: Final = 2
 
 
 class Tool(StrEnum):
@@ -41,7 +42,9 @@ class Indexer:
 
     def matches(self, path: str) -> bool:
         pure = PurePosixPath(path)
-        return pure.suffix in self.suffixes or pure.name in self.names
+        return pure.suffix in self.suffixes or (
+            pure.name in self.names and len(pure.parts) <= MANIFEST_LEVELS
+        )
 
 
 @final

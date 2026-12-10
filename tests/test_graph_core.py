@@ -82,6 +82,19 @@ def test_indexers_match_by_suffix_or_file_name() -> None:
     assert not wanted(("README.md",))
 
 
+def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
+    None
+):
+    tree = ("src/a.py", "tests/data/repos/imports-rs/Cargo.toml")
+    assert plan(
+        tree,
+        FrozenOrderedSet((Tool.RUSTUP,)),
+        has_tsconfig=True,
+        has_uv_lock=False,
+    ) == IndexPlan(FrozenList(), FrozenList(), FrozenList((PYTHON,)), None)
+    assert wanted(("rust/Cargo.toml",)) == FrozenList((RUST,))
+
+
 def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
     assert (
         command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=False)
