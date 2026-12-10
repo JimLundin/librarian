@@ -80,7 +80,7 @@ from librarian.shell.infrastructure.shared.database import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "9"
+SCHEMA_VERSION: Final = "10"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -169,12 +169,21 @@ CREATE TABLE IF NOT EXISTS graph_ran (
     symbol TEXT NOT NULL,
     PRIMARY KEY (test, symbol)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_opened (
+    test TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (test, path)
+) WITHOUT ROWID;
 """
 DECLARATIONS: Final = json.dumps([
     SymbolKind.FUNCTION.value,
     SymbolKind.CLASS.value,
     SymbolKind.CONTRACT.value,
 ])
+STALE_RUNS: Final = FrozenList((
+    "DELETE FROM graph_ran WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
+    "DELETE FROM graph_opened WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
+))
 DROP: Final = """
 DROP TABLE IF EXISTS graph_files;
 DROP TABLE IF EXISTS graph_meta;
@@ -188,6 +197,7 @@ DROP TABLE IF EXISTS graph_requests;
 DROP TABLE IF EXISTS graph_fixture_edges;
 DROP TABLE IF EXISTS graph_recordings;
 DROP TABLE IF EXISTS graph_ran;
+DROP TABLE IF EXISTS graph_opened;
 """
 
 
@@ -209,6 +219,12 @@ class RecordingRow:
 @dataclass(frozen=True, slots=True)
 class RanRow:
     symbol: WireId
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class OpenedRow:
+    path: WirePath
 
 
 @final
@@ -392,6 +408,8 @@ type RecordedTestRows = Listed[RecordedTest]
 RECORDED_TESTS: Final = TypeAdapter[RecordedTestRows](RecordedTestRows)
 type RanRows = Listed[RanRow]
 RAN: Final = TypeAdapter[RanRows](RanRows)
+type OpenedRows = Listed[OpenedRow]
+OPENED: Final = TypeAdapter[OpenedRows](OpenedRows)
 type ExactnessRows = Listed[Exactness]
 EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
 
@@ -824,10 +842,14 @@ class GraphStore:
 
     def record(self, run: str, recordings: Sequence[Recording]) -> None:
         with transaction(self.path) as db:
-            _ = db.executemany(
-                "DELETE FROM graph_ran WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
-                ((str(each.test), str(each.test), run) for each in recordings),
-            )
+            for stale in STALE_RUNS:
+                _ = db.executemany(
+                    stale,
+                    (
+                        (str(each.test), str(each.test), run)
+                        for each in recordings
+                    ),
+                )
             _ = db.executemany(
                 "INSERT OR REPLACE INTO graph_recordings VALUES (?, ?, ?, ?)",
                 (
@@ -841,6 +863,14 @@ class GraphStore:
                     (str(each.test), str(symbol_id))
                     for each in recordings
                     for symbol_id in each.symbols
+                ),
+            )
+            _ = db.executemany(
+                "INSERT OR IGNORE INTO graph_opened VALUES (?, ?)",
+                (
+                    (str(each.test), str(path))
+                    for each in recordings
+                    for path in each.opened
                 ),
             )
 
@@ -858,6 +888,12 @@ class GraphStore:
                 "SELECT symbol FROM graph_ran WHERE test = ? ORDER BY symbol",
                 (str(test),),
             )
+            opened = fetch(
+                db,
+                OPENED,
+                "SELECT path FROM graph_opened WHERE test = ? ORDER BY path",
+                (str(test),),
+            )
         match found:
             case RecordingRow(test=test_path, content=content, at=at):
                 return Recording(
@@ -865,6 +901,7 @@ class GraphStore:
                     content,
                     at,
                     FrozenOrderedSet(row.symbol for row in ran),
+                    FrozenOrderedSet(row.path for row in opened),
                 )
             case _:
                 return None

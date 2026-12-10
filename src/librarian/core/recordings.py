@@ -13,8 +13,6 @@ from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
-    Minus,
-    OfLanguage,
     One,
     Under,
     UsedBy,
@@ -30,11 +28,11 @@ from librarian.core.symbols import (
     declarations,
     scope_of,
 )
-from librarian.core.tree import Directory, Language, RepoPath, WirePath
+from librarian.core.tree import File, RepoPath, WirePath
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import File, FileTree
+lazy from librarian.core.tree import FileTree
 
 
 @final
@@ -60,6 +58,7 @@ class Recording:
     content: Digest
     commit: Commit
     symbols: FrozenOrderedSet[WireId]
+    opened: FrozenOrderedSet[WirePath]
 
 
 def _holds(declaration: Declaration, line: int) -> bool:
@@ -147,12 +146,10 @@ def _owned(owner: Class, tree: FileTree) -> FrozenList[Read]:
     ))
 
 
-def _beside(test: File, tree: FileTree) -> FrozenList[Read]:
-    match tree.directory(RepoPath(test.path.parts[:-1])):
-        case Directory() as directory:
-            under = Under(directory)
-            others = Minus(under, OfLanguage(under, Language.PYTHON))
-            return FrozenList((Read(others, Aspect.BODY),))
+def _opened(path: RepoPath, tree: FileTree) -> FrozenList[Read]:
+    match tree.file(path):
+        case File() as file:
+            return FrozenList((Read(Exactly(file), Aspect.BODY),))
         case _:
             return FrozenList()
 
@@ -172,7 +169,11 @@ def _recorded(
             for read in _owned(owner, session.tree)
         ),
         Read(Exactly(test), Aspect.BODY),
-        *_beside(test, session.tree),
+        *(
+            read
+            for path in recording.opened
+            for read in _opened(path, session.tree)
+        ),
     ))
 
 

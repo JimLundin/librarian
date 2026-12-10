@@ -75,11 +75,18 @@ TRIPLE: Final = """from calc import triple
 def test_triple():
     assert triple(1) == 3
 """
+DATA: Final = """from pathlib import Path
+
+
+def test_data():
+    assert Path(__file__).with_name("data.json").read_text() == "1"
+"""
 TESTS: Final = FrozenOrderedDict((
     ("test_box", BOX),
     ("test_plain", PLAIN),
     ("test_double", DOUBLE),
     ("test_triple", TRIPLE),
+    ("test_data", DATA),
 ))
 NAMES: Final = FrozenList(TESTS)
 
@@ -90,6 +97,7 @@ def _repo(pytester: pytest.Pytester) -> None:
         "__pycache__/\n", encoding="utf-8"
     )
     _ = pytester.makepyfile(calc=CALC, **TESTS)
+    _ = (pytester.path / "data.json").write_text("1", encoding="utf-8")
 
 
 def _recorded(pytester: pytest.Pytester) -> None:
@@ -128,6 +136,11 @@ def _rewritten(pytester: pytest.Pytester, before: str, after: str) -> None:
         path.read_text(encoding="utf-8").replace(before, after),
         encoding="utf-8",
     )
+    stage(pytester.path)
+
+
+def _written(pytester: pytest.Pytester, name: str, text: str) -> None:
+    _ = (pytester.path / name).write_text(text, encoding="utf-8")
     stage(pytester.path)
 
 
@@ -173,6 +186,26 @@ def test_a_class_attribute_rekeys_the_tests_that_ran_its_methods(
     assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
         "test_box",
         "test_plain",
+    ))
+
+
+def test_a_data_file_no_test_opens_rekeys_nothing(
+    pytester: pytest.Pytester,
+) -> None:
+    _recorded(pytester)
+    before = _test_keys(pytester)
+    _written(pytester, "unread.json", "2")
+    assert not _changed(before, _test_keys(pytester))
+
+
+def test_a_changed_data_file_rekeys_only_the_test_that_opened_it(
+    pytester: pytest.Pytester,
+) -> None:
+    _recorded(pytester)
+    before = _test_keys(pytester)
+    _written(pytester, "data.json", "2")
+    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
+        "test_data",
     ))
 
 

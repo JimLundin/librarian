@@ -1,10 +1,16 @@
 from dataclasses import dataclass
 from functools import partial
-from os import environ, getpid
-from sys import monitoring
+from os import PathLike, environ, fspath, getpid
+from pathlib import Path
+from sys import addaudithook, monitoring
 from typing import Final, final
-lazy from collections.abc import Callable, Generator, Mapping, Sequence
-lazy from pathlib import Path
+lazy from collections.abc import (
+    Callable,
+    Generator,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 lazy from types import CodeType
 
 import pytest
@@ -17,7 +23,11 @@ RUN_ENV: Final = "PYTEST_XDIST_TESTRUNUID"
 TOOL_IDS: Final = range(6)
 NAME: Final = "librarian-recorder"
 
-type Save = Callable[[Mapping[Path, Sequence[CodeType]]], None]
+OPEN: Final = "open"
+
+type Save = Callable[
+    [Mapping[Path, Sequence[CodeType]], Mapping[Path, Iterable[Path]]], None
+]
 
 
 @final
@@ -31,6 +41,17 @@ class NoFreeToolError(RuntimeError):
 class FixtureRun:
     baseid: str
     codes: FrozenList[CodeType]
+
+
+def _text(path: object) -> str | None:
+    match path:
+        case str():
+            return path
+        case PathLike():
+            found = fspath(path)
+            return found if isinstance(found, str) else None
+        case _:
+            return None
 
 
 def _free_tool() -> int:
@@ -47,8 +68,21 @@ class Recorder:
         self._ran: dict[Path, list[CodeType]] = {}
         self._fixtures: dict[str, list[FixtureRun]] = {}
         self._current: list[CodeType] = []
+        self._opened: dict[Path, dict[Path, None]] = {}
+        self._opening: dict[Path, None] | None = None
         self._path: Path | None = None
         self._tool = _free_tool()
+        addaudithook(self._audit)
+
+    def _audit(self, event: str, args: Sequence[object]) -> None:
+        opening = self._opening
+        if opening is None or event != OPEN:
+            return
+        match _text(args[0]):
+            case str() as path:
+                opening[Path(path).absolute()] = None
+            case None:
+                return
 
     def pytest_configure(self) -> None:
         _ = monitoring.use_tool_id(self._tool, TOOL)
@@ -73,6 +107,7 @@ class Recorder:
             return
         self._path = path
         self._current = self._ran.setdefault(path, [])
+        self._opening = self._opened.setdefault(path, {})
         monitoring.restart_events()
 
     @pytest.hookimpl(wrapper=True)
@@ -122,8 +157,9 @@ class Recorder:
         return found
 
     def pytest_sessionfinish(self) -> None:
+        self._opening = None
         self._stop()
-        self._save(self._ran)
+        self._save(self._ran, self._opened)
 
 
 def pytest_configure(config: pytest.Config) -> None:

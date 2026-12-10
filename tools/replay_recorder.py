@@ -7,7 +7,7 @@ from os import environ, getpid
 from pathlib import Path
 from sys import modules
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from types import CodeType, ModuleType
 
 import pytest
@@ -44,9 +44,17 @@ def _code(code: CodeType) -> Mapping[str, str | int]:
     }
 
 
-def dump(into: Path, ran: Mapping[Path, Sequence[CodeType]]) -> None:
+def dump(
+    into: Path,
+    ran: Mapping[Path, Sequence[CodeType]],
+    opened: Mapping[Path, Iterable[Path]],
+) -> None:
     files = [
-        {"test": str(test), "codes": [_code(code) for code in codes]}
+        {
+            "test": str(test),
+            "codes": [_code(code) for code in codes],
+            "opened": [str(path) for path in opened.get(test, ())],
+        }
         for test, codes in ran.items()
     ]
     _ = (into / f"{getpid()}.json").write_text(dumps(files), encoding="utf-8")

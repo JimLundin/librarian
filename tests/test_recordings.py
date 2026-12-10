@@ -81,6 +81,7 @@ def _recording(*names: str) -> Recording:
         Digest("digest"),
         Commit("commit"),
         FrozenOrderedSet(symbol(name) for name in names),
+        FrozenOrderedSet(),
     )
 
 

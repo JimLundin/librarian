@@ -123,6 +123,7 @@ class RanCode:
 class RanFile:
     test: str
     codes: Listed[RanCode]
+    opened: Listed[str]
 
 
 DUMP: Final = TypeAdapter(Listed[RanFile])
@@ -440,9 +441,9 @@ def _keys(
     )
 
 
-def _ran(dumps: Path) -> FrozenOrderedDict[Path, FrozenList[RanCode]]:
-    return FrozenOrderedDict(
-        (Path(each.test), each.codes)
+def _ran(dumps: Path) -> FrozenList[RanFile]:
+    return FrozenList(
+        each
         for dump in sorted(dumps.glob("*.json"))
         for each in DUMP.validate_json(dump.read_bytes())
     )
@@ -544,7 +545,19 @@ def _by_keys(
         case _:
             assert_never(keyed)
     if selected:
-        record(keys.librarian, commit, _ran(context.scratch.dumps / commit))
+        dumped = _ran(context.scratch.dumps / commit)
+        record(
+            keys.librarian,
+            commit,
+            FrozenOrderedDict((Path(each.test), each.codes) for each in dumped),
+            FrozenOrderedDict(
+                (
+                    Path(each.test),
+                    FrozenOrderedSet(Path(path) for path in each.opened),
+                )
+                for each in dumped
+            ),
+        )
     rekeyed = _keys(
         keys, FrozenList(file for file in files if file.path in selected)
     )

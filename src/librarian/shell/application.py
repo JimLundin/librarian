@@ -2,7 +2,7 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Final, Protocol, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Container, Iterable, Mapping, Sequence
 lazy from pathlib import PurePath
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -36,7 +36,13 @@ from librarian.core.recordings import ran as ran_symbols
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
-from librarian.core.tree import InvalidPath, RepoPath, parse_path
+from librarian.core.tree import (
+    InvalidPath,
+    Language,
+    RepoPath,
+    language_of,
+    parse_path,
+)
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
@@ -88,6 +94,7 @@ class Code(Protocol):
 class Recorded:
     commit: Commit
     symbols: FrozenList[Symbol]
+    data: FrozenOrderedDict[Path, RepoPath]
 
 
 def _start(code: Code, path: RepoPath) -> Start:
@@ -451,8 +458,39 @@ def _sources(
     )
 
 
+def _datum(
+    checkout: Checkout, tracked: Container[str], filename: Path
+) -> RepoPath | None:
+    relative = checkout.relative(filename)
+    if relative is None or relative not in tracked:
+        return None
+    match parse_path(relative):
+        case RepoPath() as path if language_of(path) != Language.PYTHON:
+            return path
+        case _:
+            return None
+
+
+def _data(
+    checkout: Checkout, opened: Mapping[Path, Iterable[Path]]
+) -> FrozenOrderedDict[Path, RepoPath]:
+    tracked = FrozenOrderedSet(checkout.tracked_files(untracked=True))
+    filenames = FrozenOrderedSet(
+        name for names in opened.values() for name in names
+    )
+    return FrozenOrderedDict(
+        (filename, path)
+        for filename in filenames
+        if (path := _datum(checkout, tracked, filename)) is not None
+    )
+
+
 def _recording(
-    librarian: Librarian, test: Path, starts: Sequence[Start], found: Recorded
+    librarian: Librarian,
+    test: Path,
+    starts: Sequence[Start],
+    opened: Iterable[Path],
+    found: Recorded,
 ) -> Recording | None:
     checkout = librarian.checkout
     relative = checkout.relative(test)
@@ -465,13 +503,21 @@ def _recording(
                 content,
                 found.commit,
                 ran_symbols(found.symbols, starts),
+                FrozenOrderedSet(
+                    path
+                    for name in opened
+                    if (path := found.data.get(name)) is not None
+                ),
             )
         case _:
             return None
 
 
 def record(
-    librarian: Librarian, run: str, ran: Mapping[Path, Sequence[Code]]
+    librarian: Librarian,
+    run: str,
+    ran: Mapping[Path, Sequence[Code]],
+    opened: Mapping[Path, Iterable[Path]],
 ) -> None:
     match librarian.checkout.head_commit():
         case None:
@@ -486,9 +532,16 @@ def record(
             for path in FrozenOrderedSet(sources.values())
             for symbol in librarian.symbols(str(path))
         ),
+        _data(librarian.checkout, opened),
     )
     recordings = (
-        _recording(librarian, test, _starts(codes, sources), found)
+        _recording(
+            librarian,
+            test,
+            _starts(codes, sources),
+            opened.get(test, ()),
+            found,
+        )
         for test, codes in ran.items()
     )
     librarian.graph.record(
