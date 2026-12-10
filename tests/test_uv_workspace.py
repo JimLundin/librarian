@@ -1,9 +1,7 @@
-from shutil import which
 from typing import Final
 lazy from pathlib import Path
 
-import pytest
-from ordered.types import FrozenOrderedDict, FrozenOrderedSet
+from ordered.types import FrozenOrderedSet
 
 from librarian.core.edges import EdgeKind
 from librarian.core.selection import (
@@ -17,9 +15,9 @@ from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
 from tests.support import (
     BUILD,
+    NEEDS_INDEXER,
     commit,
     init,
-    python_package,
     stage,
     symbol,
     tracked_file,
@@ -72,9 +70,7 @@ def _workspace(root: Path) -> None:
     commit(root, "init")
 
 
-@pytest.mark.skipif(
-    which("npx") is None or which("uv") is None, reason="needs npx and uv"
-)
+@NEEDS_INDEXER
 def test_python_index_links_imports_between_workspace_packages(
     tmp_path: Path,
 ) -> None:
@@ -92,36 +88,16 @@ def test_python_index_links_imports_between_workspace_packages(
     )
 
 
-PACKAGE_FILES: Final = FrozenOrderedDict[str, str]((
-    ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
-    ("src/pkg/sub/__init__.py", "NAME = 'sub'\n"),
-    ("src/pkg/sub/mod.py", "def run() -> int:\n    return 1\n"),
-    ("src/pkg/other.py", "def idle() -> int:\n    return 0\n"),
-    (
-        "tests/t.py",
-        "def test_run() -> None:\n    from pkg.sub import mod\n\n    assert mod.run() == 1\n",
-    ),
-))
-
-
-@pytest.mark.skipif(
-    which("npx") is None or which("uv") is None, reason="needs npx and uv"
-)
+@NEEDS_INDEXER
 def test_a_module_imported_from_its_package_links_it_and_its_packages(
-    tmp_path: Path,
+    indexed_package: Librarian,
 ) -> None:
-    root = tmp_path / "package"
-    python_package(root, PACKAGE_FILES)
-    found = Librarian.at(root, {})
-    assert found is not None
-    _ = found.build_index()
-    _ = found.refresh()
-    tree = found.checkout.tree()
+    tree = indexed_package.checkout.tree()
     assert isinstance(tree, FileTree)
     selected = select(
         Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root)),
         tree,
-        import_graph(found.graph.file_imports(), tree),
+        import_graph(indexed_package.graph.file_imports(), tree),
     )
     assert FrozenOrderedSet(str(file.path) for file in selected) == (
         FrozenOrderedSet((
@@ -132,33 +108,18 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
     )
 
 
-ALIASED_FILES: Final = FrozenOrderedDict[str, str]((
-    ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
-    ("src/pkg/mod.py", "def run() -> int:\n    return 1\n"),
-    ("src/pkg/other.py", "def idle() -> int:\n    return 0\n"),
-    (
-        "tests/t.py",
-        "from pkg import mod as alias\n\n\ndef test_run() -> None:\n    from pkg import mod as inner\n\n    assert alias.run() == inner.run()\n",
-    ),
-))
-
-
-@pytest.mark.skipif(
-    which("npx") is None or which("uv") is None, reason="needs npx and uv"
-)
-def test_a_module_imported_under_an_alias_links_it(tmp_path: Path) -> None:
-    root = tmp_path / "aliased"
-    python_package(root, ALIASED_FILES)
-    found = Librarian.at(root, {})
-    assert found is not None
-    _ = found.build_index()
-    _ = found.refresh()
-    tree = found.checkout.tree()
+@NEEDS_INDEXER
+def test_a_module_imported_under_an_alias_links_it(
+    indexed_package: Librarian,
+) -> None:
+    tree = indexed_package.checkout.tree()
     assert isinstance(tree, FileTree)
     selected = select(
-        Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root)),
+        Imports(
+            Exactly(tracked_file(tree, "tests/aliased.py")), Under(tree.root)
+        ),
         tree,
-        import_graph(found.graph.file_imports(), tree),
+        import_graph(indexed_package.graph.file_imports(), tree),
     )
     assert "src/pkg/mod.py" in FrozenOrderedSet(
         str(file.path) for file in selected

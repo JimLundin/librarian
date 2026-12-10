@@ -1,3 +1,4 @@
+from fcntl import LOCK_EX, flock
 lazy from pathlib import Path
 
 import pytest
@@ -8,7 +9,15 @@ from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.index import IndexFiles
 from librarian.shell.infrastructure.leases import LeaseStore
-from tests.support import BILLING, FakeClock, commit, init, stage
+from tests.support import (
+    BILLING,
+    INDEXED_PACKAGE,
+    FakeClock,
+    commit,
+    init,
+    python_package,
+    stage,
+)
 
 settings.register_profile("fast", max_examples=10)
 settings.register_profile("full", max_examples=1000)
@@ -54,3 +63,27 @@ def repo(tmp_path: Path) -> Path:
     stage(root)
     commit(root, "init")
     return root
+
+
+def _index(root: Path) -> None:
+    python_package(root, INDEXED_PACKAGE)
+    found = Librarian.at(root, {})
+    assert found is not None
+    _ = found.build_index()
+    _ = found.refresh()
+
+
+@pytest.fixture(scope="session")
+def indexed_package(
+    tmp_path_factory: pytest.TempPathFactory, worker_id: str
+) -> Librarian:
+    base = tmp_path_factory.getbasetemp()
+    shared = base if worker_id == "master" else base.parent
+    root = shared / "indexed-package"
+    with (shared / "indexed-package.lock").open("w") as lock:
+        flock(lock, LOCK_EX)
+        if not root.exists():
+            _index(root)
+    found = Librarian.at(root, {})
+    assert found is not None
+    return found

@@ -26,7 +26,7 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "ruff", "basedpyright", "vulture", "import-linter",
-    "pytest", "coverage", "hypothesis",
+    "pytest", "pytest-xdist>=3.8.0", "coverage", "hypothesis",
     "mutmut; sys_platform != 'win32'",
     "mcp>=2.3",
 ]
@@ -104,12 +104,12 @@ ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastru
 [tool.pytest]
 strict = true
 testpaths = ["tests"]
-addopts = ["--hypothesis-profile=fast", "-m", "not slow"]
+addopts = ["--hypothesis-profile=fast", "-m", "not slow", "-n", "auto"]
 markers = ["slow: runs only in the full profile"]
 
 [tool.mutmut]
 source_paths = ["src/"]
-pytest_add_cli_args = ["--hypothesis-profile=mutation"]
+pytest_add_cli_args = ["--hypothesis-profile=mutation", "-n", "0"]
 
 [tool.coverage.run]
 branch = true

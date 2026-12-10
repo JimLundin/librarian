@@ -1,10 +1,12 @@
 from dataclasses import dataclass
+from shutil import which
 from time import monotonic, sleep
 from typing import Final, final
 lazy from collections.abc import Callable, Mapping
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedSet
+import pytest
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
@@ -238,3 +240,106 @@ def tracked_directory(tree: FileTree, text: str) -> Directory:
     found = tree.directory(repo_path(text))
     assert isinstance(found, Directory)
     return found
+
+
+NEEDS_INDEXER: Final = pytest.mark.skipif(
+    which("npx") is None or which("uv") is None, reason="needs npx and uv"
+)
+
+IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
+IMPLICIT_SOURCE: Final = """\
+from dataclasses import dataclass
+
+
+class Plain:
+    def __init__(self, n: int) -> None:
+        self.n = n
+
+    def __str__(self) -> str:
+        return "p"
+
+    def __repr__(self) -> str:
+        return "r"
+
+    @property
+    def size(self) -> int:
+        return self.n
+
+
+@dataclass
+class Data:
+    n: int
+
+    def __post_init__(self) -> None:
+        self.n += 0
+
+
+class Child(Plain):
+    pass
+
+
+class Shown:
+    def __repr__(self) -> str:
+        return "s"
+
+
+def build() -> Plain:
+    return Plain(1)
+
+
+def make() -> Data:
+    return Data(2)
+
+
+def inherited() -> Child:
+    return Child(3)
+
+
+def show() -> str:
+    found = build()
+    return str(found)
+
+
+def rep() -> str:
+    found = build()
+    return repr(found)
+
+
+def fmt() -> str:
+    found = build()
+    return f"{found}"
+
+
+def fmt_repr() -> str:
+    found = build()
+    return f"{found!r}"
+
+
+def fallback() -> str:
+    found = Shown()
+    return str(found)
+
+
+def constructed() -> str:
+    return str(Plain(4))
+
+
+def measure(p: Plain) -> int:
+    return p.size
+"""
+INDEXED_PACKAGE: Final = FrozenOrderedDict[str, str]((
+    ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
+    ("src/pkg/sub/__init__.py", "NAME = 'sub'\n"),
+    ("src/pkg/sub/mod.py", "def run() -> int:\n    return 1\n"),
+    ("src/pkg/mod.py", "def run() -> int:\n    return 1\n"),
+    ("src/pkg/other.py", "def idle() -> int:\n    return 0\n"),
+    (IMPLICIT_MODULE, IMPLICIT_SOURCE),
+    (
+        "tests/t.py",
+        "def test_run() -> None:\n    from pkg.sub import mod\n\n    assert mod.run() == 1\n",
+    ),
+    (
+        "tests/aliased.py",
+        "from pkg import mod as alias\n\n\ndef test_run() -> None:\n    from pkg import mod as inner\n\n    assert alias.run() == inner.run()\n",
+    ),
+))
