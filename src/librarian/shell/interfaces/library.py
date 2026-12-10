@@ -49,17 +49,15 @@ class Keys:
             case None:
                 return None
             case librarian:
-                _ = librarian.refresh()
-                return cls._opened(librarian.keys(), librarian)
+                return cls.opened(librarian)
 
     @classmethod
-    def _opened(
-        cls, session: KeySession | InvalidPath, librarian: Application
-    ) -> Keys | InvalidPath:
-        match session:
-            case InvalidPath():
-                return session
-            case _:
+    def opened(cls, librarian: Application) -> Keys | InvalidPath:
+        _ = librarian.refresh()
+        match librarian.keys():
+            case InvalidPath() as invalid:
+                return invalid
+            case session:
                 return cls(session, librarian)
 
     @property

@@ -16,7 +16,7 @@ from librarian.core.selection import (
     Union,
     Uses,
 )
-from librarian.shell.application import Librarian, record
+from librarian.shell.application import Librarian, index_stale, record
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.interfaces.recorder import Recorder
 from tests.support import commit, init, repo_path, stage, tracked_file
@@ -123,7 +123,10 @@ def _test_keys(pytester: pytest.Pytester) -> FrozenOrderedDict[str, Key]:
     librarian = Librarian.at(pytester.path, {})
     assert librarian is not None
     _ = librarian.build_index()
-    keys = _keys(pytester)
+    return _keyed(_keys(pytester))
+
+
+def _keyed(keys: Keys) -> FrozenOrderedDict[str, Key]:
     return FrozenOrderedDict(
         (name, keys.test_key(RUN, tracked_file(keys.tree, f"{name}.py")))
         for name in NAMES
@@ -243,3 +246,17 @@ def test_a_test_with_a_stale_recording_is_keyed_by_its_static_claim(
     keys = _keys(pytester)
     test = tracked_file(keys.tree, "test_double.py")
     assert keys.test_key(RUN, test) == _static(keys, "test_double.py")
+
+
+def test_recorded_tests_key_on_a_stale_index_as_on_a_rebuilt_one(
+    pytester: pytest.Pytester,
+) -> None:
+    _recorded(pytester)
+    before = _test_keys(pytester)
+    _rewritten(pytester, "value * 3", "value * 4")
+    commit(pytester.path, "edit")
+    keys = _keys(pytester)
+    stale = _keyed(keys)
+    assert not keys.librarian.index.log_path.exists()
+    assert index_stale(keys.librarian, ())
+    assert stale == _test_keys(pytester) != before

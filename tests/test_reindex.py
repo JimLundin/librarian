@@ -100,7 +100,7 @@ def test_a_start_leaves_no_child_behind(repo: Path) -> None:
     assert _children() == before
 
 
-def test_refresh_rebuilds_an_empty_index_built_by_other_indexers(
+def test_reading_the_graph_rebuilds_an_empty_index_built_by_other_indexers(
     repo: Path,
 ) -> None:
     found = librarian_at(repo, EMPTY)
@@ -108,7 +108,7 @@ def test_refresh_rebuilds_an_empty_index_built_by_other_indexers(
     index.path.parent.mkdir(parents=True, exist_ok=True)
     _ = index.path.write_bytes(b"")
     _ = index.write_meta(found.checkout.head_commit(), ("other",), {})
-    _ = found.refresh()
+    _ = found.impact(())
     assert until(lambda: index.meta().commands == (EMPTY,))
 
 

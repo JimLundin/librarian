@@ -64,7 +64,7 @@ def test_new_index_reloads_edges(repo: Path) -> None:
     assert graph.graph.is_exact(symbol("caller.py::report"))
 
 
-def test_first_refresh_builds_a_missing_index_in_the_background(
+def test_reading_the_graph_builds_a_missing_index_in_the_background(
     repo: Path, tmp_path: Path
 ) -> None:
     built = tmp_path / "built.scip"
@@ -72,7 +72,7 @@ def test_first_refresh_builds_a_missing_index_in_the_background(
     graph = librarian_at(
         make_repo(repo, with_index=False), f"cp {built} {{output}}"
     )
-    _ = graph.refresh()
+    _ = graph.impact(())
     assert settled(graph.index)
     _ = graph.refresh()
     assert graph.graph.is_exact(symbol("caller.py::report"))

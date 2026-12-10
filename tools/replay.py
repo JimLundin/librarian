@@ -525,12 +525,11 @@ def _rebuilt(librarian: Librarian) -> float:
 
 
 def _refreshed(librarian: Librarian) -> Keys:
-    _ = librarian.refresh()
-    match librarian.keys():
+    match Keys.opened(librarian):
         case InvalidPath() as invalid:
             raise SystemExit(str(invalid))
-        case session:
-            return Keys(session, librarian)
+        case keys:
+            return keys
 
 
 def _keys(
@@ -624,17 +623,17 @@ def _replayed(
 
 
 def _picked(librarian: Librarian, passed: Mapping[RepoPath, Key]) -> Picked:
-    rebuild = _rebuilt(librarian)
     refreshing = monotonic()
     keys = _refreshed(librarian)
     files = suite_files(keys.tree)
     keying = monotonic()
     selected = chosen(_keys(keys, files), passed)
+    keyed = monotonic()
     return Picked(
         keys,
         files,
         selected,
-        Timings(rebuild, keying - refreshing, monotonic() - keying),
+        Timings(_rebuilt(librarian), keying - refreshing, keyed - keying),
     )
 
 

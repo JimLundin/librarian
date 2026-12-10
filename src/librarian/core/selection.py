@@ -537,10 +537,26 @@ def _select(
             )
 
 
+def _stored(node: Node, tree: FileTree, graph: Graph) -> FrozenOrderedSet[Node]:
+    match node:
+        case File():
+            return FrozenOrderedSet(
+                found for found in (node,) if tree.file(node.path) == found
+            )
+        case _:
+            return FrozenOrderedSet(
+                symbol
+                for symbol in graph.defines.get(node.id.path, ())
+                if symbol.id == node.id
+            )
+
+
 def select(
     selection: Selection, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     found = _select(selection, tree, graph)
+    if len(found) == 1:
+        return _stored(next(iter(found)), tree, graph)
     files = (
         node
         for node in tree.nodes.values()

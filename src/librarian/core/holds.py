@@ -252,7 +252,7 @@ def _members(symbol: Symbol, graph: Graph) -> FrozenList[str]:
     return FrozenList(
         sorted(
             str(member.id)
-            for member in graph.symbols
+            for member in graph.defines.get(symbol.id.path, ())
             if member.id != symbol.id and scope_of(member) == symbol.id
         )
     )

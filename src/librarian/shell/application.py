@@ -160,10 +160,6 @@ class Librarian:
         return self.index.rebuild(self.checkout.root, pinned)
 
     def refresh(self) -> Refresh:
-        _ = self._reindex(())
-        return self._sync()
-
-    def _sync(self) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
@@ -177,6 +173,7 @@ class Librarian:
         return Refresh(self.graph.store(present, read), reindexed)
 
     def _current(self) -> GraphStore:
+        _ = self._reindex(())
         _ = self.refresh()
         return self.graph
 
@@ -202,7 +199,7 @@ class Librarian:
                 return Commit(head)
 
     def _session(self) -> KeySession | InvalidPath:
-        _ = self._sync()
+        _ = self.refresh()
         return self.keys()
 
     def resolve(
