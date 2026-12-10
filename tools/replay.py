@@ -24,6 +24,7 @@ from ordered.types import (
 from pydantic import TypeAdapter
 
 from librarian.core.holds import CheckRun
+from librarian.core.indexers import INDEXERS, IndexPlan
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.tree import (
     File,
@@ -36,6 +37,7 @@ from librarian.core.tree import (
 )
 from librarian.core.wire import Listed
 from librarian.shell.application import DB_ENV, Librarian, index_stale, record
+from librarian.shell.infrastructure.index import Indexer
 from librarian.shell.interfaces.library import Keys
 from tools.replay_recorder import DUMP_ENV, RECORDER_ENV
 
@@ -137,6 +139,30 @@ class RanFile:
 
 
 DUMP: Final = TypeAdapter(Listed[RanFile])
+RUST: Final = next(each for each in INDEXERS if each.language == "rust")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class WithoutRust:
+    indexer: Indexer
+
+    def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None:
+        self.indexer.index(
+            root,
+            replace(
+                plan,
+                setup=FrozenList(
+                    step for step in plan.setup if step not in RUST.setup
+                ),
+                commands=FrozenList(
+                    command
+                    for command in plan.commands
+                    if command != RUST.command
+                ),
+            ),
+            output,
+        )
 
 
 @final
@@ -769,7 +795,7 @@ def _librarian(scratch: Scratch) -> Librarian:
         case None:
             raise SystemExit(USAGE)
         case librarian:
-            return librarian
+            return replace(librarian, indexer=WithoutRust(librarian.indexer))
 
 
 def replay_history(project: Path, chosen_options: Options) -> Replay:
