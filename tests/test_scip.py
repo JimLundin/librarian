@@ -3,11 +3,12 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenList, FrozenOrderedSet
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.scip import (
+    IndexContents,
     SymbolHashes,
     decode_index,
     exact_symbols,
@@ -15,7 +16,8 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.symbols import Position, SymbolId
-from tests.program import dependencies, dependents, named, synced, write_index
+from librarian.shell.infrastructure.graph import GraphStore
+from tests.recorded import stored
 from tests.scip_fixtures import (
     CALLER,
     IMPL_SRC,
@@ -27,18 +29,77 @@ from tests.scip_fixtures import (
     occ,
     symbol_info,
 )
-from tests.support import BILLING, commit, entry, stage, symbol
+from tests.support import BILLING, entry, symbol
 
 
 def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
     return SymbolHashes(sid, Digest(signature), Digest(body))
 
 
-def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
+def contents(data: bytes, sources: Mapping[str, str]) -> IndexContents:
     meta = index_meta(
         None, (), {path: source.encode() for path, source in sources.items()}
     )
-    return scip_edges(decode_index(data), meta)
+    return IndexContents(scip_edges(decode_index(data), meta), meta)
+
+
+def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
+    return contents(data, sources).edges
+
+
+ORIGINAL: Final = FrozenOrderedDict({
+    "billing.py": BILLING,
+    "caller.py": CALLER,
+})
+
+
+def encoded(sources: Mapping[str, str]) -> FrozenOrderedDict[str, bytes]:
+    return FrozenOrderedDict(
+        (path, source.encode()) for path, source in sources.items()
+    )
+
+
+def named_graph(
+    tmp_path: Path, sources: Mapping[str, str] = ORIGINAL
+) -> GraphStore:
+    graph = GraphStore.open(tmp_path / "graph.db")
+    _ = stored(graph, encoded(sources))
+    return graph
+
+
+def indexed_graph(tmp_path: Path) -> GraphStore:
+    graph = GraphStore.open(tmp_path / "graph.db")
+    graph.load_index("fixture", contents(billing_index(), ORIGINAL))
+    _ = stored(graph, encoded(ORIGINAL))
+    return graph
+
+
+def edited_graph(tmp_path: Path, path: str, source: str) -> GraphStore:
+    graph = indexed_graph(tmp_path)
+    _ = stored(graph, encoded({**ORIGINAL, path: source}), mtime_ns=1)
+    return graph
+
+
+def dependents(
+    graph: GraphStore, symbol_id: SymbolId
+) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(edge.src for edge in graph.edges_to(symbol_id))
+
+
+def dependencies(
+    graph: GraphStore, symbol_id: SymbolId
+) -> FrozenOrderedSet[SymbolId]:
+    return FrozenOrderedSet(edge.dst for edge in graph.edges_from(symbol_id))
+
+
+def named(graph: GraphStore, *paths: str) -> FrozenOrderedSet[str]:
+    found = graph.symbols()
+    return FrozenOrderedSet(
+        path
+        for path in paths
+        for symbol in found
+        if str(symbol.id.path) == path and not graph.is_exact(symbol.id)
+    )
 
 
 def users(
@@ -62,17 +123,8 @@ def test_decoder_reads_both_range_encodings(*, typed: bool) -> None:
     assert not reference.is_definition
 
 
-@pytest.fixture
-def scip_repo(repo: Path) -> Path:
-    _ = (repo / "caller.py").write_text(CALLER)
-    stage(repo)
-    commit(repo, "caller")
-    write_index(repo, billing_index())
-    return repo
-
-
-def test_scip_graph_is_exact(scip_repo: Path) -> None:
-    graph = synced(scip_repo)
+def test_scip_graph_is_exact(tmp_path: Path) -> None:
+    graph = indexed_graph(tmp_path)
     assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
         symbol("billing.py::Invoice.amount"),
         symbol("caller.py::report"),
@@ -85,18 +137,17 @@ def test_scip_graph_is_exact(scip_repo: Path) -> None:
     ))
 
 
-def test_names_miss_aliased_calls(repo: Path) -> None:
-    _ = (repo / "caller.py").write_text(CALLER)
-    graph = synced(repo)
+def test_names_miss_aliased_calls(tmp_path: Path) -> None:
+    graph = named_graph(tmp_path)
     assert symbol("caller.py::report") not in dependents(
         graph, symbol("billing.py::total")
     )
 
 
-def test_typed_edges(scip_repo: Path) -> None:
-    graph = synced(scip_repo)
+def test_typed_edges(tmp_path: Path) -> None:
+    graph = indexed_graph(tmp_path)
     found = FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.dependents(symbol("billing.py::total"))
+        (e.src, e.kind) for e in graph.edges_to(symbol("billing.py::total"))
     )
     assert found == FrozenOrderedSet((
         (symbol("billing.py::Invoice.amount"), EdgeKind.CALL),
@@ -104,8 +155,8 @@ def test_typed_edges(scip_repo: Path) -> None:
     ))
 
 
-def test_fully_fresh_index_is_exact_everywhere(scip_repo: Path) -> None:
-    assert not named(synced(scip_repo), "billing.py", "caller.py")
+def test_fully_fresh_index_is_exact_everywhere(tmp_path: Path) -> None:
+    assert not named(indexed_graph(tmp_path), "billing.py", "caller.py")
 
 
 LATE: Final = """\
@@ -118,32 +169,30 @@ def late(items):
 
 
 def test_a_current_index_serves_indexed_files_without_names(
-    scip_repo: Path,
+    tmp_path: Path,
 ) -> None:
-    graph = synced(scip_repo)
-    assert not graph.dependents(symbol("caller.py::total"))
-    assert not graph.impact((symbol("caller.py::total"),)).reach
+    graph = indexed_graph(tmp_path)
+    assert not graph.edges_to(symbol("caller.py::total"))
+    assert not graph.impact((symbol("caller.py::total"),))
     assert all(
         edge.evidence is Evidence.SCIP
-        for edge in graph.dependents(symbol("billing.py::total"))
+        for edge in graph.edges_to(symbol("billing.py::total"))
     )
     assert not named(graph, "billing.py", "caller.py")
 
 
 def test_a_caller_added_after_the_build_is_served_by_names(
-    scip_repo: Path,
+    tmp_path: Path,
 ) -> None:
-    _ = (scip_repo / "late.py").write_text(LATE)
-    graph = synced(scip_repo)
+    graph = edited_graph(tmp_path, "late.py", LATE)
     found = {
-        e.src: e.evidence for e in graph.dependents(symbol("billing.py::total"))
+        e.src: e.evidence for e in graph.edges_to(symbol("billing.py::total"))
     }
     assert entry(found, symbol("late.py::late")) is Evidence.NAME
     assert entry(found, symbol("caller.py::report")) is Evidence.SCIP
-    assert (
-        symbol("late.py::late")
-        in graph.impact((symbol("billing.py::total"),)).reach
-    )
+    assert symbol("late.py::late") in graph.impact((
+        symbol("billing.py::total"),
+    ))
     assert dependents(graph, symbol("caller.py::total")) == FrozenOrderedSet((
         symbol("late.py::late"),
     ))
@@ -169,14 +218,15 @@ def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
 
 
 def test_an_edited_file_serves_names_only_from_its_changed_symbols(
-    scip_repo: Path,
+    tmp_path: Path,
 ) -> None:
-    _ = (scip_repo / "billing.py").write_text(
-        BILLING.replace("self.amount() * RATE", "total(self.items) * RATE")
+    graph = edited_graph(
+        tmp_path,
+        "billing.py",
+        BILLING.replace("self.amount() * RATE", "total(self.items) * RATE"),
     )
-    graph = synced(scip_repo)
     found = {
-        e.src: e.evidence for e in graph.dependents(symbol("caller.py::total"))
+        e.src: e.evidence for e in graph.edges_to(symbol("caller.py::total"))
     }
     assert found == {symbol("billing.py::Invoice.vat"): Evidence.NAME}
     assert named(graph, "billing.py", "caller.py") == FrozenOrderedSet((
@@ -185,47 +235,46 @@ def test_an_edited_file_serves_names_only_from_its_changed_symbols(
 
 
 def test_edited_file_keeps_exact_edges_for_untouched_symbols(
-    scip_repo: Path,
+    tmp_path: Path,
 ) -> None:
-    _ = (scip_repo / "caller.py").write_text(
-        "# moved\n\n" + CALLER + "\n\ndef again():\n    return total(1)\n"
+    graph = edited_graph(
+        tmp_path,
+        "caller.py",
+        "# moved\n\n" + CALLER + "\n\ndef again():\n    return total(1)\n",
     )
-    graph = synced(scip_repo)
-    assert graph.graph.is_exact(symbol("caller.py::report"))
-    assert not graph.graph.is_exact(symbol("caller.py::again"))
+    assert graph.is_exact(symbol("caller.py::report"))
+    assert not graph.is_exact(symbol("caller.py::again"))
     found = {
-        e.src: e.evidence for e in graph.dependents(symbol("billing.py::total"))
+        e.src: e.evidence for e in graph.edges_to(symbol("billing.py::total"))
     }
     assert entry(found, symbol("caller.py::report")) == "scip"
     assert entry(found, symbol("caller.py::again")) == "name"
 
 
-def test_edited_body_drops_its_scip_edges(scip_repo: Path) -> None:
-    _ = (scip_repo / "caller.py").write_text(
-        CALLER.replace("return t(inv.items)", "return 0")
+def test_edited_body_drops_its_scip_edges(tmp_path: Path) -> None:
+    graph = edited_graph(
+        tmp_path, "caller.py", CALLER.replace("return t(inv.items)", "return 0")
     )
-    graph = synced(scip_repo)
-    assert not graph.graph.is_exact(symbol("caller.py::report"))
+    assert not graph.is_exact(symbol("caller.py::report"))
     assert symbol("caller.py::report") not in dependents(
         graph, symbol("billing.py::total")
     )
 
 
 def test_edited_definition_file_still_maps_through_snapshot(
-    scip_repo: Path,
+    tmp_path: Path,
 ) -> None:
-    _ = (scip_repo / "billing.py").write_text("\n\n" + BILLING)
-    graph = synced(scip_repo)
+    graph = edited_graph(tmp_path, "billing.py", "\n\n" + BILLING)
     assert FrozenOrderedSet((
         symbol("billing.py::Invoice.amount"),
         symbol("caller.py::report"),
     )) <= dependents(graph, symbol("billing.py::total"))
 
 
-def test_no_index_means_names(repo: Path) -> None:
-    graph = synced(repo)
+def test_no_index_means_names(tmp_path: Path) -> None:
+    graph = named_graph(tmp_path, {"billing.py": BILLING})
     assert FrozenOrderedSet(
-        e.evidence for e in graph.dependents(symbol("billing.py::total"))
+        e.evidence for e in graph.edges_to(symbol("billing.py::total"))
     ) == FrozenOrderedSet(("name",))
     assert symbol("billing.py::Invoice.amount") in dependents(
         graph, symbol("billing.py::total")

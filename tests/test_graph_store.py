@@ -3,12 +3,15 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import affected_tests
+from librarian.core.holds import Commit
+from librarian.core.recordings import Recording
 from librarian.core.scip import NO_CONTENTS
 from tests.recorded import present, recorded_repo, repo_sources, stored
 from tests.scip_fixtures import CALLER
-from tests.support import BILLING, entry, repo_path, symbol
+from tests.support import BILLING, entry, repo_path, symbol, symbols
 lazy from librarian.shell.infrastructure.graph import GraphStore
 
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
@@ -17,6 +20,7 @@ TEST: Final = symbol("tests/test_billing.py::test_amount")
 REPORT: Final = symbol("caller.py::report")
 CALLS: Final = Edge(REPORT, TOTAL, EdgeKind.CALL, repo_path("caller.py"))
 REPO: Final = "billing"
+TEST_FILE: Final = repo_path("tests/test_billing.py")
 
 
 def _named(tmp_path: Path) -> GraphStore:
@@ -146,3 +150,33 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
     )
     found = graph.symbols_by_id((TOTAL, *reach))
     assert affected_tests(FrozenList(found.values())) == FrozenList((TEST,))
+
+
+def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
+    graph.record(
+        run,
+        FrozenList((
+            Recording(
+                TEST_FILE,
+                Digest("1a"),
+                Commit("abc"),
+                FrozenOrderedSet(symbols(*ran)),
+                FrozenOrderedSet(),
+            ),
+        )),
+    )
+    found = graph.recording(TEST_FILE)
+    assert found is not None
+    return FrozenOrderedSet(map(str, found.symbols))
+
+
+def test_recordings_of_one_run_merge_and_a_new_run_replaces(
+    tmp_path: Path,
+) -> None:
+    graph = _indexed(tmp_path)
+    _ = _ran(graph, "one", str(TOTAL))
+    assert _ran(graph, "one", str(AMOUNT)) == FrozenOrderedSet((
+        str(TOTAL),
+        str(AMOUNT),
+    ))
+    assert _ran(graph, "two", str(REPORT)) == FrozenOrderedSet((str(REPORT),))

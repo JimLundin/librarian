@@ -2,7 +2,13 @@ from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import Final, Protocol, final
-lazy from collections.abc import Container, Iterable, Mapping, Sequence
+lazy from collections.abc import (
+    Callable,
+    Container,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 lazy from pathlib import PurePath
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -53,13 +59,18 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
-lazy from librarian.core.claims import Held, Target, UnknownSymbol
+lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
-lazy from librarian.core.notices import Notice
+lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.recordings import Start
-lazy from librarian.core.scip import IndexMeta
+lazy from librarian.core.scip import IndexContents, IndexMeta
+lazy from librarian.core.selection import FileImport
+lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
+lazy from librarian.core.tree import FileTree
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -94,6 +105,153 @@ class Code(Protocol):
     def co_firstlineno(self) -> int: ...
 
 
+class Worktree(Protocol):
+    @property
+    def root(self) -> Path: ...
+
+    def relative(self, path: PurePath) -> str | None: ...
+
+    def read(self, path: str) -> bytes | None: ...
+
+    def read_revision(
+        self, path: str, revision: str = "HEAD"
+    ) -> bytes | None: ...
+
+    def read_staged(self, path: str) -> bytes | None: ...
+
+    def staged_paths(self) -> FrozenList[str]: ...
+
+    def tracked_files(self, *, untracked: bool = False) -> FrozenList[str]: ...
+
+    def contents(
+        self, paths: Sequence[str]
+    ) -> FrozenOrderedDict[str, bytes]: ...
+
+    def stats(
+        self, paths: Sequence[str]
+    ) -> FrozenOrderedDict[str, FileStat]: ...
+
+    def tree(self) -> FileTree | InvalidPath: ...
+
+    def digests(
+        self, tree: FileTree
+    ) -> FrozenOrderedDict[RepoPath, Digest]: ...
+
+    def digest(self, path: str) -> Digest | None: ...
+
+    def has(self, path: str) -> bool: ...
+
+    def head_commit(self) -> str | None: ...
+
+    def merge_base(self, revision: str) -> str: ...
+
+    def changed_paths(self, base: str) -> FrozenList[str]: ...
+
+    def changed_since(self, commit: str | None) -> FrozenList[str] | None: ...
+
+
+class Holds(Protocol):
+    def claim(
+        self,
+        agent: AgentName,
+        plan: Callable[[FrozenList[Held], int], ClaimPlan],
+        base: Commit | None,
+    ) -> ClaimResult: ...
+
+    def renew(self, agent: AgentName) -> int: ...
+
+    def release(
+        self, agent: AgentName, revise: Callable[[Held], Held | None]
+    ) -> int: ...
+
+    def holds_for(self, agent: AgentName) -> FrozenList[Held]: ...
+
+    def active(self) -> FrozenList[Held]: ...
+
+    def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int: ...
+
+    def notices(
+        self, agent: AgentName, *, mark_seen: bool = True
+    ) -> FrozenList[Notice]: ...
+
+
+class SymbolGraph(Protocol):
+    def index_stamp(self) -> str | None: ...
+
+    def load_index(self, stamp: str, contents: IndexContents) -> None: ...
+
+    def stale(
+        self, present: Mapping[str, FileStat]
+    ) -> FrozenOrderedDict[str, FileStat]: ...
+
+    def store(
+        self, present: Mapping[str, FileStat], read: Sequence[ReadFile]
+    ) -> SyncReport: ...
+
+    def symbols_by_id(
+        self, symbol_ids: Sequence[SymbolId]
+    ) -> FrozenOrderedDict[SymbolId, Symbol]: ...
+
+    def symbols(self) -> FrozenList[Symbol]: ...
+
+    def stored_symbols(self) -> FrozenList[Symbol]: ...
+
+    def symbol_edges(self) -> FrozenList[Edge]: ...
+
+    def file_imports(self) -> FrozenList[FileImport]: ...
+
+    def edges_to(
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+    ) -> FrozenList[Edge]: ...
+
+    def edges_from(
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+    ) -> FrozenList[Edge]: ...
+
+    def impact(
+        self, symbol_ids: Sequence[SymbolId], depth: int | None = None
+    ) -> FrozenOrderedDict[SymbolId, int]: ...
+
+    def record(self, run: str, recordings: Sequence[Recording], /) -> None: ...
+
+    def recording(self, test: RepoPath) -> Recording | None: ...
+
+    def recorded_tests(
+        self, symbol_ids: Iterable[SymbolId], /
+    ) -> FrozenList[RecordedTest]: ...
+
+
+class Index(Protocol):
+    def stamp(self) -> str: ...
+
+    def built(self) -> IndexMeta | None: ...
+
+    def contents(self) -> IndexContents: ...
+
+    def indexed_paths(self) -> FrozenList[str]: ...
+
+    def rebuild(
+        self, root: Path, environment: Mapping[str, str], /
+    ) -> bool: ...
+
+    def write_meta(
+        self,
+        commit: str | None,
+        commands: Sequence[str],
+        sources: Mapping[str, bytes],
+        /,
+    ) -> IndexMeta: ...
+
+    def build(
+        self,
+        root: Path,
+        plan: IndexPlan,
+        indexer: Indexer,
+        record: Callable[[], IndexMeta],
+        /,
+    ) -> IndexMeta | None: ...
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Recorded:
@@ -123,10 +281,10 @@ def _starts(
 @final
 @dataclass(frozen=True, slots=True)
 class Librarian:
-    checkout: Checkout
-    holds: HoldStore
-    graph: GraphStore
-    index: IndexFiles
+    checkout: Worktree
+    holds: Holds
+    graph: SymbolGraph
+    index: Index
     indexer: Indexer
     indexers: str | None = None
 
@@ -172,7 +330,7 @@ class Librarian:
         read = read_files(stale, checkout.contents(FrozenList(stale)))
         return Refresh(self.graph.store(present, read), reindexed)
 
-    def _current(self) -> GraphStore:
+    def _current(self) -> SymbolGraph:
         _ = self._reindex(())
         _ = self.refresh()
         return self.graph
@@ -455,7 +613,7 @@ def index_stale(librarian: Librarian, staged: Sequence[str]) -> bool:
 
 
 def _sources(
-    checkout: Checkout, ran: Mapping[Path, Sequence[Code]]
+    checkout: Worktree, ran: Mapping[Path, Sequence[Code]]
 ) -> FrozenOrderedDict[str, RepoPath]:
     tracked = FrozenOrderedSet(graphed(checkout.tracked_files(untracked=True)))
     return FrozenOrderedDict(
@@ -469,7 +627,7 @@ def _sources(
 
 
 def _datum(
-    checkout: Checkout, tracked: Container[str], filename: Path
+    checkout: Worktree, tracked: Container[str], filename: Path
 ) -> RepoPath | None:
     relative = checkout.relative(filename)
     if relative is None or relative not in tracked:
@@ -482,7 +640,7 @@ def _datum(
 
 
 def _data(
-    checkout: Checkout, opened: Mapping[Path, Iterable[Path]]
+    checkout: Worktree, opened: Mapping[Path, Iterable[Path]]
 ) -> FrozenOrderedDict[Path, RepoPath]:
     tracked = FrozenOrderedSet(checkout.tracked_files(untracked=True))
     filenames = FrozenOrderedSet(

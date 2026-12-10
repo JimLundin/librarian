@@ -1,24 +1,39 @@
-from typing import Final
-lazy from pathlib import Path
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Final, final
+lazy from collections.abc import Mapping, Sequence
 
-import pytest
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.edges import EdgeKind
-from librarian.core.holds import AgentName, Aspect
-from librarian.core.views import claim_view
-from tests.program import (
-    claim,
-    edit,
-    librarian_at,
-    librarian_in,
-    make_repo,
-    read,
+from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.diff import ChangeKind
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.scip import (
+    NO_CONTENTS,
+    IndexContents,
+    IndexMeta,
+    decode_index,
+    index_meta,
+    scip_edges,
 )
-from tests.support import BILLING, commit, stage, symbol
-lazy from librarian.core.claims import ClaimResult
-lazy from librarian.shell.application import Librarian
+from librarian.core.views import claim_view
+from librarian.core.writes import WRITE, WriteRequest
+from librarian.shell.application import INDEXER_ENV, Librarian, record
+from tests.fakes import (
+    EMPTY_INDEX,
+    FakeGraph,
+    FakeHolds,
+    FakeIndex,
+    FakeWorktree,
+    call,
+)
+from tests.scip_fixtures import CALLER, billing_index
+from tests.support import BILLING, TESTS, repo_path, symbol, symbols
+lazy from librarian.core.check import Decision
+lazy from librarian.core.symbols import SymbolId
 
+ROOT: Final = Path("/repo")
 P: Final = "billing.py"
 TOTAL: Final = symbol("billing.py::total")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
@@ -27,6 +42,7 @@ INVOICE: Final = symbol("billing.py::Invoice")
 REPORT: Final = symbol("caller.py::report")
 TOPLEVEL: Final = symbol("caller.py::<toplevel>")
 MODULE: Final = symbol("billing.py::")
+TEST_AMOUNT: Final = symbol("tests/test_billing.py::test_amount")
 AGENT_A: Final = AgentName("a")
 AGENT_B: Final = AgentName("b")
 SRC: Final = BILLING.encode()
@@ -34,94 +50,213 @@ BODY_EDIT: Final = BILLING.replace("sum(i.price", "math.fsum(i.price").encode()
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
+FILES: Final = FrozenOrderedDict[str, str]((
+    (P, BILLING),
+    ("caller.py", CALLER),
+    ("tests/test_billing.py", TESTS),
+))
+RS: Final = """struct Item {
+    price: f64,
+}
+
+pub struct Invoice {
+    items: Vec<Item>,
+}
+
+fn total(items: &[Item]) -> f64 {
+    items.iter().map(|i| i.price).sum()
+}
+
+impl Invoice {
+    pub fn amount(&self) -> f64 {
+        total(&self.items)
+    }
+}
+"""
+CALC: Final = """RATE = 2
 
 
-@pytest.fixture
-def librarian(tmp_path: Path) -> Librarian:
-    return librarian_in(tmp_path)
+def double(value):
+    return value * RATE
+
+
+def unused():
+    return 0
+"""
+TEST_CALC: Final = """from calc import double
+
+
+def test_double():
+    assert double(3) == 6
+"""
+UNCALLED: Final = """def test_nothing():
+    assert True
+"""
+TEST_FILE: Final = repo_path("test_calc.py")
+MODULE_CODE: Final = "<module>"
+
+
+def _billing_contents() -> IndexContents:
+    meta = index_meta(
+        None,
+        (),
+        FrozenOrderedDict(
+            (path, text.encode()) for path, text in FILES.items()
+        ),
+    )
+    tested = Edge(
+        TEST_AMOUNT, AMOUNT, EdgeKind.CALL, repo_path("tests/test_billing.py")
+    )
+    edges = scip_edges(decode_index(billing_index()), meta)
+    return IndexContents(FrozenList((*edges, tested)), meta)
+
+
+def _librarian(
+    worktree: FakeWorktree, index: FakeIndex | None = None, indexers: str = ""
+) -> Librarian:
+    return Librarian(
+        worktree,
+        FakeHolds(),
+        FakeGraph(),
+        index if index is not None else FakeIndex(_billing_contents()),
+        EMPTY_INDEX,
+        indexers,
+    )
+
+
+def _billing() -> tuple[FakeWorktree, Librarian]:
+    worktree = FakeWorktree(ROOT, FILES)
+    return worktree, _librarian(worktree)
+
+
+def _claim(
+    found: Librarian,
+    agent: str,
+    aspect: Aspect,
+    *symbol_ids: SymbolId,
+    reads: Sequence[SymbolId] = (),
+) -> ClaimResult:
+    targets = found.resolve(FrozenList(symbol_ids))
+    widening = found.resolve(FrozenList(reads))
+    assert isinstance(targets, FrozenOrderedDict)
+    assert isinstance(widening, FrozenOrderedDict)
+    edits = FrozenList(Edit(target, aspect) for target in targets.values())
+    terms = Terms(edits, FrozenList(widening.values()), Intent(""))
+    return found.claim(AgentName(agent), terms)
+
+
+def _read(found: Librarian, agent: str, *symbol_ids: SymbolId) -> ClaimResult:
+    return _claim(found, agent, Aspect.BODY, reads=symbol_ids)
+
+
+def _edit(
+    worktree: FakeWorktree,
+    found: Librarian,
+    agent: str,
+    path: str,
+    change: tuple[bytes, bytes],
+) -> Decision:
+    old, new = change
+    worktree.write(path, old)
+    target = ROOT / path
+    decision = found.check_write(
+        WriteRequest(
+            WRITE,
+            target,
+            str(ROOT),
+            agent,
+            {"file_path": str(target), "content": new.decode()},
+        )
+    )
+    assert decision is not None
+    return decision
+
+
+def _staged(worktree: FakeWorktree, data: bytes) -> None:
+    worktree.write(P, data)
+    worktree.stage()
 
 
 def _conflicts(result: ClaimResult) -> FrozenList[str]:
     return claim_view(result)["conflicts"]
 
 
-def test_free_symbol_is_auto_claimed(librarian: Librarian) -> None:
-    assert edit(librarian, "a", P, SRC, BODY_EDIT).allowed
+def test_free_symbol_is_auto_claimed() -> None:
+    worktree, found = _billing()
+    assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
     assert [
         (held.agent, [edit.aspect for edit in held.terms.edits])
-        for held in librarian.who_owns(TOTAL)
+        for held in found.who_owns(TOTAL)
     ] == [("a", [Aspect.BODY])]
 
 
-def test_an_edit_the_writer_holds_claims_nothing_more(repo: Path) -> None:
-    found = librarian_at(repo)
-    assert claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
-    _ = (repo / P).write_bytes(BODY_EDIT)
-    stage(repo, P)
+def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
+    worktree, found = _billing()
+    assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
+    _staged(worktree, BODY_EDIT)
     assert found.gate(AGENT_A, notify=False).allowed
     assert len(found.held(AGENT_A)) == 1
 
 
-def test_held_symbol_blocks_other_agent(librarian: Librarian) -> None:
-    assert edit(librarian, "a", P, SRC, BODY_EDIT).allowed
-    decision = edit(librarian, "b", P, SRC, BODY_EDIT)
+def test_held_symbol_blocks_other_agent() -> None:
+    worktree, found = _billing()
+    assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
+    decision = _edit(worktree, found, "b", P, (SRC, BODY_EDIT))
     assert not decision.allowed
     assert "billing.py::total: you write its body, a writes its body" in (
         decision.message
     )
 
 
-def test_parallel_adds_do_not_conflict(librarian: Librarian) -> None:
+def test_parallel_adds_do_not_conflict() -> None:
+    worktree, found = _billing()
     add_a = BILLING + "\n\ndef refund(x):\n    return -x\n"
     add_b = BILLING + "\n\ndef credit(x):\n    return x\n"
-    assert edit(librarian, "a", P, SRC, add_a.encode()).allowed
-    assert edit(librarian, "b", P, SRC, add_b.encode()).allowed
+    assert _edit(worktree, found, "a", P, (SRC, add_a.encode())).allowed
+    assert _edit(worktree, found, "b", P, (SRC, add_b.encode())).allowed
 
 
-def test_same_new_name_conflicts(librarian: Librarian) -> None:
+def test_same_new_name_conflicts() -> None:
+    worktree, found = _billing()
     add = (BILLING + "\n\ndef refund(x):\n    return -x\n").encode()
-    assert edit(librarian, "a", P, SRC, add).allowed
-    assert not edit(librarian, "b", P, SRC, add).allowed
+    assert _edit(worktree, found, "a", P, (SRC, add)).allowed
+    assert not _edit(worktree, found, "b", P, (SRC, add)).allowed
 
 
-def test_a_commit_notifies_holds_whose_reads_drifted(repo: Path) -> None:
-    found = librarian_at(repo)
-    assert read(found, "b", MODULE).ok
-    _ = (repo / P).write_bytes(BODY_EDIT)
-    stage(repo, P)
+def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
+    worktree, found = _billing()
+    assert _read(found, "b", MODULE).ok
+    _staged(worktree, BODY_EDIT)
     assert found.gate(AGENT_A, notify=True).allowed
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith("a changed code. Your hold ")
     assert not found.notices(AGENT_B)
 
 
-def test_head_moving_notifies_holds_whose_reads_drifted(repo: Path) -> None:
-    found = librarian_at(repo)
-    assert claim(found, "b", Aspect.BODY, AMOUNT).ok
+def test_head_moving_notifies_holds_whose_reads_drifted() -> None:
+    worktree, found = _billing()
+    assert _claim(found, "b", Aspect.BODY, AMOUNT).ok
     assert not found.notices(AGENT_B)
-    _ = (repo / P).write_bytes(SIG_EDIT)
-    stage(repo, P)
-    commit(repo, "change total")
-    head = found.checkout.head_commit()
+    _staged(worktree, SIG_EDIT)
+    worktree.commit()
+    head = worktree.head_commit()
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith(f"HEAD moved to {head}. Your hold ")
     assert not found.notices(AGENT_B)
 
 
-def test_gate_checks_staged_changes(repo: Path) -> None:
-    _ = (repo / P).write_bytes(SIG_EDIT)
-    stage(repo, P)
-    found = librarian_at(repo)
-    assert read(found, "reader", TOTAL).ok
+def test_gate_checks_staged_changes() -> None:
+    worktree, found = _billing()
+    _staged(worktree, SIG_EDIT)
+    assert _read(found, "reader", TOTAL).ok
     decision = found.gate(AGENT_A, notify=True)
     assert not decision.allowed
     assert "you change its signature, which reader reads" in decision.message
 
 
-def test_gate_claims_for_the_agent(repo: Path) -> None:
-    found = librarian_at(repo)
-    _ = (repo / P).write_bytes(BODY_EDIT)
-    stage(repo, P)
+def test_gate_claims_for_the_agent() -> None:
+    worktree, found = _billing()
+    _staged(worktree, BODY_EDIT)
     assert found.gate(AGENT_B, notify=True).allowed
     assert [
         (held.agent, [edit.aspect for edit in held.terms.edits])
@@ -129,39 +264,33 @@ def test_gate_claims_for_the_agent(repo: Path) -> None:
     ] == [("b", [Aspect.BODY])]
 
 
-def test_gate_without_notify_posts_nothing(repo: Path) -> None:
-    found = librarian_at(repo)
-    assert read(found, "b", MODULE).ok
-    _ = (repo / P).write_bytes(SIG_EDIT)
-    stage(repo, P)
+def test_gate_without_notify_posts_nothing() -> None:
+    worktree, found = _billing()
+    assert _read(found, "b", MODULE).ok
+    _staged(worktree, SIG_EDIT)
     assert found.gate(AGENT_A, notify=False).allowed
     assert not found.notices(AGENT_B)
 
 
-def test_a_codemap_since_a_base_marks_its_changes(repo: Path) -> None:
-    found = librarian_at(repo)
-    assert found.codemap("HEAD") != found.codemap()
+def test_bodies_of_a_caller_and_its_callee_do_not_conflict() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, REPORT).ok
+    assert _claim(found, "b", Aspect.BODY, TOTAL).ok
 
 
-def test_bodies_of_a_caller_and_its_callee_do_not_conflict(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    assert claim(found, "a", Aspect.BODY, REPORT).ok
-    assert claim(found, "b", Aspect.BODY, TOTAL).ok
-
-
-def test_two_body_writes_conflict(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    assert claim(found, "a", Aspect.BODY, TOTAL).ok
-    assert _conflicts(claim(found, "b", Aspect.BODY, TOTAL)) == FrozenList((
+def test_two_body_writes_conflict() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, TOTAL).ok
+    assert _conflicts(_claim(found, "b", Aspect.BODY, TOTAL)) == FrozenList((
         f"{TOTAL}: you write its body, a writes its body",
     ))
 
 
-def test_members_clash_with_a_signature_but_not_a_body(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    assert claim(found, "a", Aspect.BODY, INVOICE).ok
-    assert claim(found, "b", Aspect.MEMBERS, INVOICE).ok
-    assert _conflicts(claim(found, "c", Aspect.SIGNATURE, INVOICE)) == (
+def test_members_clash_with_a_signature_but_not_a_body() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, INVOICE).ok
+    assert _claim(found, "b", Aspect.MEMBERS, INVOICE).ok
+    assert _conflicts(_claim(found, "c", Aspect.SIGNATURE, INVOICE)) == (
         FrozenList((
             f"{INVOICE}: you write its signature, a writes its body",
             f"{INVOICE}: you write its signature, b writes its members",
@@ -169,66 +298,51 @@ def test_members_clash_with_a_signature_but_not_a_body(repo: Path) -> None:
     )
 
 
-def test_a_signature_change_conflicts_with_a_hold_that_uses_it(
-    repo: Path,
-) -> None:
-    found = librarian_at(make_repo(repo))
-    assert claim(found, "a", Aspect.BODY, REPORT).ok
-    assert _conflicts(claim(found, "b", Aspect.SIGNATURE, TOTAL)) == (
+def test_a_signature_change_conflicts_with_a_hold_that_uses_it() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, REPORT).ok
+    assert _conflicts(_claim(found, "b", Aspect.SIGNATURE, TOTAL)) == (
         FrozenList((f"{TOTAL}: you change its signature, which a reads",))
     )
-    assert claim(found, "c", Aspect.BODY, AMOUNT).ok
-    assert _conflicts(claim(found, "d", Aspect.BODY, REPORT)) == FrozenList((
+    assert _claim(found, "c", Aspect.BODY, AMOUNT).ok
+    assert _conflicts(_claim(found, "d", Aspect.BODY, REPORT)) == FrozenList((
         f"{REPORT}: you write its body, a writes its body",
     ))
 
 
-def test_widened_reads_conflict_with_signature_writes(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    assert read(found, "a", VAT).ok
-    assert _conflicts(claim(found, "b", Aspect.SIGNATURE, VAT)) == FrozenList((
-        f"{VAT}: you change its signature, which a reads",
-    ))
-    assert claim(found, "b", Aspect.SIGNATURE, TOTAL).ok
-    assert _conflicts(claim(found, "a", Aspect.BODY, VAT, AMOUNT)) == (
+def test_widened_reads_conflict_with_signature_writes() -> None:
+    _, found = _billing()
+    assert _read(found, "a", VAT).ok
+    assert _conflicts(_claim(found, "b", Aspect.SIGNATURE, VAT)) == (
+        FrozenList((f"{VAT}: you change its signature, which a reads",))
+    )
+    assert _claim(found, "b", Aspect.SIGNATURE, TOTAL).ok
+    assert _conflicts(_claim(found, "a", Aspect.BODY, VAT, AMOUNT)) == (
         FrozenList((f"{TOTAL}: b changes its signature, which you read",))
     )
 
 
-def test_an_aspect_the_kind_lacks_is_refused(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    assert claim(found, "a", Aspect.MEMBERS, TOTAL).error == (
+def test_an_aspect_the_kind_lacks_is_refused() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.MEMBERS, TOTAL).error == (
         f"{TOTAL} is a function and has no members to write"
     )
-    assert claim(found, "a", Aspect.SIGNATURE, TOPLEVEL).error == (
+    assert _claim(found, "a", Aspect.SIGNATURE, TOPLEVEL).error == (
         f"{TOPLEVEL} is a toplevel and has no signature to write"
     )
     assert not found.held(AGENT_A)
 
 
-def test_unknown_symbols_are_refused(repo: Path) -> None:
+def test_unknown_symbols_are_refused() -> None:
     missing = symbol("billing.py::missing")
-    assert str(
-        librarian_at(make_repo(repo)).resolve(FrozenList((missing,)))
-    ) == (
+    _, found = _billing()
+    assert str(found.resolve(FrozenList((missing,)))) == (
         f"{missing} is not a symbol; to add it, claim the members of its scope"
     )
 
 
-def test_notices_are_read_once(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    commit(repo, "callers")
-    assert claim(found, "b", Aspect.BODY, AMOUNT).ok
-    _ = (repo / P).write_bytes(SIG_EDIT)
-    stage(repo, P)
-    commit(repo, "discount")
-    (notice,) = found.notices(AGENT_B)
-    assert notice.message.startswith("HEAD moved to ")
-    assert not found.notices(AGENT_B)
-
-
-def test_edge_kinds_filter_the_graph(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
+def test_edge_kinds_filter_the_graph() -> None:
+    _, found = _billing()
     assert [
         (edge.src, edge.dst, edge.kind)
         for edge in found.dependencies(REPORT, [EdgeKind.CALL])
@@ -237,13 +351,147 @@ def test_edge_kinds_filter_the_graph(repo: Path) -> None:
     assert not found.dependents(TOTAL, [EdgeKind.TYPE])
 
 
-def test_impact_honours_depth(repo: Path) -> None:
-    impact = librarian_at(make_repo(repo)).impact(FrozenList((TOTAL,)), 1)
+def test_impact_honours_depth() -> None:
+    _, found = _billing()
+    impact = found.impact(FrozenList((TOTAL,)), 1)
     assert impact.reach == FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1)))
     assert not impact.tests
 
 
-def test_a_diff_lists_the_changed_symbols(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    _ = (repo / P).write_bytes(BODY_EDIT)
+def test_a_diff_lists_the_changed_symbols() -> None:
+    worktree, found = _billing()
+    worktree.write(P, BODY_EDIT)
     assert [str(change) for change in found.diff(P)] == [f"body      {TOTAL}"]
+
+
+def test_the_map_marks_committed_changes_and_their_tests() -> None:
+    worktree, found = _billing()
+    base = worktree.head_commit()
+    assert base is not None
+    _staged(worktree, SIG_EDIT)
+    worktree.commit()
+    codemap = found.codemap(base)
+    assert (
+        FrozenList(
+            (change.symbol_id, change.kind) for change in codemap.changes
+        ),
+        codemap.impact.tests,
+        AMOUNT in codemap.impact.reach,
+        FrozenOrderedSet(target.id for target in codemap.symbols)
+        >= FrozenOrderedSet((TOTAL, REPORT)),
+    ) == (
+        FrozenList(((TOTAL, ChangeKind.SIGNATURE),)),
+        FrozenList((TEST_AMOUNT,)),
+        True,
+        True,
+    )
+
+
+def test_the_map_without_a_base_has_no_changes() -> None:
+    _, found = _billing()
+    codemap = found.codemap()
+    assert (codemap.base, codemap.changes, codemap.impact.reach) == (
+        None,
+        FrozenList(),
+        FrozenOrderedDict(),
+    )
+
+
+def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
+    index = FakeIndex(_billing_contents(), present=False)
+    found = _librarian(FakeWorktree(ROOT, FILES), index, "index")
+    _ = found.impact(())
+    assert index.log.calls == FrozenList((
+        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "index"),))),
+    ))
+
+
+def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
+    built = IndexMeta(None, FrozenList(), FrozenList(("other",)))
+    index = FakeIndex(IndexContents(FrozenList(), built))
+    found = _librarian(FakeWorktree(ROOT, FILES), index, "mine")
+    _ = found.impact(())
+    assert index.log.calls == FrozenList((
+        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "mine"),))),
+    ))
+
+
+def test_rust_holds_across_agents() -> None:
+    worktree = FakeWorktree(ROOT, {"lib.rs": RS})
+    found = _librarian(worktree, FakeIndex(NO_CONTENTS))
+    body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
+    field = RS.replace(
+        "    items: Vec<Item>,\n", "    items: Vec<Item>,\n    paid: bool,\n"
+    ).encode()
+    assert _edit(worktree, found, "a", "lib.rs", (RS.encode(), body)).allowed
+    assert _edit(worktree, found, "b", "lib.rs", (RS.encode(), field)).allowed
+    assert not _edit(
+        worktree, found, "b", "lib.rs", (RS.encode(), body)
+    ).allowed
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class FakeCode:
+    co_filename: str
+    co_name: str
+    co_firstlineno: int
+
+
+def _codes(path: str, *codes: tuple[str, int]) -> FrozenList[FakeCode]:
+    return FrozenList(
+        FakeCode(str(ROOT / path), name, line) for name, line in codes
+    )
+
+
+def _calc() -> tuple[FakeWorktree, Librarian]:
+    worktree = FakeWorktree(
+        ROOT, {"calc.py": CALC, "test_calc.py": TEST_CALC, "data.json": "{}"}
+    )
+    return worktree, _librarian(worktree, FakeIndex(NO_CONTENTS))
+
+
+def _recorded(
+    found: Librarian,
+    run: str,
+    codes: Sequence[FakeCode],
+    opened: Mapping[Path, Sequence[Path]] | None = None,
+) -> FrozenOrderedSet[SymbolId]:
+    test = ROOT / "test_calc.py"
+    record(found, run, {test: codes}, opened or {})
+    recording = found.graph.recording(TEST_FILE)
+    assert recording is not None
+    return recording.symbols
+
+
+def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
+    worktree, found = _calc()
+    test = ROOT / "test_calc.py"
+    ran = (
+        *_codes("calc.py", (MODULE_CODE, 1), ("double", 4)),
+        *_codes("test_calc.py", (MODULE_CODE, 1), ("test_double", 4)),
+        FakeCode("/elsewhere.py", "outside", 1),
+    )
+    opened = (ROOT / "data.json", ROOT / "calc.py", ROOT / "x")
+    assert _recorded(found, "first", ran, {test: opened}) == FrozenOrderedSet(
+        symbols(
+            "calc.py::<toplevel>",
+            "calc.py::RATE",
+            "calc.py::double",
+            "test_calc.py::<toplevel>",
+            "test_calc.py::test_double",
+        )
+    )
+    first = found.graph.recording(TEST_FILE)
+    assert first is not None
+    assert first.opened == FrozenOrderedSet((repo_path("data.json"),))
+    worktree.write("test_calc.py", UNCALLED.encode())
+    worktree.stage()
+    worktree.commit()
+    rerun = _codes("test_calc.py", (MODULE_CODE, 1), ("test_nothing", 1))
+    assert _recorded(found, "second", rerun) == FrozenOrderedSet(
+        symbols("test_calc.py::<toplevel>", "test_calc.py::test_nothing")
+    )
+    second = found.graph.recording(TEST_FILE)
+    assert second is not None
+    assert (second.content, second.commit) != (first.content, first.commit)

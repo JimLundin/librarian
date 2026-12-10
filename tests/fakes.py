@@ -1,27 +1,52 @@
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from hashlib import sha256
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path, PurePath
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.affects import RecordedTest
 from librarian.core.check import Decision
-from librarian.core.claims import ClaimResult, Held, Terms, UnknownSymbol
+from librarian.core.claims import (
+    DEFAULT_MAX_PER_AGENT,
+    DEFAULT_TTL,
+    ClaimResult,
+    Held,
+    Terms,
+    UnknownSymbol,
+)
 from librarian.core.codemap import CodeMap
-from librarian.core.graph import Impact
+from librarian.core.digests import Digest
+from librarian.core.graph import Impact, Walk, start_walk, step
+from librarian.core.holds import HoldId
+from librarian.core.imports import imported_paths
 from librarian.core.indexers import IndexPlan
-from librarian.core.symbols import SymbolId
-from librarian.core.sync import Refresh, SyncReport
-from librarian.core.tree import Fault, InvalidPath, InvalidSegment
-lazy from librarian.core.claims import Target
+from librarian.core.notices import Notice
+from librarian.core.selection import FileImport
+from librarian.core.symbols import SymbolId, extract
+from librarian.core.sync import FileStat, Refresh, SyncReport
+from librarian.core.tree import (
+    Fault,
+    File,
+    InvalidPath,
+    InvalidSegment,
+    RepoPath,
+    file_tree,
+    parse_path,
+    parse_paths,
+)
+lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.holds import AgentName
+lazy from librarian.core.holds import AgentName, Commit
 lazy from librarian.core.keys import KeySession
-lazy from librarian.core.notices import Notice
+lazy from librarian.core.notices import Drift
 lazy from librarian.core.recordings import Recording
+lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import RepoPath
+lazy from librarian.core.sync import ReadFile
+lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import WriteRequest
 
 ALLOWED: Final = Decision(
@@ -34,6 +59,8 @@ EMPTY_MAP: Final = CodeMap(
 GRANTED: Final = ClaimResult(FrozenList(), FrozenList(), None)
 NO_PLAN: Final = IndexPlan(FrozenList(), FrozenList(), FrozenList(), None)
 REFRESHED: Final = Refresh(SyncReport(0, 0, 0), reindexed=False)
+HEAD: Final = "HEAD"
+INDEX_STAMP: Final = "recorded"
 UNTRACKED: Final = InvalidPath("..", InvalidSegment("..", Fault.PARENT))
 
 
@@ -201,3 +228,383 @@ class FakeOpener:
     ) -> FakeApplication | None:
         self.log.add("open", start, environment)
         return self.application
+
+
+def _stamp(data: bytes) -> int:
+    return int.from_bytes(sha256(data).digest()[:7])
+
+
+@final
+class FakeWorktree:
+    __slots__ = ("_commits", "_files", "_staged", "root")
+
+    def __init__(self, root: Path, files: Mapping[str, str]) -> None:
+        self.root = root
+        encoded = FrozenOrderedDict(
+            (path, text.encode()) for path, text in files.items()
+        )
+        self._files = encoded
+        self._staged = encoded
+        self._commits = FrozenList((encoded,))
+
+    def write(self, path: str, data: bytes) -> None:
+        self._files = FrozenOrderedDict({**self._files, path: data})
+
+    def stage(self) -> None:
+        self._staged = self._files
+
+    def commit(self) -> None:
+        self._commits = FrozenList((*self._commits, self._staged))
+
+    def _revision(self, revision: str) -> FrozenOrderedDict[str, bytes]:
+        if revision == HEAD:
+            return self._commits[-1]
+        return self._commits[int(revision)]
+
+    def relative(self, path: PurePath) -> str | None:
+        return (
+            path.relative_to(self.root).as_posix()
+            if path.is_relative_to(self.root)
+            else None
+        )
+
+    def read(self, path: str) -> bytes | None:
+        return self._files.get(path)
+
+    def read_revision(self, path: str, revision: str = HEAD) -> bytes | None:
+        return self._revision(revision).get(path)
+
+    def read_staged(self, path: str) -> bytes | None:
+        return self._staged.get(path)
+
+    def staged_paths(self) -> FrozenList[str]:
+        head = self._commits[-1]
+        return FrozenList(
+            path
+            for path, data in self._staged.items()
+            if head.get(path) != data
+        )
+
+    def tracked_files(self, *, untracked: bool = False) -> FrozenList[str]:
+        return FrozenList(self._files if untracked else self._staged)
+
+    def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
+        return FrozenOrderedDict(
+            (path, data)
+            for path in paths
+            if (data := self._files.get(path)) is not None
+        )
+
+    def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
+        return FrozenOrderedDict(
+            (path, FileStat(_stamp(data), len(data)))
+            for path, data in self.contents(paths).items()
+        )
+
+    def tree(self) -> FileTree | InvalidPath:
+        match parse_paths(FrozenList(self._staged)):
+            case InvalidPath() as invalid:
+                return invalid
+            case paths:
+                return file_tree(paths)
+
+    def digests(self, tree: FileTree) -> FrozenOrderedDict[RepoPath, Digest]:
+        return FrozenOrderedDict(
+            (node.path, digest)
+            for node in tree.nodes.values()
+            if isinstance(node, File)
+            and (digest := self.digest(str(node.path))) is not None
+        )
+
+    def digest(self, path: str) -> Digest | None:
+        data = self._files.get(path)
+        return Digest(sha256(data).hexdigest()) if data is not None else None
+
+    def has(self, path: str) -> bool:
+        return path in self._files
+
+    def head_commit(self) -> str | None:
+        return str(len(self._commits) - 1)
+
+    def merge_base(self, revision: str) -> str:
+        return str(len(self._commits) - 1) if revision == HEAD else revision
+
+    def changed_paths(self, base: str) -> FrozenList[str]:
+        old = self._revision(base)
+        new = self._commits[-1]
+        return FrozenList(
+            path
+            for path in FrozenOrderedSet((*old, *new))
+            if old.get(path) != new.get(path)
+        )
+
+    def changed_since(self, commit: str | None) -> FrozenList[str] | None:
+        return self.changed_paths(commit) if commit is not None else None
+
+
+@final
+class FakeHolds:
+    __slots__ = ("_holds", "_notices")
+
+    def __init__(self) -> None:
+        self._holds: FrozenList[Held] = FrozenList()
+        self._notices: FrozenList[Notice] = FrozenList()
+
+    def claim(
+        self,
+        agent: AgentName,
+        plan: Callable[[FrozenList[Held], int], ClaimPlan],
+        base: Commit | None,
+    ) -> ClaimResult:
+        planned = plan(self._holds, DEFAULT_MAX_PER_AGENT)
+        match planned.grant:
+            case None:
+                return ClaimResult(
+                    FrozenList(), planned.conflicts, planned.error
+                )
+            case grant:
+                held = Held(
+                    HoldId(len(self._holds) + 1),
+                    agent,
+                    grant.terms,
+                    grant.fingerprint,
+                    base,
+                    DEFAULT_TTL,
+                )
+                self._holds = FrozenList((*self._holds, held))
+                return ClaimResult(FrozenList((held,)), FrozenList(), None)
+
+    def renew(self, agent: AgentName) -> int:
+        return len(self.holds_for(agent))
+
+    def release(
+        self, agent: AgentName, revise: Callable[[Held], Held | None]
+    ) -> int:
+        kept = FrozenList(
+            revised
+            for held in self._holds
+            if (revised := revise(held) if held.agent == agent else held)
+            is not None
+        )
+        released = len(self._holds) - len(kept)
+        self._holds = kept
+        return released
+
+    def holds_for(self, agent: AgentName) -> FrozenList[Held]:
+        return FrozenList(held for held in self._holds if held.agent == agent)
+
+    def active(self) -> FrozenList[Held]:
+        return self._holds
+
+    def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
+        found = plan(self._holds)
+        rebased = FrozenOrderedDict((each.hold, each) for each in found.rebased)
+        self._holds = FrozenList(
+            replace(held, fingerprint=moved.fingerprint, base=moved.base)
+            if (moved := rebased.get(held.id)) is not None
+            else held
+            for held in self._holds
+        )
+        self._notices = FrozenList((
+            *self._notices,
+            *(
+                Notice(
+                    len(self._notices) + number,
+                    message.hold,
+                    message.agent,
+                    message.text,
+                )
+                for number, message in enumerate(found.messages, 1)
+            ),
+        ))
+        return len(found.messages)
+
+    def notices(
+        self, agent: AgentName, *, mark_seen: bool = True
+    ) -> FrozenList[Notice]:
+        found = FrozenList(
+            notice for notice in self._notices if notice.agent == agent
+        )
+        if mark_seen:
+            self._notices = FrozenList(
+                notice for notice in self._notices if notice.agent != agent
+            )
+        return found
+
+
+@final
+class FakeGraph:
+    __slots__ = ("_edges", "_files", "_recordings", "_stamp")
+
+    def __init__(self) -> None:
+        self._stamp: str | None = None
+        self._edges: FrozenList[Edge] = FrozenList()
+        self._files: FrozenOrderedDict[str, ReadFile] = FrozenOrderedDict()
+        self._recordings: FrozenOrderedDict[RepoPath, Recording] = (
+            FrozenOrderedDict()
+        )
+
+    def index_stamp(self) -> str | None:
+        return self._stamp
+
+    def load_index(self, stamp: str, contents: IndexContents) -> None:
+        self._stamp = stamp
+        self._edges = contents.edges
+
+    def stale(
+        self, present: Mapping[str, FileStat]
+    ) -> FrozenOrderedDict[str, FileStat]:
+        return FrozenOrderedDict(
+            (path, stat)
+            for path, stat in present.items()
+            if (known := self._files.get(path)) is None or known.stat != stat
+        )
+
+    def store(
+        self, present: Mapping[str, FileStat], read: Sequence[ReadFile]
+    ) -> SyncReport:
+        fresh = FrozenOrderedDict((file.path, file) for file in read)
+        self._files = FrozenOrderedDict(
+            (path, file)
+            for path, file in {**self._files, **fresh}.items()
+            if path in present
+        )
+        return SyncReport(len(present), len(fresh), 0)
+
+    def symbols(self) -> FrozenList[Symbol]:
+        return FrozenList(
+            symbol
+            for file in self._files.values()
+            if isinstance(path := parse_path(file.path), RepoPath)
+            for symbol in extract(path, file.data).values()
+        )
+
+    def stored_symbols(self) -> FrozenList[Symbol]:
+        return self.symbols()
+
+    def symbols_by_id(
+        self, symbol_ids: Sequence[SymbolId]
+    ) -> FrozenOrderedDict[SymbolId, Symbol]:
+        wanted = FrozenOrderedSet(symbol_ids)
+        return FrozenOrderedDict(
+            (symbol.id, symbol)
+            for symbol in self.symbols()
+            if symbol.id in wanted
+        )
+
+    def symbol_edges(self) -> FrozenList[Edge]:
+        return self._edges
+
+    def file_imports(self) -> FrozenList[FileImport]:
+        return FrozenList(
+            FileImport(imported.path, imported.target)
+            for file in self._files.values()
+            for imported in imported_paths(file.path, file.data)
+        )
+
+    def edges_to(
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+    ) -> FrozenList[Edge]:
+        return FrozenList(
+            edge
+            for edge in self._edges
+            if edge.dst == symbol_id and (kinds is None or edge.kind in kinds)
+        )
+
+    def edges_from(
+        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+    ) -> FrozenList[Edge]:
+        return FrozenList(
+            edge
+            for edge in self._edges
+            if edge.src == symbol_id and (kinds is None or edge.kind in kinds)
+        )
+
+    def _walked(self, walk: Walk, depth: int | None) -> Walk:
+        if not walk.frontier:
+            return walk
+        reached = FrozenOrderedDict(
+            (each, self.edges_to(each)) for each in walk.frontier
+        )
+        return self._walked(step(walk, reached, depth), depth)
+
+    def impact(
+        self, symbol_ids: Sequence[SymbolId], depth: int | None = None
+    ) -> FrozenOrderedDict[SymbolId, int]:
+        return self._walked(start_walk(symbol_ids, depth), depth).reached
+
+    def record(self, _run: str, recordings: Sequence[Recording], /) -> None:
+        self._recordings = FrozenOrderedDict({
+            **self._recordings,
+            **{each.test: each for each in recordings},
+        })
+
+    def recording(self, test: RepoPath) -> Recording | None:
+        return self._recordings.get(test)
+
+    def recorded_tests(
+        self, symbol_ids: Iterable[SymbolId], /
+    ) -> FrozenList[RecordedTest]:
+        wanted = FrozenOrderedSet(symbol_ids)
+        return FrozenList(
+            RecordedTest(
+                each.test,
+                each.content,
+                FrozenList(ran for ran in each.symbols if ran in wanted),
+            )
+            for each in self._recordings.values()
+        )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RecordedIndex:
+    data: bytes
+
+    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
+        _ = output.write_bytes(self.data)
+
+
+EMPTY_INDEX: Final = RecordedIndex(b"")
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class FakeIndex:
+    stored: IndexContents
+    present: bool = True
+    stamped: str = INDEX_STAMP
+    log: CallLog = field(default_factory=CallLog)
+
+    def stamp(self) -> str:
+        return self.stamped
+
+    def built(self) -> IndexMeta | None:
+        return self.stored.meta if self.present else None
+
+    def contents(self) -> IndexContents:
+        return self.stored
+
+    def indexed_paths(self) -> FrozenList[str]:
+        return FrozenList(self.stored.meta.snapshots())
+
+    def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
+        self.log.add("rebuild", root, environment)
+        return True
+
+    def write_meta(
+        self,
+        _commit: str | None,
+        _commands: Sequence[str],
+        _sources: Mapping[str, bytes],
+    ) -> IndexMeta:
+        return self.stored.meta
+
+    def build(
+        self,
+        _root: Path,
+        _plan: IndexPlan,
+        _indexer: object,
+        _record: Callable[[], IndexMeta],
+    ) -> IndexMeta | None:
+        return self.built()

@@ -5,7 +5,7 @@ lazy from pathlib import Path
 from librarian.core.holds import AgentName, Aspect
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
-from tests.program import claim, dependents, librarian_at, make_repo
+from tests.program import claim, dependents, holds_path, librarian_at, make_repo
 from tests.support import BILLING, stage, symbol
 
 TOTAL: Final = symbol("billing.py::total")
@@ -18,7 +18,7 @@ SIG_EDIT: Final = BILLING.replace(
 def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
     assert claim(found, "b", Aspect.BODY, AMOUNT).ok
-    db = sqlite3.connect(found.holds.path)
+    db = sqlite3.connect(holds_path(found))
     rows = db.execute(
         "SELECT h.agent, e.src FROM graph_edges e JOIN holds h JOIN json_each(h.terms, '$.edits') w ON json_extract(w.value, '$.target.id') = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
     ).fetchall()
@@ -28,7 +28,7 @@ def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
 
 def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     found = librarian_at(make_repo(repo))
-    path = found.holds.path
+    path = holds_path(found)
     assert claim(found, "a", Aspect.BODY, TOTAL).ok
     db = sqlite3.connect(path)
     _ = db.executescript(
@@ -38,7 +38,7 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     db.close()
     graph = librarian_at(repo)
     _ = graph.refresh()
-    assert graph.graph.symbol(TOTAL) is not None
+    assert TOTAL in graph.graph.symbols_by_id((TOTAL,))
     with connect(path) as db:
         assert schema_version(db) == SCHEMA_VERSION
     (held,) = found.who_owns(TOTAL)

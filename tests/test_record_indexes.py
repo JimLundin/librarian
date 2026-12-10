@@ -3,7 +3,7 @@ lazy from pathlib import Path
 
 import pytest
 
-from tools.record_indexes import (
+from tools.recordings import (
     INDEXES,
     REPOS,
     StaleRecordingError,

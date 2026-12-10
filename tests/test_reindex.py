@@ -8,10 +8,9 @@ from ordered.types import FrozenList
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import IndexFiles
-from tests.program import RecordedIndex, librarian_at
+from tests.fakes import EMPTY_INDEX
 
 BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
-EMPTY: Final = "sh -c ': > \"$0\"' {output}"
 
 
 def _files(tmp_path: Path) -> IndexFiles:
@@ -77,20 +76,5 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList(), None)
     with files.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert (
-            files.build(tmp_path, plan, RecordedIndex(b""), lambda: BUILT)
-            is None
-        )
+        assert files.build(tmp_path, plan, EMPTY_INDEX, lambda: BUILT) is None
     assert not files.busy()
-
-
-def test_reading_the_graph_rebuilds_an_empty_index_built_by_other_indexers(
-    repo: Path,
-) -> None:
-    found = librarian_at(repo, EMPTY)
-    index = found.index
-    index.path.parent.mkdir(parents=True, exist_ok=True)
-    _ = index.path.write_bytes(b"")
-    _ = index.write_meta(found.checkout.head_commit(), ("other",), {})
-    _ = found.impact(())
-    assert index.meta().commands == (EMPTY,)

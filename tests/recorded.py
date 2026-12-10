@@ -16,7 +16,7 @@ from librarian.core.selection import Graph, files_of, import_graph, select
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
-from tools.record_indexes import REPOS, recorded
+from tools.recordings import REPOS, recorded
 lazy from librarian.core.selection import Selection
 
 RECORDED_STAMP: Final = "recorded"

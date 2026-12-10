@@ -6,7 +6,7 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from librarian.core.keys import Key
 from librarian.core.tree import classify, file_tree
 from tests.support import repo_path
-from tools.replay import (
+from tools.replay_report import (
     Options,
     Replay,
     Replayed,

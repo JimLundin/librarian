@@ -1,71 +1,29 @@
 import sys
-from dataclasses import dataclass
-from hashlib import sha256
 from pathlib import Path
 from shutil import copytree
 from tempfile import TemporaryDirectory
-from typing import Final, TypedDict, final
+from typing import Final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList
-from pydantic import TypeAdapter
 from pygit2 import Signature, init_repository
 
 from librarian.core.indexers import plan
 from librarian.core.scip import fields
 from librarian.shell.infrastructure.index import ProcessIndexer, available
-lazy from librarian.core.wire import Listed
+from tools.recordings import (
+    INDEXES,
+    RECORDING,
+    REPOS,
+    Recording,
+    Tool,
+    repo_digest,
+)
 
-DATA: Final = Path(__file__).resolve().parent.parent / "tests" / "data"
-REPOS: Final = DATA / "repos"
-INDEXES: Final = DATA / "indexes"
-RERECORD: Final = "uv run python -m tools.record_indexes"
 METADATA: Final = 1
 TOOL_INFO: Final = 2
 TOOL_NAME: Final = 1
 TOOL_VERSION: Final = 2
-
-
-class Tool(TypedDict, closed=True):
-    name: str
-    version: str
-
-
-class Recording(TypedDict, closed=True):
-    repo: str
-    commands: Listed[str]
-    indexers: Listed[Tool]
-
-
-RECORDING: Final = TypeAdapter(Recording)
-
-
-@final
-class StaleRecordingError(AssertionError):
-    def __init__(self, name: str) -> None:
-        super().__init__(
-            f"the recorded index of tests/data/repos/{name} is stale; rerecord it with: {RERECORD} {name}"
-        )
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class Recorded:
-    index: bytes
-    commands: FrozenList[str]
-
-
-def repo_digest(repo: Path) -> str:
-    digest = sha256()
-    for path in sorted(
-        (path for path in repo.rglob("*") if path.is_file()),
-        key=lambda path: path.relative_to(repo).as_posix(),
-    ):
-        name = path.relative_to(repo).as_posix().encode()
-        content = path.read_bytes()
-        digest.update(len(name).to_bytes(8) + name)
-        digest.update(len(content).to_bytes(8) + content)
-    return digest.hexdigest()
 
 
 def _texts(data: bytes, *numbers: int) -> FrozenList[bytes]:
@@ -90,17 +48,6 @@ def _tools(index: bytes) -> FrozenList[Tool]:
         _tool(info)
         for metadata in _texts(index, METADATA)
         for info in _texts(metadata, TOOL_INFO)
-    )
-
-
-def recorded(
-    name: str, repos: Path = REPOS, indexes: Path = INDEXES
-) -> Recorded:
-    recording = RECORDING.validate_json((indexes / f"{name}.json").read_bytes())
-    if recording["repo"] != repo_digest(repos / name):
-        raise StaleRecordingError(name)
-    return Recorded(
-        (indexes / f"{name}.scip").read_bytes(), recording["commands"]
     )
 
 

@@ -22,7 +22,7 @@ from librarian.shell.infrastructure.index import (
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING
-from tools.record_indexes import recorded
+from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
 
