@@ -23,7 +23,6 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Intent,
-    WhileUnchanged,
 )
 from librarian.core.keys import Key
 from librarian.core.notices import committed, contract_changes
@@ -44,7 +43,6 @@ OTHER: Final = Hold(
     ),
     Key("k"),
     None,
-    WhileUnchanged(),
 )
 
 

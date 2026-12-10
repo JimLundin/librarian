@@ -89,24 +89,11 @@ class Claim:
 
 @final
 @dataclass(frozen=True, slots=True)
-class At:
-    expires_at: float
-
-
-@final
-@dataclass(frozen=True, slots=True)
-class WhileUnchanged:
-    pass
-
-
-@final
-@dataclass(frozen=True, slots=True)
 class Hold:
     id: HoldId
     claim: Claim
     fingerprint: Key
     base: Commit | None
-    until: At | WhileUnchanged
 
 
 @final

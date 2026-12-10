@@ -10,7 +10,6 @@ from librarian.core.holds import (
     Agent,
     AgentName,
     Aspect,
-    At,
     BothWrite,
     CheckRun,
     Hold,
@@ -188,7 +187,6 @@ def hold_of(held: Held, tree: FileTree) -> Hold:
         claim_of(held.agent, held.terms, tree),
         held.fingerprint,
         held.base,
-        At(held.expires_at),
     )
 
 

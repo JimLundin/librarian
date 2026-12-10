@@ -18,7 +18,6 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Intent,
-    WhileUnchanged,
     Write,
     WriteUnderRead,
     Written,
@@ -31,6 +30,7 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import KeySession
 from librarian.core.selection import (
+    Closure,
     Defines,
     Exactly,
     Graph,
@@ -90,6 +90,11 @@ def _session(
 
 
 SESSION: Final = _session()
+USES_OF_RUN: Final = Uses(
+    Union(FrozenList((One(RUN),))),
+    Defines(Under(TREE.root)),
+    FrozenOrderedSet(CONTRACT_KINDS),
+)
 GRAPH: Final = SESSION.graph
 
 
@@ -100,13 +105,7 @@ def _claim(agent: Agent, target: Symbol, aspect: Aspect) -> Claim:
 
 
 def _hold(claim: Claim) -> Hold:
-    return Hold(
-        HoldId(1),
-        claim,
-        fingerprint(claim, SESSION),
-        Commit("base"),
-        WhileUnchanged(),
-    )
+    return Hold(HoldId(1), claim, fingerprint(claim, SESSION), Commit("base"))
 
 
 def _conflicts(
@@ -123,22 +122,14 @@ def _changed(target: Symbol, changed: Symbol) -> KeySession:
 
 def test_an_agent_claim_reads_what_its_writes_use() -> None:
     claim = _claim(ALICE, RUN, Aspect.BODY)
-    assert claim.reads == Uses(
-        Union(FrozenList((One(RUN),))),
-        Defines(Under(TREE.root)),
-        FrozenOrderedSet(CONTRACT_KINDS),
-    )
-    assert FrozenList(select(claim.reads, TREE, GRAPH)) == FrozenList((
-        HELPER,
-        LEAF,
-    ))
+    assert claim.reads == USES_OF_RUN
+    assert FrozenList(select(claim.reads, TREE, GRAPH)) == FrozenList((HELPER,))
 
 
 def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     claim = widened(_claim(ALICE, RUN, Aspect.BODY), One(MODEL))
     assert FrozenList(select(claim.reads, TREE, GRAPH)) == FrozenList((
         HELPER,
-        LEAF,
         MODEL,
     ))
 
@@ -207,6 +198,19 @@ def test_a_signature_write_conflicts_with_a_hold_that_reads_the_symbol() -> (
     None
 ):
     held = _claim(ALICE, RUN, Aspect.BODY)
+    assert _conflicts(_claim(BOB, HELPER, Aspect.SIGNATURE), held) == (
+        FrozenList((WriteUnderRead(_hold(held), HELPER.id, BOB),))
+    )
+
+
+def test_a_signature_write_two_steps_down_does_not_conflict() -> None:
+    assert not _conflicts(
+        _claim(BOB, LEAF, Aspect.SIGNATURE), _claim(ALICE, RUN, Aspect.BODY)
+    )
+
+
+def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
+    held = widened(_claim(ALICE, RUN, Aspect.BODY), Closure(USES_OF_RUN))
     assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
         WriteUnderRead(_hold(held), LEAF.id, BOB),
     ))
@@ -231,13 +235,22 @@ def test_a_holder_does_not_conflict_with_its_own_holds() -> None:
     )
 
 
-@given(st.sampled_from(FrozenList((HELPER, LEAF))), st.text(min_size=1))
+@given(st.text(min_size=1))
 def test_a_hold_drifts_when_a_read_symbol_changes_signature(
-    target: Symbol, digest: str
+    digest: str,
 ) -> None:
-    changed = replace(target, signature=Digest(f"{target.signature}{digest}"))
+    changed = replace(HELPER, signature=Digest(f"{HELPER.signature}{digest}"))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
-    assert drifted(hold, _changed(target, changed))
+    assert drifted(hold, _changed(HELPER, changed))
+
+
+@given(st.text(min_size=1))
+def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
+    digest: str,
+) -> None:
+    changed = replace(LEAF, signature=Digest(f"{LEAF.signature}{digest}"))
+    hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
+    assert not drifted(hold, _changed(LEAF, changed))
 
 
 @given(st.sampled_from(SYMBOLS), st.text(min_size=1))

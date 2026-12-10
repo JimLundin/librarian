@@ -23,7 +23,6 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Intent,
-    WhileUnchanged,
 )
 from librarian.core.keys import Key
 from librarian.core.selection import Union
@@ -118,7 +117,6 @@ BOB: Final = Hold(
     ),
     Key("k"),
     None,
-    WhileUnchanged(),
 )
 CONFLICT: Final = BothWrite(
     BOB, symbol("a.py::g"), Aspect.BODY, Aspect.SIGNATURE
