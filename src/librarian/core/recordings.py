@@ -3,20 +3,37 @@ from typing import final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
+lazy from ordered.types import OrderedSet
 
 from librarian.core.digests import Digest
+from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
-from librarian.core.holds import Commit
+from librarian.core.holds import Aspect, Commit, Read
+from librarian.core.selection import (
+    Closure,
+    Defines,
+    Exactly,
+    Minus,
+    OfLanguage,
+    One,
+    Under,
+    Uses,
+)
 from librarian.core.symbols import (
     TOPLEVEL,
+    Class,
     Constant,
     Declaration,
     SymbolId,
     WireId,
     declarations,
+    scope_of,
 )
-from librarian.core.tree import RepoPath, WirePath
+from librarian.core.tree import Directory, Language, RepoPath, WirePath
+lazy from librarian.core.keys import KeySession
+lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.tree import File, FileTree
 
 
 @final
@@ -100,3 +117,61 @@ def ran(
             FrozenList(started.get(path, ())),
         )
     )
+
+
+def _owners(ran: OrderedSet[Symbol], graph: Graph) -> FrozenOrderedSet[Symbol]:
+    scopes = FrozenOrderedSet(scope_of(symbol) for symbol in ran)
+    return FrozenOrderedSet(
+        symbol
+        for symbol in graph.symbols
+        if isinstance(symbol, Class) and symbol.id in scopes
+    )
+
+
+def _beside(test: File, tree: FileTree) -> FrozenList[Read]:
+    match tree.directory(RepoPath(test.path.parts[:-1])):
+        case Directory() as directory:
+            under = Under(directory)
+            others = Minus(under, OfLanguage(under, Language.PYTHON))
+            return FrozenList((Read(others, Aspect.BODY),))
+        case _:
+            return FrozenList()
+
+
+def _recorded(
+    test: File, recording: Recording, session: KeySession
+) -> FrozenList[Read]:
+    graph = session.graph
+    ran = FrozenOrderedSet(
+        symbol for symbol in graph.symbols if symbol.id in recording.symbols
+    )
+    return FrozenList((
+        *(Read(One(symbol), Aspect.BODY) for symbol in ran),
+        *(Read(One(owner), Aspect.MEMBERS) for owner in _owners(ran, graph)),
+        Read(Exactly(test), Aspect.BODY),
+        *_beside(test, session.tree),
+    ))
+
+
+def _static(test: File, tree: FileTree) -> FrozenList[Read]:
+    uses = Uses(
+        Defines(Exactly(test)),
+        Defines(Under(tree.root)),
+        FrozenOrderedSet(EdgeKind),
+    )
+    return FrozenList((
+        Read(Exactly(test), Aspect.BODY),
+        Read(Closure(uses), Aspect.BODY),
+    ))
+
+
+def reads_for_test(
+    test: File, recording: Recording | None, session: KeySession
+) -> FrozenList[Read]:
+    match recording:
+        case Recording(content=content) if content == session.digests.get(
+            test.path
+        ):
+            return _recorded(test, recording, session)
+        case _:
+            return _static(test, session.tree)

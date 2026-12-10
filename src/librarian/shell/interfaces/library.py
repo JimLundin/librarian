@@ -1,23 +1,27 @@
 import os
 from dataclasses import dataclass
 from typing import final
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from ordered.types import FrozenList
 
 from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
 from librarian.core.keys import KeySession
+from librarian.core.recordings import reads_for_test
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.holds import CheckRun
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
+lazy from librarian.core.tree import File
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Keys:
     session: KeySession
+    librarian: Librarian
 
     @classmethod
     def at(cls, repo: Path) -> Keys | InvalidPath | None:
@@ -26,25 +30,29 @@ class Keys:
                 return None
             case librarian:
                 _ = librarian.refresh()
-                return cls._opened(librarian.keys())
+                return cls._opened(librarian.keys(), librarian)
 
     @classmethod
-    def _opened(cls, session: KeySession | InvalidPath) -> Keys | InvalidPath:
+    def _opened(
+        cls, session: KeySession | InvalidPath, librarian: Librarian
+    ) -> Keys | InvalidPath:
         match session:
             case InvalidPath():
                 return session
             case _:
-                return cls(session)
+                return cls(session, librarian)
 
     @property
     def tree(self) -> FileTree:
         return self.session.tree
 
     def key(self, run: CheckRun, reads: Selection) -> Key:
-        claim = Claim(
-            run,
-            FrozenList(),
-            FrozenList((Read(reads, Aspect.BODY),)),
-            Intent("check"),
-        )
+        return self._key(run, FrozenList((Read(reads, Aspect.BODY),)))
+
+    def test_key(self, run: CheckRun, test: File) -> Key:
+        recording = self.librarian.graph.recording(test.path)
+        return self._key(run, reads_for_test(test, recording, self.session))
+
+    def _key(self, run: CheckRun, reads: Sequence[Read]) -> Key:
+        claim = Claim(run, FrozenList(), FrozenList(reads), Intent("check"))
         return fingerprint(claim, self.session)
