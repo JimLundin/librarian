@@ -5,8 +5,9 @@ lazy from pathlib import Path
 import pytest
 from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.symbols import SymbolId
 from librarian.shell.application import Librarian
-from tests.support import python_package
+from tests.support import python_package, symbol
 
 MODULE: Final = "src/pkg/__init__.py"
 SOURCE: Final = """\
@@ -35,8 +36,8 @@ def matched() -> None:
 FILES: Final = FrozenOrderedDict[str, str](((MODULE, SOURCE),))
 
 
-def _sid(qualname: str) -> str:
-    return f"{MODULE}::{qualname}"
+def _sid(qualname: str) -> SymbolId:
+    return symbol(f"{MODULE}::{qualname}")
 
 
 @pytest.fixture(scope="module")
