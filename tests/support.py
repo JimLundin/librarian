@@ -215,10 +215,6 @@ def settled(index: IndexFiles) -> bool:
     return until(lambda: index.built() is not None)
 
 
-def index_of(repo: Path) -> IndexFiles:
-    return librarian_at(repo).index
-
-
 def write_index(repo: Path, data: bytes) -> None:
     found = librarian_at(repo)
     index = found.index

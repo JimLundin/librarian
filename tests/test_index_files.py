@@ -1,40 +1,91 @@
-import fcntl
-import os
-import shutil
-from contextlib import contextmanager
-from typing import Final
-lazy from collections.abc import Generator, Sequence
+from dataclasses import dataclass, replace
+from fcntl import LOCK_EX, flock
+from shlex import join
+from sys import executable
+from typing import Final, final
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import IndexPlan, PyrightConfig, Tool
+from librarian.core.indexers import IndexPlan, PyrightConfig, Tool, plan
 from librarian.core.scip import NO_CONTENTS, IndexMeta
-from librarian.shell.application import INDEXER_ENV
 from librarian.shell.infrastructure.index import (
     CONFIG,
+    REBUILD,
+    Detached,
     IndexFiles,
+    Process,
     ProcessIndexer,
-    available,
 )
 from tests.scip_fixtures import CALLER, billing_index
-from tests.support import BILLING, librarian_at, settled
+from tests.support import BILLING
+from tools.record_indexes import recorded
 
-ECHO: Final = 'sh -c \'printf %s "$0" > "$1"\' {project} {output}'
-WHERE: Final = 'sh -c \'printf %s "$PWD" > "$0"\' {output}'
-IN_WORKDIR: Final = 'sh -c \'printf %s "$0" > "$1"\' {workdir} {output}'
-SEARCH: Final = 'sh -c \'printf "%s\\n" "$PWD/src" /elsewhere\''
-SETUP: Final = "sh -c 'printf %s \"$npm_config_cache:$HOME\" > setup.txt'"
+OUTPUT: Final = "--output"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Reply:
+    stdout: str = ""
+    output: bytes = b""
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class FakeStarter:
+    replies: FrozenOrderedDict[Process, Reply]
+    journal: Path
+
+    def __call__(self, process: Process) -> str:
+        reply = self.replies[process]
+        arguments = process.arguments
+        with self.journal.open("a", encoding="utf-8") as journal:
+            _ = journal.write(join(arguments) + "\n")
+        if OUTPUT in arguments:
+            target = Path(arguments[arguments.index(OUTPUT) + 1])
+            _ = target.write_bytes(reply.output)
+        return reply.stdout
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class FakeLauncher:
+    expected: Detached
+    marker: Path
+
+    def __call__(self, detached: Detached) -> None:
+        assert detached == self.expected
+        self.marker.touch()
 
 
 def _files(tmp_path: Path) -> IndexFiles:
     return IndexFiles(tmp_path / "out" / "index.scip")
 
 
-def _indexer(tmp_path: Path) -> ProcessIndexer:
-    return ProcessIndexer(tmp_path / "cache", tmp_path / "work")
+def _starter(
+    tmp_path: Path, replies: Mapping[Process, Reply] | None = None
+) -> FakeStarter:
+    return FakeStarter(FrozenOrderedDict(replies or {}), tmp_path / "started")
+
+
+def _all_started(starter: FakeStarter) -> bool:
+    journal = starter.journal
+    started = journal.read_text(encoding="utf-8") if journal.exists() else ""
+    return FrozenList(started.splitlines()) == FrozenList(
+        join(process.arguments) for process in starter.replies
+    )
+
+
+def _indexer(
+    tmp_path: Path, starter: FakeStarter | None = None
+) -> ProcessIndexer:
+    return ProcessIndexer(
+        tmp_path / "cache", tmp_path / "work", starter or _starter(tmp_path)
+    )
 
 
 def _project(tmp_path: Path) -> Path:
@@ -52,6 +103,21 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
 def _recorded(files: IndexFiles) -> IndexMeta:
     assert files.path.read_bytes()
     return files.write_meta("abc", (), {})
+
+
+def _process(
+    tmp_path: Path, root: Path, *arguments: str, captured: bool = False
+) -> Process:
+    return Process(
+        FrozenList(arguments),
+        root,
+        FrozenOrderedDict((("npm_config_cache", str(tmp_path / "cache")),)),
+        captured=captured,
+    )
+
+
+def _part(tmp_path: Path, number: int) -> str:
+    return str(tmp_path / "out" / f"index.tmp.part{number}")
 
 
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
@@ -75,12 +141,6 @@ def test_side_files_are_named_after_the_index(tmp_path: Path) -> None:
     assert _indexer(tmp_path).environment == FrozenOrderedDict((
         ("npm_config_cache", str(tmp_path / "cache")),
     ))
-
-
-def test_available_tools_are_the_ones_on_the_path() -> None:
-    assert available() == FrozenOrderedSet(
-        tool for tool in Tool if shutil.which(tool) is not None
-    )
 
 
 def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
@@ -127,7 +187,7 @@ def test_a_held_lock_is_busy(tmp_path: Path) -> None:
     files = _files(tmp_path)
     assert not files.busy()
     with files.lock_path.open("ab") as other:
-        fcntl.flock(other, fcntl.LOCK_EX)
+        flock(other, LOCK_EX)
         assert files.busy()
     assert not files.busy()
 
@@ -135,19 +195,32 @@ def test_a_held_lock_is_busy(tmp_path: Path) -> None:
 def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
+    starter = _starter(
+        tmp_path,
+        {
+            _process(tmp_path, root, "setup", "--fast"): Reply(),
+            _process(
+                tmp_path, root, "first", "proj", OUTPUT, _part(tmp_path, 0)
+            ): Reply(output=b"one"),
+            _process(
+                tmp_path, root, "second", OUTPUT, _part(tmp_path, 1)
+            ): Reply(output=b"two"),
+        },
+    )
     meta = files.build(
         root,
-        _plan(ECHO, WHERE, setup=(SETUP,)),
-        _indexer(tmp_path),
+        _plan(
+            "first {project} --output {output}",
+            "second --output {output}",
+            setup=("setup --fast",),
+        ),
+        _indexer(tmp_path, starter),
         lambda: _recorded(files),
     )
     assert meta is not None
     assert files.built() == meta
-    assert files.path.read_bytes() == b"proj" + str(root).encode()
-    home = os.environ.get("HOME", "")
-    assert (root / "setup.txt").read_text(encoding="utf-8") == (
-        f"{tmp_path / 'cache'}:{home}"
-    )
+    assert files.path.read_bytes() == b"onetwo"
+    assert _all_started(starter)
     assert sorted(path.name for path in files.path.parent.iterdir()) == [
         "index.scip",
         "index.scip.json",
@@ -161,12 +234,28 @@ def test_a_build_links_the_checkout_beside_a_pyright_config(
 ) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
-    chosen = IndexPlan(
-        FrozenList(), FrozenList((IN_WORKDIR,)), FrozenList(), SEARCH
-    )
-    _ = files.build(root, chosen, _indexer(tmp_path), lambda: _recorded(files))
     work = (tmp_path / "work").resolve()
-    assert files.path.read_bytes() == str(work).encode()
+    starter = _starter(
+        tmp_path,
+        {
+            _process(tmp_path, root, "paths", captured=True): Reply(
+                f"{root.resolve()}/src\n/elsewhere\n"
+            ),
+            _process(
+                tmp_path, root, "index", str(work), OUTPUT, _part(tmp_path, 0)
+            ): Reply(output=b"index"),
+        },
+    )
+    chosen = IndexPlan(
+        FrozenList(),
+        FrozenList(("index {workdir} --output {output}",)),
+        FrozenList(),
+        "paths",
+    )
+    _ = files.build(
+        root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
+    )
+    assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
     assert CONFIG.validate_json(
         (work / "pyrightconfig.json").read_bytes()
@@ -181,88 +270,181 @@ def test_a_build_without_commands_runs_and_records_nothing(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
-    root = _project(tmp_path)
+    starter = _starter(tmp_path)
     assert (
         files.build(
-            root,
-            _plan(setup=(SETUP,)),
-            _indexer(tmp_path),
+            _project(tmp_path),
+            _plan(setup=("setup",)),
+            _indexer(tmp_path, starter),
             lambda: _recorded(files),
         )
         is None
     )
-    assert not (root / "setup.txt").exists()
+    assert not starter.journal.exists()
     assert not files.path.exists()
+
+
+def _failing(process: Process) -> str:
+    raise ChildProcessError(process.arguments[0])
 
 
 def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    with pytest.raises(Exception, match="non-zero exit status 1"):
+    indexer = ProcessIndexer(tmp_path / "cache", tmp_path / "work", _failing)
+    with pytest.raises(ChildProcessError, match="false"):
         _ = files.build(
             _project(tmp_path),
             _plan("false"),
-            _indexer(tmp_path),
+            indexer,
             lambda: _recorded(files),
         )
     assert not files.path.exists()
 
 
-def _probe(tmp_path: Path) -> str:
-    built = tmp_path / "built.scip"
-    _ = built.write_bytes(billing_index())
-    probe = tmp_path / "probe.sh"
-    _ = probe.write_text(
-        f"""\
-echo out
-echo err >&2
-readlink /proc/$$/fd/0 > {tmp_path / "stdin"}
-read -r _ _ _ _ group _ < /proc/$$/stat
-echo "$group" > {tmp_path / "group"}
-cp {built} "$1"
-""",
-        encoding="utf-8",
+def _built(
+    tmp_path: Path, root: Path, chosen: IndexPlan, starter: FakeStarter
+) -> bytes:
+    files = _files(tmp_path)
+    _ = files.build(
+        root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
     )
-    return f"sh {probe} {{output}}"
+    assert _all_started(starter)
+    return files.path.read_bytes()
 
 
-def _mode(path: Path) -> int:
-    return path.stat().st_mode & 0o777
-
-
-@contextmanager
-def _piped_stdin() -> Generator[None]:
-    saved = os.dup(0)
-    read, write = os.pipe()
-    _ = os.dup2(read, 0)
-    try:
-        yield
-    finally:
-        _ = os.dup2(saved, 0)
-        os.close(saved)
-        os.close(read)
-        os.close(write)
-
-
-def test_a_rebuild_runs_detached_with_its_output_in_the_log(
-    repo: Path, tmp_path: Path
+def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
+    tmp_path: Path,
 ) -> None:
-    files = librarian_at(repo).index
-    reference = tmp_path / "reference"
-    os.close(os.open(reference, os.O_WRONLY | os.O_CREAT, 0o644))
-    with _piped_stdin():
-        assert files.rebuild(repo, {INDEXER_ENV: _probe(tmp_path)})
-    assert settled(files)
-    assert files.log_path.read_text(encoding="utf-8") == "out\nerr\n"
-    assert _mode(files.log_path) == _mode(reference)
-    assert (tmp_path / "stdin").read_text(encoding="utf-8") == "/dev/null\n"
-    group = (tmp_path / "group").read_text(encoding="utf-8")
-    assert group != f"{os.getpgrp()}\n"
+    root = _project(tmp_path)
+    work = str((tmp_path / "work").resolve())
+    chosen = plan(
+        ("pkg/mod.py",),
+        FrozenOrderedSet((Tool.NPX,)),
+        has_tsconfig=False,
+        has_uv_lock=True,
+    )
+    package = recorded("package").index
+    uv = ("uv", "run", "--frozen", "--all-packages")
+    starter = _starter(
+        tmp_path,
+        {
+            _process(
+                tmp_path,
+                root,
+                *uv,
+                "python",
+                "-I",
+                "-c",
+                "import sys; print(*sys.path, sep=chr(10))",
+                captured=True,
+            ): Reply(f"{root.resolve()}/src\n"),
+            _process(
+                tmp_path,
+                root,
+                *uv,
+                "npx",
+                "--yes",
+                "@sourcegraph/scip-python@0.6.8",
+                "index",
+                "--cwd",
+                work,
+                "--target-only",
+                f"{work}/checkout",
+                "--project-name",
+                "proj",
+                OUTPUT,
+                _part(tmp_path, 0),
+                "--quiet",
+            ): Reply(output=package),
+        },
+    )
+    assert _built(tmp_path, root, chosen, starter) == package
 
 
-def test_a_rebuild_appends_to_the_log(repo: Path, tmp_path: Path) -> None:
-    files = librarian_at(repo).index
-    files.log_path.parent.mkdir(parents=True, exist_ok=True)
-    _ = files.log_path.write_text("before\n", encoding="utf-8")
-    assert files.rebuild(repo, {INDEXER_ENV: _probe(tmp_path)})
-    assert settled(files)
-    assert files.log_path.read_text(encoding="utf-8") == "before\nout\nerr\n"
+def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    chosen = plan(
+        ("web/app.ts",),
+        FrozenOrderedSet((Tool.NPX,)),
+        has_tsconfig=False,
+        has_uv_lock=False,
+    )
+    starter = _starter(
+        tmp_path,
+        {
+            _process(
+                tmp_path,
+                root,
+                "npx",
+                "--yes",
+                "@sourcegraph/scip-typescript@0.6.2",
+                "index",
+                OUTPUT,
+                _part(tmp_path, 0),
+                "--infer-tsconfig",
+            ): Reply(output=b"typescript")
+        },
+    )
+    assert _built(tmp_path, root, chosen, starter) == b"typescript"
+
+
+def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
+    tmp_path: Path,
+) -> None:
+    root = _project(tmp_path)
+    chosen = plan(
+        ("Cargo.toml",),
+        FrozenOrderedSet((Tool.RUSTUP,)),
+        has_tsconfig=False,
+        has_uv_lock=False,
+    )
+    starter = _starter(
+        tmp_path,
+        {
+            _process(
+                tmp_path,
+                root,
+                "rustup",
+                "component",
+                "add",
+                "--toolchain",
+                "stable",
+                "rust-analyzer",
+            ): Reply(),
+            _process(
+                tmp_path,
+                root,
+                "rustup",
+                "run",
+                "stable",
+                "rust-analyzer",
+                "scip",
+                ".",
+                OUTPUT,
+                _part(tmp_path, 0),
+            ): Reply(output=b"rust"),
+        },
+    )
+    assert _built(tmp_path, root, chosen, starter) == b"rust"
+
+
+def test_a_rebuild_launches_the_rebuild_module_with_its_log(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    marker = tmp_path / "launched"
+    launcher = FakeLauncher(
+        Detached(
+            FrozenList((executable, "-m", REBUILD, str(root))),
+            files.log_path,
+            FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),)),
+        ),
+        marker,
+    )
+    assert replace(files, launch=launcher).rebuild(
+        root, {"LIBRARIAN_INDEXER": "index"}
+    )
+    assert marker.exists()

@@ -1,4 +1,3 @@
-import shutil
 from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
@@ -8,7 +7,6 @@ from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.indexers import SEPARATOR
 from librarian.core.scip import (
     SymbolHashes,
     decode_index,
@@ -34,7 +32,6 @@ from tests.support import (
     dependencies,
     dependents,
     entry,
-    index_of,
     named,
     stage,
     symbol,
@@ -42,19 +39,9 @@ from tests.support import (
     write_index,
 )
 
-SCIP_PYTHON: Final = (
-    "scip-python index . --project-name {project} --output {output} --quiet"
-)
-SCIP_TYPESCRIPT: Final = "scip-typescript index --output {output}"
-RUST_ANALYZER: Final = "rust-analyzer scip . --output {output}"
-
 
 def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
     return SymbolHashes(sid, Digest(signature), Digest(body))
-
-
-def _billing(qualname: str) -> SymbolId:
-    return symbol(f"src/billing.rs::{qualname}")
 
 
 def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
@@ -312,124 +299,3 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
     assert users(found, symbol("lib.rs::Priced.price")) == FrozenOrderedSet((
         symbol("lib.rs::Item as Priced.price"),
     ))
-
-
-@pytest.mark.skipif(
-    shutil.which("scip-python") is None, reason="scip-python not installed"
-)
-def test_real_scip_python_end_to_end(scip_repo: Path) -> None:
-    index_of(scip_repo).path.unlink()
-    graph = synced(scip_repo, SCIP_PYTHON)
-    assert not named(graph, "billing.py", "caller.py")
-    users_of_total = dependents(graph, symbol("billing.py::total"))
-    assert (
-        FrozenOrderedSet((
-            symbol("billing.py::Invoice.amount"),
-            symbol("caller.py::report"),
-        ))
-        <= users_of_total
-    )
-    assert symbol("caller.py::total") not in users_of_total
-
-
-@pytest.mark.skipif(
-    shutil.which("scip-typescript") is None,
-    reason="scip-typescript not installed",
-)
-def test_real_scip_typescript_end_to_end(repo: Path) -> None:
-    _ = (repo / "tsconfig.json").write_text(
-        '{"compilerOptions": {"target": "es2020"}, "include": ["src"]}'
-    )
-    (repo / "src").mkdir()
-    _ = (repo / "src/billing.ts").write_text(
-        "export interface Item { price: number }\n\nexport function total(items: Item[]): number {\n  return items.length;\n}\n"
-    )
-    _ = (repo / "src/report.ts").write_text(
-        'import { total as t } from "./billing";\n\nexport const summary = (): number => {\n  return t([]);\n};\n\nexport function total(x: number): number {\n  return x;\n}\n'
-    )
-    graph = synced(repo, SCIP_TYPESCRIPT)
-    assert not graph.graph.is_exact(symbol("billing.py::total"))
-    assert graph.graph.is_exact(symbol("src/billing.ts::total"))
-    assert symbol("src/report.ts::summary") in dependents(
-        graph, symbol("src/billing.ts::total")
-    )
-    assert symbol("src/report.ts::<toplevel>") not in dependents(
-        graph, symbol("src/billing.ts::Item")
-    )
-
-
-@pytest.mark.skipif(
-    shutil.which("scip-typescript") is None
-    or shutil.which("scip-python") is None,
-    reason="needs scip-python and scip-typescript",
-)
-def test_polyglot_repo_merges_indexes(repo: Path) -> None:
-    _ = (repo / "tsconfig.json").write_text(
-        '{"compilerOptions": {"target": "es2020"}, "include": ["src"]}'
-    )
-    (repo / "src").mkdir()
-    _ = (repo / "src/billing.ts").write_text(
-        "export function total(n: number): number {\n  return n;\n}\n"
-    )
-    _ = (repo / "src/report.ts").write_text(
-        'import { total } from "./billing";\n\nexport function report(): number {\n  return total(1);\n}\n'
-    )
-    stage(repo)
-    graph = synced(repo, SEPARATOR.join((SCIP_PYTHON, SCIP_TYPESCRIPT)))
-    assert not named(graph, "billing.py", "src/billing.ts", "src/report.ts")
-    assert dependents(
-        graph, symbol("src/billing.ts::total")
-    ) == FrozenOrderedSet((
-        symbol("src/report.ts::report"),
-        symbol("src/report.ts::<toplevel>"),
-    ))
-    assert dependents(graph, symbol("billing.py::total")) == FrozenOrderedSet((
-        symbol("billing.py::Invoice.amount"),
-    ))
-
-
-RUST_BILLING: Final = "pub struct Invoice {\n    pub items: Vec<f64>,\n}\n\nimpl Invoice {\n    pub fn amount(&self) -> f64 {\n        total(&self.items)\n    }\n}\n\npub trait Priced {\n    fn price(&self) -> f64;\n}\n\nimpl Priced for Invoice {\n    fn price(&self) -> f64 {\n        self.amount()\n    }\n}\n\npub fn total(items: &[f64]) -> f64 {\n    items.iter().sum()\n}\n"
-RUST_REPORT: Final = "use crate::billing::{total as t, Invoice};\n\npub fn summary(inv: &Invoice) -> f64 {\n    inv.amount() + t(&[])\n}\n\npub fn total(x: f64) -> f64 {\n    x\n}\n"
-
-
-@pytest.mark.skipif(
-    shutil.which("rust-analyzer") is None
-    or shutil.which("cargo") is None
-    or shutil.which("scip-python") is None,
-    reason="needs rust-analyzer, cargo and scip-python",
-)
-def test_real_rust_analyzer_end_to_end(repo: Path) -> None:
-    _ = (repo / "Cargo.toml").write_text(
-        '[package]\nname = "shop"\nversion = "0.1.0"\nedition = "2021"\n'
-    )
-    (repo / "src").mkdir()
-    _ = (repo / "src/lib.rs").write_text("pub mod billing;\npub mod report;\n")
-    _ = (repo / "src/billing.rs").write_text(RUST_BILLING)
-    _ = (repo / "src/report.rs").write_text(RUST_REPORT)
-    stage(repo)
-    graph = synced(repo, SEPARATOR.join((SCIP_PYTHON, RUST_ANALYZER)))
-    assert not named(
-        graph, "billing.py", "src/lib.rs", "src/billing.rs", "src/report.rs"
-    )
-    assert FrozenOrderedSet((
-        _billing("Invoice.amount"),
-        symbol("src/report.rs::summary"),
-    )) <= dependents(graph, _billing("total"))
-    assert not dependents(graph, symbol("src/report.rs::total"))
-    assert _billing("Invoice as Priced.price") in dependents(
-        graph, _billing("Priced.price")
-    )
-    kinds = FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.dependents(_billing("Invoice"))
-    )
-    assert (_billing("Invoice.amount"), EdgeKind.MEMBER) in kinds
-    assert (symbol("src/report.rs::summary"), EdgeKind.TYPE) in kinds
-    assert symbol("src/report.rs::<toplevel>") not in FrozenOrderedSet(
-        src for src, _ in kinds
-    )
-    assert (
-        _billing("Invoice as Priced.price"),
-        EdgeKind.IMPLEMENTS,
-    ) in FrozenOrderedSet(
-        (e.src, e.kind) for e in graph.dependents(_billing("Priced.price"))
-    )

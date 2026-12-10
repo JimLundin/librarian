@@ -1,14 +1,12 @@
-import fcntl
-import os
+from fcntl import LOCK_EX, flock
 from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from ordered.types import FrozenList
 
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta
-from librarian.shell.application import INDEXER_ENV
 from librarian.shell.infrastructure.index import IndexFiles
 from tests.recorded import RecordedIndex
 from tests.support import commit, librarian_at, stage, until
@@ -63,16 +61,11 @@ def test_staged_indexed_file_makes_index_stale() -> None:
     assert stale(BUILT, _source(staged=("README.md", "src/app.ts")))
 
 
-def _children() -> FrozenOrderedSet[bytes]:
-    found = Path(f"/proc/self/task/{os.getpid()}/children").read_bytes()
-    return FrozenOrderedSet(found.split())
-
-
 def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
     files = _files(tmp_path)
     spawned = list[str]()
     with files.lock_path.open("ab") as other:
-        fcntl.flock(other, fcntl.LOCK_EX)
+        flock(other, LOCK_EX)
         assert not files.start(lambda: spawned.append("held"))
     assert files.start(lambda: spawned.append("free"))
     assert spawned == ["free"]
@@ -84,19 +77,12 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     files = _files(tmp_path)
     plan = IndexPlan(FrozenList(), FrozenList(("true",)), FrozenList(), None)
     with files.lock_path.open("ab") as other:
-        fcntl.flock(other, fcntl.LOCK_EX)
+        flock(other, LOCK_EX)
         assert (
             files.build(tmp_path, plan, RecordedIndex(b""), lambda: BUILT)
             is None
         )
     assert not files.busy()
-
-
-def test_a_start_leaves_no_child_behind(repo: Path) -> None:
-    files = librarian_at(repo).index
-    before = _children()
-    assert files.rebuild(repo, {INDEXER_ENV: ""})
-    assert _children() == before
 
 
 def test_reading_the_graph_rebuilds_an_empty_index_built_by_other_indexers(

@@ -1,13 +1,24 @@
-import fcntl
-import os
-import shutil
-import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
+from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
+from os import (
+    O_APPEND,
+    O_CREAT,
+    O_RDONLY,
+    O_WRONLY,
+    POSIX_SPAWN_DUP2,
+    POSIX_SPAWN_OPEN,
+    devnull,
+    environ,
+    posix_spawn,
+    waitpid,
+)
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
+from shutil import which
 from subprocess import PIPE, run
+from sys import executable
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
@@ -41,45 +52,59 @@ META: Final = TypeAdapter(IndexMeta)
 CONFIG: Final = TypeAdapter(PyrightConfig)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
-LOG_FLAGS: Final = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
 LOG_MODE: Final = 0o644
 LAUNCH: Final = (
     "import os, sys; os.posix_spawn(sys.argv[1], sys.argv[1:], os.environ)"
 )
 
 
-def _stream(*arguments: str, cwd: Path, environment: Mapping[str, str]) -> None:
-    _ = run(arguments, cwd=cwd, check=True, env={**os.environ, **environment})
+@final
+@dataclass(frozen=True, slots=True)
+class Process:
+    arguments: FrozenList[str]
+    cwd: Path
+    environment: FrozenOrderedDict[str, str]
+    captured: bool
 
 
-def _captured(
-    *arguments: str, cwd: Path, environment: Mapping[str, str]
-) -> str:
-    return run(
-        arguments,
-        cwd=cwd,
+@final
+@dataclass(frozen=True, slots=True)
+class Detached:
+    arguments: FrozenList[str]
+    log: Path
+    environment: FrozenOrderedDict[str, str]
+
+
+type Start = Callable[[Process], str]
+type Launch = Callable[[Detached], None]
+
+
+def start_process(process: Process) -> str:
+    finished = run(
+        process.arguments,
+        cwd=process.cwd,
         check=True,
-        stdout=PIPE,
+        stdout=PIPE if process.captured else None,
         text=True,
-        env={**os.environ, **environment},
-    ).stdout
+        env={**environ, **process.environment},
+    )
+    return finished.stdout or ""
 
 
-def _launch(
-    executable: str, *arguments: str, log: Path, environment: Mapping[str, str]
-) -> None:
-    launcher = os.posix_spawn(
-        sys.executable,
-        (sys.executable, "-I", "-S", "-c", LAUNCH, executable, *arguments),
-        {**os.environ, **environment},
+def launch_detached(detached: Detached) -> None:
+    launcher = posix_spawn(
+        executable,
+        (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
+        {**environ, **detached.environment},
         file_actions=(
-            (os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
-            (os.POSIX_SPAWN_OPEN, 1, str(log), LOG_FLAGS, LOG_MODE),
-            (os.POSIX_SPAWN_DUP2, 1, 2),
+            (POSIX_SPAWN_OPEN, 0, devnull, O_RDONLY, 0),
+            (POSIX_SPAWN_OPEN, 1, str(detached.log), LOG_FLAGS, LOG_MODE),
+            (POSIX_SPAWN_DUP2, 1, 2),
         ),
         setpgroup=0,
     )
-    _ = os.waitpid(launcher, 0)
+    _ = waitpid(launcher, 0)
 
 
 def _decoded(data: bytes | None) -> IndexMeta | None:
@@ -96,7 +121,7 @@ def _exclusive(lock: Path) -> Generator[bool]:
     lock.parent.mkdir(parents=True, exist_ok=True)
     with lock.open("ab") as held:
         try:
-            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            flock(held, LOCK_EX | LOCK_NB)
         except BlockingIOError:
             yield False
             return
@@ -104,7 +129,7 @@ def _exclusive(lock: Path) -> Generator[bool]:
 
 
 def available() -> FrozenOrderedSet[Tool]:
-    return FrozenOrderedSet(tool for tool in Tool if shutil.which(tool))
+    return FrozenOrderedSet(tool for tool in Tool if which(tool))
 
 
 class Indexer(Protocol):
@@ -116,6 +141,7 @@ class Indexer(Protocol):
 class ProcessIndexer:
     cache: Path
     workdir: Path
+    start: Start = start_process
 
     @classmethod
     def beside(cls, database: Path) -> ProcessIndexer:
@@ -127,23 +153,31 @@ class ProcessIndexer:
     def environment(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(((NPM_CACHE, str(self.cache)),))
 
+    def _started(self, root: Path, command: str, *, captured: bool) -> str:
+        return self.start(
+            Process(
+                FrozenList(split(command)),
+                root,
+                self.environment,
+                captured=captured,
+            )
+        )
+
     def _run(self, root: Path, output: Path, command: str, number: int) -> Path:
         part = output.with_name(f"{output.name}.part{number}")
-        _stream(
-            *split(
-                command.format(
-                    project=quote(root.name),
-                    output=quote(str(part)),
-                    workdir=quote(str(self.workdir.resolve())),
-                )
+        _ = self._started(
+            root,
+            command.format(
+                project=quote(root.name),
+                output=quote(str(part)),
+                workdir=quote(str(self.workdir.resolve())),
             ),
-            cwd=root,
-            environment=self.environment,
+            captured=False,
         )
         return part
 
     def _prepare(self, root: Path, command: str) -> None:
-        _stream(*split(command), cwd=root, environment=self.environment)
+        _ = self._started(root, command, captured=False)
 
     def _search_paths(self, root: Path, command: str | None) -> FrozenList[str]:
         match command:
@@ -151,9 +185,7 @@ class ProcessIndexer:
                 return FrozenList()
             case _:
                 return FrozenList(
-                    _captured(
-                        *split(command), cwd=root, environment=self.environment
-                    ).splitlines()
+                    self._started(root, command, captured=True).splitlines()
                 )
 
     def _configure(self, root: Path, command: str | None) -> None:
@@ -184,6 +216,7 @@ class ProcessIndexer:
 @dataclass(frozen=True, slots=True)
 class IndexFiles:
     path: Path
+    launch: Launch = launch_detached
 
     @classmethod
     def beside(cls, database: Path, override: str | None) -> IndexFiles:
@@ -235,13 +268,12 @@ class IndexFiles:
     def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
         return self.start(
             partial(
-                _launch,
-                sys.executable,
-                "-m",
-                REBUILD,
-                str(root),
-                log=self.log_path,
-                environment=environment,
+                self.launch,
+                Detached(
+                    FrozenList((executable, "-m", REBUILD, str(root))),
+                    self.log_path,
+                    FrozenOrderedDict(environment),
+                ),
             )
         )
 
