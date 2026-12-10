@@ -12,8 +12,10 @@ from tools.replay import (
     Replayed,
     Skipped,
     Stopped,
+    Timings,
     chosen,
     failed_files,
+    file_seconds,
     options,
     passing,
     suite_files,
@@ -41,9 +43,11 @@ def _replayed(
         FrozenOrderedSet(f"tests/test_{each}.py" for each in range(ran)),
         2.0,
         10.0,
-        1.0,
+        Timings(3.0, 1.0, 0.5),
         FrozenOrderedSet(failed),
         FrozenOrderedSet(missed),
+        FrozenOrderedDict((("tests/test_0.py", 1.5),)),
+        FrozenOrderedDict((("tests/test_0.py", 2.0), ("tests/test_9.py", 4.0))),
     )
 
 
@@ -111,6 +115,22 @@ def test_summary_tallies_runs_times_and_misses() -> None:
         "replayed 3 commits, skipped 1, out of budget before eeeeeee\n"
         "files run by keys: 7 of 12, median 2 of 4 per commit\n"
         "pytest time: keyed 6s, full 30s, saved 24s\n"
-        "index and keys: 3s\n"
+        "index: rebuild 9s, refresh 3s, keying 2s\n"
+        "saved after refresh and keying 20s, after rebuild too 10s\n"
         "misses: ccccccc tests/test_y.py\n"
+        "slowest keyed files:\n"
+        "  tests/test_0.py: keyed 4s over 3 runs, full 6s\n"
     )
+
+
+def test_file_seconds_sum_each_files_phases() -> None:
+    output = """============================== slowest durations ===============================
+0.96s call     tests/test_a.py::test_one[x::y]
+0.50s setup    tests/test_b.py::test_two
+0.04s teardown tests/test_a.py::test_two
+1 passed in 0.10s
+"""
+    assert file_seconds(output) == FrozenOrderedDict((
+        ("tests/test_a.py", 1.0),
+        ("tests/test_b.py", 0.5),
+    ))

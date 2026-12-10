@@ -1,9 +1,11 @@
 from collections.abc import Container, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from fnmatch import fnmatchcase
+from heapq import nlargest
 from itertools import batched
 from os import environ, killpg
 from pathlib import Path
+from re import compile as pattern
 from shutil import rmtree, which
 from signal import SIGKILL
 from statistics import median
@@ -62,7 +64,13 @@ PYTEST: Final = FrozenList((
     "-rfE",
     "-p",
     "no:cacheprovider",
+    "--durations=0",
+    "--durations-min=0",
 ))
+DURATION: Final = pattern(
+    r"(\d+(?:\.\d+)?)s (?:setup|call|teardown) +([^\s:]+)::"
+)
+SLOWEST: Final = 5
 RECORDING: Final = FrozenList(("-p", "replay_recorder"))
 RECORDER_FILE: Final = FrozenList((
     "src",
@@ -84,7 +92,9 @@ HEADER: Final = FrozenList((
     "tests",
     "keyed s",
     "full s",
-    "index s",
+    "rebuild s",
+    "refresh s",
+    "keying s",
     "failed",
     "missed",
 ))
@@ -131,15 +141,38 @@ DUMP: Final = TypeAdapter(Listed[RanFile])
 
 @final
 @dataclass(frozen=True, slots=True)
+class Timings:
+    rebuild: float
+    refresh: float
+    keying: float
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Replayed:
     commit: str
     tests: int
     ran: FrozenOrderedSet[str]
     keyed_seconds: float
     full_seconds: float
-    index_seconds: float
+    timings: Timings
     failed: FrozenOrderedSet[str]
     missed: FrozenOrderedSet[str]
+    keyed_files: FrozenOrderedDict[str, float] = field(
+        default_factory=FrozenOrderedDict[str, float]
+    )
+    full_files: FrozenOrderedDict[str, float] = field(
+        default_factory=FrozenOrderedDict[str, float]
+    )
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Slow:
+    path: str
+    keyed_seconds: float
+    reruns: int
+    full_seconds: float
 
 
 @final
@@ -198,6 +231,7 @@ class Scratch:
 class Context:
     project: Path
     scratch: Scratch
+    librarian: Librarian
     environment: FrozenOrderedDict[str, str]
     deadline: float
     commit_limit: float
@@ -217,7 +251,7 @@ class Launch:
 class Runs:
     keyed: Finished
     full: Finished
-    index_seconds: float
+    timings: Timings
 
 
 def _flag(pair: Sequence[str]) -> tuple[str, str] | None:
@@ -296,6 +330,51 @@ def failed_files(output: str) -> FrozenOrderedSet[str]:
     )
 
 
+def _duration(line: str) -> tuple[str, float] | None:
+    match DURATION.match(line):
+        case None:
+            return None
+        case found:
+            return found[2], float(found[1])
+
+
+def file_seconds(output: str) -> FrozenOrderedDict[str, float]:
+    timed = FrozenList(
+        each
+        for line in output.splitlines()
+        if (each := _duration(line)) is not None
+    )
+    return FrozenOrderedDict(
+        (path, sum(seconds for each, seconds in timed if each == path))
+        for path in FrozenOrderedSet(path for path, _ in timed)
+    )
+
+
+def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
+    paths = FrozenOrderedSet(
+        path for step in replayed for path in step.keyed_files
+    )
+    every = (
+        Slow(
+            path,
+            sum(step.keyed_files.get(path, 0.0) for step in replayed),
+            sum(path in step.ran for step in replayed),
+            sum(step.full_files.get(path, 0.0) for step in replayed),
+        )
+        for path in paths
+    )
+    return FrozenList(
+        nlargest(SLOWEST, every, key=lambda slow: slow.keyed_seconds)
+    )
+
+
+def _slow_line(slow: Slow) -> str:
+    return (
+        f"  {slow.path}: keyed {slow.keyed_seconds:.0f}s over"
+        f" {slow.reruns} runs, full {slow.full_seconds:.0f}s\n"
+    )
+
+
 def _cell(value: object) -> str:
     match value:
         case float():
@@ -315,7 +394,9 @@ def row(step: Step) -> str:
                 step.tests,
                 step.keyed_seconds,
                 step.full_seconds,
-                step.index_seconds,
+                step.timings.rebuild,
+                step.timings.refresh,
+                step.timings.keying,
                 step.failed,
                 step.missed,
             )
@@ -337,6 +418,10 @@ def summary(replay: Replay) -> str:
     tests = FrozenList(step.tests for step in replayed)
     keyed = sum(step.keyed_seconds for step in replayed)
     full = sum(step.full_seconds for step in replayed)
+    rebuild = sum(step.timings.rebuild for step in replayed)
+    refresh = sum(step.timings.refresh for step in replayed)
+    keying = sum(step.timings.keying for step in replayed)
+    saved = full - keyed
     misses = FrozenList(
         f"{step.commit[:7]} {missed}"
         for step in replayed
@@ -348,9 +433,14 @@ def summary(replay: Replay) -> str:
         f"files run by keys: {sum(ran)} of {sum(tests)},"
         f" median {median(ran):g} of {median(tests):g} per commit\n"
         f"pytest time: keyed {keyed:.0f}s, full {full:.0f}s,"
-        f" saved {full - keyed:.0f}s\n"
-        f"index and keys: {sum(s.index_seconds for s in replayed):.0f}s\n"
+        f" saved {saved:.0f}s\n"
+        f"index: rebuild {rebuild:.0f}s, refresh {refresh:.0f}s,"
+        f" keying {keying:.0f}s\n"
+        f"saved after refresh and keying {saved - refresh - keying:.0f}s,"
+        f" after rebuild too {saved - refresh - keying - rebuild:.0f}s\n"
         f"misses: {', '.join(misses) or 'none'}\n"
+        "slowest keyed files:\n"
+        f"{''.join(map(_slow_line, slowest(replayed)))}"
     )
 
 
@@ -418,19 +508,20 @@ def _in_tree(
     return _run(launch, context.deadline)
 
 
-def _indexed(context: Context) -> Keys:
-    database = {DB_ENV: str(context.scratch.database)}
-    match Librarian.at(context.scratch.tree, database):
-        case None:
-            raise SystemExit(USAGE)
-        case librarian:
-            _ = librarian.build_index()
-            _ = librarian.refresh()
-            match librarian.keys():
-                case InvalidPath() as invalid:
-                    raise SystemExit(str(invalid))
-                case session:
-                    return Keys(session, librarian)
+def _rebuilt(librarian: Librarian) -> float:
+    started = monotonic()
+    if librarian.index_stale():
+        _ = librarian.build_index()
+    return monotonic() - started
+
+
+def _refreshed(librarian: Librarian) -> Keys:
+    _ = librarian.refresh()
+    match librarian.keys():
+        case InvalidPath() as invalid:
+            raise SystemExit(str(invalid))
+        case session:
+            return Keys(session, librarian)
 
 
 def _keys(
@@ -515,20 +606,24 @@ def _replayed(
         FrozenOrderedSet(ran),
         runs.keyed.seconds,
         runs.full.seconds,
-        runs.index_seconds,
+        runs.timings,
         failed,
         FrozenOrderedSet(path for path in failed if path not in ran),
+        file_seconds(runs.keyed.output),
+        file_seconds(runs.full.output),
     )
 
 
 def _by_keys(
     context: Context, commit: str, replay: Replay, full: Finished
 ) -> Replay:
-    started = monotonic()
-    keys = _indexed(context)
+    rebuild = _rebuilt(context.librarian)
+    refreshing = monotonic()
+    keys = _refreshed(context.librarian)
     files = suite_files(keys.tree)
+    keying = monotonic()
     selected = chosen(_keys(keys, files), replay.passed)
-    index_seconds = monotonic() - started
+    keyed_at = monotonic()
     keyed = _outcome(
         _keyed(context, commit, FrozenList(selected)),
         commit=commit,
@@ -544,6 +639,7 @@ def _by_keys(
             pass
         case _:
             assert_never(keyed)
+    recording = monotonic()
     if selected:
         dumped = _ran(context.scratch.dumps / commit)
         record(
@@ -562,7 +658,12 @@ def _by_keys(
         keys, FrozenList(file for file in files if file.path in selected)
     )
     ran = FrozenOrderedSet(str(path) for path in selected)
-    step = _replayed(commit, files, ran, Runs(keyed, full, index_seconds))
+    timings = Timings(
+        rebuild,
+        keying - refreshing,
+        keyed_at - keying + monotonic() - recording,
+    )
+    step = _replayed(commit, files, ran, Runs(keyed, full, timings))
     return replace(
         _then(replay, step),
         passed=passing(replay.passed, rekeyed, failed_files(keyed.output)),
@@ -642,6 +743,15 @@ def _replay(context: Context, commits: Sequence[str], replay: Replay) -> Replay:
             return replay
 
 
+def _librarian(scratch: Scratch) -> Librarian:
+    database = {DB_ENV: str(scratch.database)}
+    match Librarian.at(scratch.tree, database):
+        case None:
+            raise SystemExit(USAGE)
+        case librarian:
+            return librarian
+
+
 def replay_history(project: Path, chosen_options: Options) -> Replay:
     started = monotonic()
     scratch = _scratch(project)
@@ -668,6 +778,7 @@ def replay_history(project: Path, chosen_options: Options) -> Replay:
         context = Context(
             project,
             scratch,
+            _librarian(scratch),
             _environment(),
             started + chosen_options.budget,
             chosen_options.commit_limit,

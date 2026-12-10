@@ -376,11 +376,15 @@ class Librarian:
             FrozenList(staged),
         )
 
-    def _reindex(self, staged: Sequence[str]) -> bool:
+    def _index_stale(self, staged: Sequence[str]) -> bool:
         built = self.index.built()
-        return stale(built, self._index_source(built, staged)) and (
-            self._rebuild()
-        )
+        return stale(built, self._index_source(built, staged))
+
+    def index_stale(self) -> bool:
+        return self._index_stale(())
+
+    def _reindex(self, staged: Sequence[str]) -> bool:
+        return self._index_stale(staged) and self._rebuild()
 
     def _plan_index(self) -> IndexPlan:
         if self.indexers is not None:
