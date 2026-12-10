@@ -60,6 +60,12 @@ class Invoice:
 '''
 
 
+def write_file(root: Path, path: str, text: str) -> None:
+    target = root / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    _ = target.write_text(text)
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class FakeClock:
