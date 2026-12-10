@@ -1,49 +1,99 @@
-from dataclasses import dataclass, replace
-from shutil import copytree
-from typing import final
+from dataclasses import dataclass
+from typing import Final, final
+lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from librarian.core.indexers import SEPARATOR, IndexPlan
-from librarian.shell.application import INDEXER_ENV, Librarian
-from tests.support import commit, init, stage
+from ordered.types import FrozenList, FrozenOrderedDict
+
+from librarian.core.scip import (
+    IndexContents,
+    decode_index,
+    index_meta,
+    indexable,
+    scip_edges,
+)
+from librarian.core.selection import Graph, files_of, import_graph, select
+from librarian.core.sync import FileStat, SyncReport, graphed, read_files
+from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
+from librarian.shell.infrastructure.graph import GraphStore
 from tools.record_indexes import REPOS, recorded
+lazy from librarian.core.selection import Selection
+
+RECORDED_STAMP: Final = "recorded"
+
+
+def repo_sources(name: str) -> FrozenOrderedDict[str, bytes]:
+    root = REPOS / name
+    return FrozenOrderedDict(
+        (path.relative_to(root).as_posix(), path.read_bytes())
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    )
+
+
+def recorded_contents(name: str, sources: Mapping[str, bytes]) -> IndexContents:
+    recording = recorded(name)
+    documents = decode_index(recording.index)
+    meta = index_meta(
+        None,
+        recording.commands,
+        FrozenOrderedDict(
+            (path, data)
+            for path in indexable(documents)
+            if (data := sources.get(path)) is not None
+        ),
+    )
+    return IndexContents(scip_edges(documents, meta), meta)
+
+
+def present(
+    sources: Mapping[str, bytes], mtime_ns: int = 0
+) -> FrozenOrderedDict[str, FileStat]:
+    return FrozenOrderedDict(
+        (path, FileStat(mtime_ns, len(sources[path])))
+        for path in graphed(FrozenList(sources))
+    )
+
+
+def stored(
+    graph: GraphStore, sources: Mapping[str, bytes], mtime_ns: int = 0
+) -> SyncReport:
+    found = present(sources, mtime_ns)
+    return graph.store(found, read_files(graph.stale(found), sources))
 
 
 @final
 @dataclass(frozen=True, slots=True)
-class RecordedIndex:
-    data: bytes
+class RecordedRepo:
+    graph: GraphStore
+    tree: FileTree
 
-    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
-        _ = output.write_bytes(self.data)
+    def graph_of(self) -> Graph:
+        return Graph.of(
+            import_graph(self.graph.file_imports(), self.tree),
+            self.graph.stored_symbols(),
+            self.graph.symbol_edges(),
+        )
+
+    def selected(self, selection: Selection) -> FrozenList[File]:
+        return FrozenList(
+            files_of(select(selection, self.tree, self.graph_of()))
+        )
 
 
-def checkout_of(name: str, root: Path) -> Librarian:
-    _ = copytree(REPOS / name, root)
-    init(root)
-    stage(root)
-    commit(root, "init")
-    found = Librarian.at(root, {INDEXER_ENV: ""})
-    assert found is not None
-    return found
-
-
-def with_recorded_index(found: Librarian, name: str) -> Librarian:
-    recording = recorded(name)
-    indexing = replace(
-        found,
-        indexer=RecordedIndex(recording.index),
-        indexers=SEPARATOR.join(recording.commands),
+def recorded_repo(name: str, db: Path, *, indexed: bool = True) -> RecordedRepo:
+    sources = repo_sources(name)
+    graph = GraphStore.open(db)
+    if indexed:
+        graph.load_index(RECORDED_STAMP, recorded_contents(name, sources))
+    _ = stored(graph, sources)
+    return RecordedRepo(
+        graph,
+        file_tree(
+            FrozenList(
+                path
+                for text in sources
+                if isinstance(path := parse_path(text), RepoPath)
+            )
+        ),
     )
-    _ = indexing.build_index()
-    return replace(indexing, indexers="")
-
-
-def indexed_librarian(name: str, root: Path) -> Librarian:
-    return with_recorded_index(checkout_of(name, root), name)
-
-
-def recorded_librarian(name: str, root: Path) -> Librarian:
-    librarian = indexed_librarian(name, root)
-    _ = librarian.refresh()
-    return librarian

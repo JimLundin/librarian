@@ -7,10 +7,10 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.recordings import CodeStart, ModuleStart, ran
 from librarian.core.symbols import SymbolId, extract
 from librarian.shell.application import Librarian, record
+from tests.program import librarian_at
 from tests.support import (
     commit,
     init,
-    librarian_at,
     repo_path,
     stage,
     symbol,

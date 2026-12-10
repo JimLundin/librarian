@@ -5,6 +5,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
+import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.claims import (
@@ -46,6 +47,11 @@ def _session() -> KeySession:
 
 
 SESSION: Final = _session()
+
+
+@pytest.fixture
+def store(tmp_path: Path, clock: FakeClock) -> HoldStore:
+    return HoldStore(tmp_path / "holds.db", ttl=600, clock=clock)
 
 
 def _claim(

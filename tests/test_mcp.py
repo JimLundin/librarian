@@ -9,7 +9,7 @@ from mcp.types import CallToolResult
 from pydantic import JsonValue, TypeAdapter
 
 from librarian.shell.interfaces.mcp import build_server
-from tests.support import librarian_at, make_repo
+from tests.program import librarian_at, make_repo
 
 type Called = Mapping[str, JsonValue]
 CALLED: Final = TypeAdapter[Called](Called)

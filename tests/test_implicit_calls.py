@@ -2,17 +2,25 @@ import pytest
 from ordered.types import FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
-from librarian.shell.application import Librarian
+from tests.recorded import recorded_repo
 from tests.support import IMPLICIT_MODULE, symbol
+lazy from librarian.shell.infrastructure.graph import GraphStore
 
 
 def _sid(qualname: str) -> SymbolId:
     return symbol(f"{IMPLICIT_MODULE}::{qualname}")
 
 
-def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
+@pytest.fixture(scope="module")
+def indexed_package(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
+    return recorded_repo(
+        "package", tmp_path_factory.mktemp("package") / "graph.db"
+    ).graph
+
+
+def _uses(found: GraphStore, qualname: str) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
-        edge.dst for edge in found.graph.edges_from(_sid(qualname))
+        edge.dst for edge in found.edges_from(_sid(qualname))
     )
 
 
@@ -66,24 +74,24 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
     ],
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(
-    indexed_package: Librarian, caller: str, implicit: str
+    indexed_package: GraphStore, caller: str, implicit: str
 ) -> None:
     assert _sid(implicit) in _uses(indexed_package, caller)
 
 
 def test_a_conversion_links_only_the_dunder_python_calls(
-    indexed_package: Librarian,
+    indexed_package: GraphStore,
 ) -> None:
     assert _sid("Plain.__repr__") not in _uses(indexed_package, "show")
 
 
 def test_a_name_whose_value_has_no_declared_type_links_nothing(
-    indexed_package: Librarian,
+    indexed_package: GraphStore,
 ) -> None:
     assert _sid("Plain.__str__") not in _uses(indexed_package, "opaque_value")
 
 
 def test_an_iterable_without_a_declared_element_type_links_nothing(
-    indexed_package: Librarian,
+    indexed_package: GraphStore,
 ) -> None:
     assert _sid("Plain.__str__") not in _uses(indexed_package, "opaque_each")

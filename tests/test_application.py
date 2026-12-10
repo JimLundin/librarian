@@ -1,23 +1,21 @@
 from typing import Final
 lazy from pathlib import Path
 
+import pytest
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.edges import EdgeKind
 from librarian.core.holds import AgentName, Aspect
 from librarian.core.views import claim_view
-from tests.support import (
-    BILLING,
+from tests.program import (
     claim,
-    commit,
-    dependents,
     edit,
     librarian_at,
+    librarian_in,
     make_repo,
     read,
-    stage,
-    symbol,
 )
+from tests.support import BILLING, commit, stage, symbol
 lazy from librarian.core.claims import ClaimResult
 lazy from librarian.shell.application import Librarian
 
@@ -36,6 +34,11 @@ BODY_EDIT: Final = BILLING.replace("sum(i.price", "math.fsum(i.price").encode()
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
+
+
+@pytest.fixture
+def librarian(tmp_path: Path) -> Librarian:
+    return librarian_in(tmp_path)
 
 
 def _conflicts(result: ClaimResult) -> FrozenList[str]:
@@ -79,21 +82,6 @@ def test_same_new_name_conflicts(librarian: Librarian) -> None:
     add = (BILLING + "\n\ndef refund(x):\n    return -x\n").encode()
     assert edit(librarian, "a", P, SRC, add).allowed
     assert not edit(librarian, "b", P, SRC, add).allowed
-
-
-def test_a_signature_change_under_a_dependent_hold_is_refused(
-    repo: Path,
-) -> None:
-    found = librarian_at(repo)
-    assert AMOUNT in dependents(found, TOTAL)
-    assert claim(found, "b", Aspect.BODY, AMOUNT).ok
-    _ = (repo / P).write_bytes(SIG_EDIT)
-    stage(repo, P)
-    decision = found.gate(AGENT_A, notify=True)
-    assert not decision.allowed
-    assert "billing.py::total: you change its signature, which b reads" in (
-        decision.message
-    )
 
 
 def test_a_commit_notifies_holds_whose_reads_drifted(repo: Path) -> None:

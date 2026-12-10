@@ -35,8 +35,8 @@ from librarian.core.symbols import (
     SymbolId,
     extract,
 )
-from librarian.core.tree import File, InvalidPath, file_tree
-from tests.recorded import recorded_librarian
+from librarian.core.tree import File, file_tree
+from tests.recorded import recorded_repo
 from tests.support import repo_path, symbol, tracked_directory, tracked_file
 
 TREE: Final = file_tree(
@@ -231,17 +231,16 @@ def _ids(nodes: OrderedSet[File | Symbol]) -> FrozenList[SymbolId]:
 def test_a_refreshed_repo_selects_what_its_functions_call(
     tmp_path: Path,
 ) -> None:
-    found = recorded_librarian("calls", tmp_path / "calls")
-    session = found.keys()
-    assert not isinstance(session, InvalidPath)
-    tree = session.tree
+    found = recorded_repo("calls", tmp_path / "graph.db")
+    tree = found.tree
+    graph = found.graph_of()
     uses = Uses(
         Defines(Exactly(tracked_file(tree, "a.py"))),
         Defines(Under(tree.root)),
         CALLS,
     )
-    used = select(uses, tree, session.graph)
+    used = select(uses, tree, graph)
     assert _ids(used) == FrozenList((symbol("b.py::helper"),))
-    assert files_of(select(DefinedIn(uses), tree, session.graph)) == (
+    assert files_of(select(DefinedIn(uses), tree, graph)) == (
         FrozenOrderedSet((tracked_file(tree, "b.py"),))
     )

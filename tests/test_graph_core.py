@@ -168,3 +168,12 @@ def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
 
 def test_configured_commands_split_on_the_separator() -> None:
     assert configured(" a x ;; ;;b") == FrozenList(("a x", "b"))
+
+
+def test_is_test() -> None:
+    assert is_test(symbol("tests/test_billing.py::helper"))
+    assert is_test(symbol("src/app.test.ts::renders"))
+    assert is_test(symbol("src/billing.rs::tests.total_sums"))
+    assert is_test(symbol("billing.py::test_total"))
+    assert not is_test(symbol("src/billing.rs::total"))
+    assert not is_test(symbol("src/contest.py::run"))

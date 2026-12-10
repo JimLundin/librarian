@@ -22,12 +22,11 @@ from librarian.core.diff import Change, ChangeKind
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
 from librarian.core.views import Hop, edge_views
+from tests.program import librarian_at, make_repo
 from tests.support import (
     BILLING,
     commit,
     function_named,
-    librarian_at,
-    make_repo,
     repo_path,
     stage,
     symbol,

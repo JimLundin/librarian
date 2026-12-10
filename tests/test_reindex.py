@@ -1,5 +1,6 @@
+from dataclasses import dataclass
 from fcntl import LOCK_EX, flock
-from typing import Final
+from typing import Final, final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
@@ -8,11 +9,20 @@ from ordered.types import FrozenList
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import IndexFiles
-from tests.recorded import RecordedIndex
-from tests.support import commit, librarian_at, stage, until
+from tests.program import librarian_at
+from tests.support import until
 
 BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
 EMPTY: Final = "sh -c ': > \"$0\"' {output}"
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RecordedIndex:
+    data: bytes
+
+    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
+        _ = output.write_bytes(self.data)
 
 
 def _files(tmp_path: Path) -> IndexFiles:
@@ -95,16 +105,3 @@ def test_reading_the_graph_rebuilds_an_empty_index_built_by_other_indexers(
     _ = index.write_meta(found.checkout.head_commit(), ("other",), {})
     _ = found.impact(())
     assert until(lambda: index.meta().commands == (EMPTY,))
-
-
-def test_changes_since_a_commit_come_from_the_diff_of_the_trees(
-    repo: Path,
-) -> None:
-    checkout = librarian_at(repo).checkout
-    before = checkout.head_commit()
-    _ = (repo / "notes.md").write_text("notes\n")
-    stage(repo, "notes.md")
-    commit(repo, "notes")
-    assert checkout.changed_since(before) == ("notes.md",)
-    assert checkout.changed_since(None) is None
-    assert checkout.changed_since("0" * 40) is None

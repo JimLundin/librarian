@@ -15,6 +15,7 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.symbols import Position, SymbolId
+from tests.program import dependencies, dependents, named, synced, write_index
 from tests.scip_fixtures import (
     CALLER,
     IMPL_SRC,
@@ -26,18 +27,7 @@ from tests.scip_fixtures import (
     occ,
     symbol_info,
 )
-from tests.support import (
-    BILLING,
-    commit,
-    dependencies,
-    dependents,
-    entry,
-    named,
-    stage,
-    symbol,
-    synced,
-    write_index,
-)
+from tests.support import BILLING, commit, entry, stage, symbol
 
 
 def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:

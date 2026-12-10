@@ -6,6 +6,7 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
+import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
@@ -35,6 +36,7 @@ from librarian.core.selection import (
     import_graph,
 )
 from librarian.core.tree import ROOT, InvalidPath, Language, RepoPath, file_tree
+from tests.program import librarian_in
 from tests.support import repo_path, stage, tracked_directory, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
@@ -57,6 +59,11 @@ FILES: Final = FrozenOrderedDict[RepoPath, Digest]((
     (repo_path("b.py"), Digest("2b")),
 ))
 TREE: Final = file_tree(FrozenList(FILES))
+
+
+@pytest.fixture
+def librarian(tmp_path: Path) -> Librarian:
+    return librarian_in(tmp_path)
 
 
 def _claim(run: CheckRun, reads: Selection) -> Claim:

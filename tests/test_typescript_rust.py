@@ -1,4 +1,5 @@
 from typing import Final
+lazy from pathlib import Path
 
 import pytest
 from ordered.types import FrozenOrderedDict, FrozenOrderedSet
@@ -8,7 +9,8 @@ from librarian.core.diff import ChangeKind
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import Contract, SymbolId, extract, scope_of
-from tests.support import edit, entry, repo_path, symbol
+from tests.program import edit, librarian_in
+from tests.support import entry, repo_path, symbol
 lazy from librarian.shell.application import Librarian
 
 TS: Final = """\
@@ -244,6 +246,11 @@ def test_rust_references_are_attributed_by_column() -> None:
     assert symbol("lib.rs::Priced.price") not in refs
     assert "Invoice" in entry(refs, symbol("lib.rs::Invoice.new"))
     assert "total" in entry(refs, symbol("lib.rs::Invoice.amount"))
+
+
+@pytest.fixture
+def librarian(tmp_path: Path) -> Librarian:
+    return librarian_in(tmp_path)
 
 
 def test_rust_holds_across_agents(librarian: Librarian) -> None:
