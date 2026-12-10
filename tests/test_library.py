@@ -1,62 +1,75 @@
+from pathlib import Path
 from typing import Final
-lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.digests import Digest
 from librarian.core.holds import CheckRun
-from librarian.core.keys import CheckName, InputName, Part, Scope, Tool, Version
+from librarian.core.keys import (
+    CheckName,
+    InputName,
+    KeySession,
+    Part,
+    Scope,
+    Tool,
+    Version,
+)
 from librarian.core.selection import (
     Closure,
     Exactly,
+    FileImport,
+    Graph,
     ImportedBy,
     Imports,
     OfRole,
     Under,
     Union,
+    import_graph,
 )
-from librarian.core.tree import Role
+from librarian.core.tree import InvalidPath, Role, file_tree, parse_paths
 from librarian.shell.interfaces.library import Keys
-from tests.scip_fixtures import index
-from tests.support import (
-    init,
-    librarian_at,
-    repo_path,
-    stage,
-    tracked_file,
-    write_index,
-)
+from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
+from tests.support import repo_path, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
+ROOT: Final = Path("/repo")
 CHECK: Final = CheckName("lint")
+FILES: Final = (("a.py", "1a"), ("b.py", "2b"), ("tests/test_a.py", "3c"))
+
+
 SCOPE: Final = Scope(repo_path("src"), None)
 PINS: Final = FrozenOrderedDict[Tool, Version]((
     (Tool("ruff"), Version("0.17.6")),
 ))
 RUN: Final = CheckRun(CHECK, SCOPE, PINS)
-SOURCES: Final = (
-    ("a.py", "from b import f\n\n\ndef g():\n    return f()\n"),
-    ("b.py", "def f():\n    return 1\n"),
-    ("tests/test_a.py", "from a import g\n\n\ndef test_g():\n    g()\n"),
-)
 
 
-def _repo(root: Path) -> Path:
-    root.mkdir()
-    init(root)
-    (root / "tests").mkdir()
-    for path, text in SOURCES:
-        _ = (root / path).write_text(text, encoding="utf-8")
-    stage(root)
-    write_index(root, index())
-    return root
+def _session() -> KeySession:
+    paths = parse_paths(tuple(path for path, _ in FILES))
+    assert not isinstance(paths, InvalidPath)
+    tree = file_tree(paths)
+    imports = import_graph(
+        FrozenList((
+            FileImport("a.py", "b.py"),
+            FileImport("tests/test_a.py", "a.py"),
+        )),
+        tree,
+    )
+    digests = FrozenOrderedDict(
+        (repo_path(path), Digest(digest)) for path, digest in FILES
+    )
+    return KeySession(tree, Graph.of(imports, (), ()), digests)
 
 
-def _keys(root: Path) -> Keys:
-    found = Keys.at(root)
+def _opened(application: FakeApplication) -> Keys:
+    found = Keys.at(ROOT, FakeOpener(application))
     assert isinstance(found, Keys)
     return found
+
+
+def _keys() -> Keys:
+    return _opened(FakeApplication(session=_session()))
 
 
 def _exactly(keys: Keys, *texts: str) -> Union:
@@ -84,38 +97,41 @@ def _key(keys: Keys, selection: Selection) -> Key:
     return keys.key(RUN, selection)
 
 
-def test_keys_outside_a_repository_is_none(tmp_path: Path) -> None:
-    assert Keys.at(tmp_path) is None
+def test_keys_outside_a_repository_is_none() -> None:
+    assert Keys.at(ROOT, FakeOpener(None)) is None
 
 
-def test_a_module_reads_what_it_imports(tmp_path: Path) -> None:
-    keys = _keys(_repo(tmp_path / "repo"))
+def test_keys_on_an_untracked_tree_are_refused() -> None:
+    assert Keys.at(ROOT, FakeOpener(FakeApplication())) == UNTRACKED
+
+
+def test_a_module_reads_what_it_imports() -> None:
+    keys = _keys()
     assert _key(keys, _module(keys)) == _key(
         keys, _exactly(keys, "a.py", "b.py")
     )
 
 
-def test_tests_that_reach_add_the_tests_importing_the_module(
-    tmp_path: Path,
-) -> None:
-    keys = _keys(_repo(tmp_path / "repo"))
+def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
+    keys = _keys()
     assert _key(keys, _reaching(keys)) == _key(keys, Under(keys.tree.root))
 
 
-def test_keys_at_refreshes_the_graph(tmp_path: Path) -> None:
-    root = _repo(tmp_path / "repo")
-    _ = _keys(root)
-    assert librarian_at(root).refresh().files.parsed == 0
+def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
+    application = FakeApplication(session=_session())
+    opener = FakeOpener(application)
+    _ = Keys.at(ROOT, opener)
+    assert [path for path, _ in opener.opened] == [ROOT]
+    assert application.calls == [call("refresh"), call("keys")]
 
 
-def test_many_keys_refresh_the_graph_once(tmp_path: Path) -> None:
-    root = _repo(tmp_path / "repo")
-    keys = _keys(root)
-    _ = (root / "b.py").write_text("def f():\n    return 2\n", encoding="utf-8")
+def test_many_keys_refresh_the_graph_once() -> None:
+    application = FakeApplication(session=_session())
+    keys = _opened(application)
     selection = _reaching(keys)
     for _ in range(3):
         _ = _key(keys, selection)
-    assert librarian_at(root).refresh().files.parsed == 1
+    assert application.calls == [call("refresh"), call("keys")]
 
 
 def _digested(keys: Keys, digest: Digest) -> Key:
@@ -124,15 +140,15 @@ def _digested(keys: Keys, digest: Digest) -> Key:
     return keys.key(run, _exactly(keys, "a.py"))
 
 
-def test_an_input_digest_changes_the_key(tmp_path: Path) -> None:
-    keys = _keys(_repo(tmp_path / "repo"))
+def test_an_input_digest_changes_the_key() -> None:
+    keys = _keys()
     first = _digested(keys, Digest("1a2b"))
     assert _digested(keys, Digest("1a2b")) == first
     assert _digested(keys, Digest("3c4d")) != first
 
 
-def test_a_scope_in_a_part_keys_apart_from_one_without(tmp_path: Path) -> None:
-    keys = _keys(_repo(tmp_path / "repo"))
+def test_a_scope_in_a_part_keys_apart_from_one_without() -> None:
+    keys = _keys()
     reads = _exactly(keys, "a.py")
     path = repo_path("tests")
     alone = CheckRun(CHECK, Scope(path, None), PINS)

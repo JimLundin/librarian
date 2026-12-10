@@ -1,7 +1,7 @@
 import os
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Final, Protocol
 lazy from collections.abc import Callable, Mapping
 lazy from typing import IO
 
@@ -22,6 +22,13 @@ lazy from librarian.core.check import Decision
 PAYLOAD: Final = TypeAdapter(Payload)
 
 
+class Application(Protocol):
+    def check_write(self, request: WriteRequest) -> Decision | None: ...
+
+
+type Opener = Callable[[Path, Mapping[str, str]], Application | None]
+
+
 def _decode(text: str) -> Payload:
     try:
         return PAYLOAD.validate_json(text)
@@ -29,8 +36,10 @@ def _decode(text: str) -> Payload:
         return Payload()
 
 
-def _decision(request: WriteRequest, env: Mapping[str, str]) -> Decision | None:
-    match Librarian.at(Path(request.cwd), env):
+def _decision(
+    request: WriteRequest, env: Mapping[str, str], open_application: Opener
+) -> Decision | None:
+    match open_application(Path(request.cwd), env):
         case None:
             return None
         case librarian:
@@ -38,9 +47,12 @@ def _decision(request: WriteRequest, env: Mapping[str, str]) -> Decision | None:
 
 
 def _judge(
-    request: WriteRequest, stderr: IO[str], env: Mapping[str, str]
+    request: WriteRequest,
+    stderr: IO[str],
+    env: Mapping[str, str],
+    open_application: Opener,
 ) -> int:
-    match _decision(request, env):
+    match _decision(request, env, open_application):
         case None:
             return ALLOWED
         case decision:
@@ -53,9 +65,10 @@ def run(
     stderr: IO[str] = sys.stderr,
     env: Mapping[str, str] = os.environ,
     cwd: Callable[[], Path] = Path.cwd,
+    open_application: Opener = Librarian.at,
 ) -> int:
     match write_request(_decode(stdin.read()), env.get(AGENT_ENV), str(cwd())):
         case None:
             return ALLOWED
         case request:
-            return _judge(request, stderr, env)
+            return _judge(request, stderr, env, open_application)

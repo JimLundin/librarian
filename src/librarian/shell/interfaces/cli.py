@@ -3,8 +3,8 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Final, Literal, final
-lazy from collections.abc import Mapping, Sequence
+from typing import Annotated, Final, Literal, Protocol, final
+lazy from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import Field, TypeAdapter
 
@@ -12,13 +12,23 @@ from librarian.core.claims import AGENT_ENV, agent_name
 from librarian.core.codemap import page, summary
 from librarian.core.writes import report
 from librarian.shell.application import Librarian
-from librarian.shell.interfaces import hook
-from librarian.shell.interfaces.mcp import build_server
+from librarian.shell.interfaces import hook, mcp
+lazy from librarian.core.check import Decision
+lazy from librarian.core.codemap import CodeMap
 lazy from librarian.core.holds import AgentName
 
 NO_AGENT: Final = "error: pass --agent or set LIBRARIAN_AGENT"
 OK: Final = 0
 REFUSED: Final = 1
+
+
+class Application(mcp.Application, Protocol):
+    def gate(self, agent: AgentName, *, notify: bool) -> Decision: ...
+
+    def codemap(self, base: str | None) -> CodeMap: ...
+
+
+type Opener = Callable[[Path, Mapping[str, str]], Application | None]
 
 
 def _agent(value: str | None, environment: str | None) -> AgentName:
@@ -35,7 +45,7 @@ class HookCommand:
     repo: str
 
     @staticmethod
-    def run(_librarian: Librarian, _agent: str | None) -> int:
+    def run(_librarian: Application, _agent: str | None) -> int:
         return hook.run()
 
 
@@ -47,7 +57,7 @@ class GateCommand:
     agent: str | None
     no_notify: bool
 
-    def run(self, librarian: Librarian, agent: str | None) -> int:
+    def run(self, librarian: Application, agent: str | None) -> int:
         decision = librarian.gate(
             _agent(self.agent, agent), notify=not self.no_notify
         )
@@ -62,8 +72,8 @@ class McpCommand:
     repo: str
 
     @staticmethod
-    def run(librarian: Librarian, agent: str | None) -> int:
-        build_server(librarian, agent).run()
+    def run(librarian: Application, agent: str | None) -> int:
+        mcp.build_server(librarian, agent).run()
         return OK
 
 
@@ -75,7 +85,7 @@ class MapCommand:
     base: str | None
     summary: bool
 
-    def run(self, librarian: Librarian, _agent: str | None) -> int:
+    def run(self, librarian: Application, _agent: str | None) -> int:
         codemap = librarian.codemap(self.base)
         _ = sys.stdout.write(
             summary(codemap) if self.summary else page(codemap)
@@ -129,10 +139,11 @@ def build_parser() -> argparse.ArgumentParser:
 def main(
     argv: Sequence[str] | None = None,
     environment: Mapping[str, str] = os.environ,
+    open_application: Opener = Librarian.at,
 ) -> int:
     namespace = build_parser().parse_args(argv)
     command: Command = COMMAND.validate_python(vars(namespace))
-    match Librarian.at(Path(command.repo), environment):
+    match open_application(Path(command.repo), environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:

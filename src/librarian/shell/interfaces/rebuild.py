@@ -1,11 +1,12 @@
 import os
 import sys
 from pathlib import Path
-from typing import Final
-lazy from collections.abc import Mapping, Sequence
+from typing import Final, Protocol
+lazy from collections.abc import Callable, Mapping, Sequence
 
 from librarian.core.indexers import missing_message
 from librarian.shell.application import Librarian
+lazy from librarian.core.indexers import IndexPlan
 
 OK: Final = 0
 USAGE: Final = (
@@ -14,8 +15,17 @@ USAGE: Final = (
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
 
-def _rebuild(root: Path, environment: Mapping[str, str]) -> int:
-    match Librarian.at(root, environment):
+class Application(Protocol):
+    def build_index(self) -> IndexPlan: ...
+
+
+type Opener = Callable[[Path, Mapping[str, str]], Application | None]
+
+
+def _rebuild(
+    root: Path, environment: Mapping[str, str], open_application: Opener
+) -> int:
+    match open_application(root, environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
@@ -25,11 +35,13 @@ def _rebuild(root: Path, environment: Mapping[str, str]) -> int:
 
 
 def main(
-    arguments: Sequence[str], environment: Mapping[str, str] = os.environ
+    arguments: Sequence[str],
+    environment: Mapping[str, str] = os.environ,
+    open_application: Opener = Librarian.at,
 ) -> int:
     match arguments:
         case [_, root]:
-            return _rebuild(Path(root), environment)
+            return _rebuild(Path(root), environment, open_application)
         case _:
             raise SystemExit(USAGE)
 

@@ -676,7 +676,7 @@ def _by_keys(
             assert_never(keyed)
     recording = monotonic()
     if selected:
-        _record_run(keys.librarian, context.scratch.dumps, commit)
+        _record_run(context.librarian, context.scratch.dumps, commit)
     rekeyed = _keys(
         keys, FrozenList(file for file in files if file.path in selected)
     )

@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from pathlib import PurePath
-from typing import Final, final
+from typing import Final, Protocol, final
 lazy from collections.abc import Sequence
 
 from mcp.server.mcpserver import MCPServer
@@ -30,12 +30,14 @@ from librarian.core.views import (
     impact_view,
     symbol_views,
 )
-lazy from librarian.core.claims import Target
-lazy from librarian.core.edges import EdgeKind
+lazy from librarian.core.claims import Held, Target
+lazy from librarian.core.diff import Change
+lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.graph import Impact
 lazy from librarian.core.holds import AgentName
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.notices import Notice
+lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.wire import Listed
-lazy from librarian.shell.application import Librarian
 
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 
@@ -58,6 +60,42 @@ PREVIEW: Final = (
 )
 
 
+class Application(Protocol):
+    def relative(self, path: PurePath) -> str: ...
+
+    def resolve(
+        self, symbols: Sequence[SymbolId]
+    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
+
+    def claim(self, agent: AgentName, terms: Terms) -> ClaimResult: ...
+
+    def renew(self, agent: AgentName) -> int: ...
+
+    def release(self, agent: AgentName, symbols: Sequence[SymbolId]) -> int: ...
+
+    def held(self, agent: AgentName) -> FrozenList[Held]: ...
+
+    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]: ...
+
+    def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
+
+    def symbols(self, path: str) -> FrozenList[Symbol]: ...
+
+    def dependents(
+        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+    ) -> FrozenList[Edge]: ...
+
+    def dependencies(
+        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+    ) -> FrozenList[Edge]: ...
+
+    def impact(
+        self, symbols: Sequence[SymbolId], depth: int | None
+    ) -> Impact: ...
+
+    def diff(self, path: str) -> FrozenList[Change]: ...
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class WriteItem:
@@ -74,7 +112,7 @@ class MissingAgentError(ValueError):
 @final
 @dataclass(frozen=True, slots=True)
 class Tools:
-    librarian: Librarian
+    librarian: Application
     agent: str | None
 
     def _who(self, agent: str | None) -> AgentName:
@@ -194,7 +232,7 @@ class Tools:
         )
 
 
-def build_server(librarian: Librarian, agent: str | None) -> MCPServer:
+def build_server(librarian: Application, agent: str | None) -> MCPServer:
     server = MCPServer("librarian")
     tools = Tools(librarian, agent)
     server.add_tool(tools.claim, description=CLAIM)

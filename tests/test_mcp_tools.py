@@ -1,16 +1,18 @@
 import asyncio
-import io
-import json
+from pathlib import PurePath
 from typing import Final
-lazy from pathlib import Path
 
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.claims import Terms, UnknownSymbol
+from librarian.core.diff import Change, ChangeKind
 from librarian.core.edges import EdgeKind
-from librarian.core.holds import AgentName, Aspect
-from librarian.core.writes import ALLOWED, BLOCKED
-from librarian.shell.interfaces import hook
+from librarian.core.graph import Impact
+from librarian.core.holds import AgentName, Aspect, HoldId, Intent
+from librarian.core.notices import Notice
+from librarian.core.symbols import read_symbol_id
+from librarian.core.views import impact_view
 from librarian.shell.interfaces.mcp import (
     CLAIM,
     DEPENDENCIES,
@@ -29,22 +31,13 @@ from librarian.shell.interfaces.mcp import (
     WriteItem,
     build_server,
 )
-from tests.support import (
-    BILLING,
-    claim,
-    commit,
-    librarian_at,
-    make_repo,
-    stage,
-    symbol,
-)
+from tests.fakes import FakeApplication, call
 
-TOTAL: Final = "billing.py::total"
-VAT: Final = "billing.py::Invoice.vat"
-REPORT: Final = "caller.py::report"
-AMOUNT: Final = "billing.py::Invoice.amount"
-TOPLEVEL: Final = "caller.py::<toplevel>"
-INVOICE: Final = "billing.py::Invoice"
+TOTAL: Final = read_symbol_id("billing.py::total")
+REPORT: Final = read_symbol_id("caller.py::report")
+AMOUNT: Final = read_symbol_id("billing.py::Invoice.amount")
+A: Final = AgentName("a")
+B: Final = AgentName("b")
 DESCRIPTIONS: Final = FrozenOrderedDict({
     "claim": CLAIM,
     "renew": RENEW,
@@ -58,18 +51,11 @@ DESCRIPTIONS: Final = FrozenOrderedDict({
     "impact": IMPACT,
     "preview": PREVIEW,
 })
+NO_TERMS: Final = Terms(FrozenList(), FrozenList(), Intent("fsum"))
 
 
-def _tools(repo: Path, agent: str | None = "a") -> Tools:
-    return Tools(librarian_at(make_repo(repo)), agent)
-
-
-def _writes(aspect: Aspect, *symbols: str) -> FrozenList[WriteItem]:
-    return FrozenList(WriteItem(symbol, aspect) for symbol in symbols)
-
-
-def test_server_names_itself_and_describes_every_tool(repo: Path) -> None:
-    server = build_server(librarian_at(make_repo(repo)), "a")
+def test_server_names_itself_and_describes_every_tool() -> None:
+    server = build_server(FakeApplication(), "a")
     listed = asyncio.run(server.list_tools())
     assert server.name == "librarian"
     assert {tool.name: tool.description for tool in listed} == dict(
@@ -77,189 +63,102 @@ def test_server_names_itself_and_describes_every_tool(repo: Path) -> None:
     )
 
 
-def test_tools_without_an_agent_refuse(repo: Path) -> None:
+def test_tools_without_an_agent_refuse() -> None:
+    application = FakeApplication()
     with pytest.raises(MissingAgentError, match=NO_AGENT):
-        _ = _tools(repo, None).renew()
+        _ = Tools(application, None).renew()
+    assert not application.calls
 
 
-def test_explicit_agent_overrides_the_default(repo: Path) -> None:
-    tools = _tools(repo)
-    tests = (
-        "tests/test_billing.py::helper",
-        "tests/test_billing.py::test_amount",
-    )
-    assert tools.claim(_writes(Aspect.BODY, REPORT, *tests)).get("ok")
-    match claimed := tools.claim(_writes(Aspect.BODY, TOTAL, VAT), agent="b"):
-        case {"granted": [{"agent": "b", "writes": [_, _]}]}:
-            pass
-        case _:
-            pytest.fail(f"b was not granted both: {claimed}")
-    assert [held.get("agent") for held in tools.who_owns(TOTAL)] == ["a", "b"]
+def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
+    application = FakeApplication()
+    writes = FrozenList((WriteItem(str(TOTAL), Aspect.BODY),))
+    view = Tools(application, "a").claim(writes, [str(REPORT)], "fsum")
+    assert view.get("ok")
+    assert application.calls == [
+        call("resolve", FrozenList((TOTAL,))),
+        call("resolve", FrozenList((REPORT,))),
+        call("claim", A, NO_TERMS),
+    ]
+
+
+def test_an_unresolved_claim_is_refused_without_claiming() -> None:
+    application = FakeApplication(targets=UnknownSymbol(TOTAL))
+    view = Tools(application, "a").claim(reads=[str(TOTAL)])
+    assert view.get("error") == str(UnknownSymbol(TOTAL))
+    assert [found.method for found in application.calls] == ["resolve"]
+
+
+def test_explicit_agent_overrides_the_default() -> None:
+    application = FakeApplication(count=1)
+    tools = Tools(application, "a")
+    assert tools.claim(intent="fsum", agent="b").get("ok")
     assert tools.renew(agent="b") == {"renewed": 1}
-    assert tools.release([TOTAL], agent="b") == {"released": 1}
-    assert [held.get("writes") for held in tools.my_holds(agent="b")] == [
-        FrozenList(({"symbol": VAT, "aspect": "body"},))
-    ]
-
-
-def test_bodies_of_a_caller_and_its_callee_do_not_conflict(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.claim(_writes(Aspect.BODY, REPORT)).get("ok")
-    assert tools.claim(_writes(Aspect.BODY, TOTAL), agent="b").get("ok")
-
-
-def test_two_body_writes_conflict(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.claim(_writes(Aspect.BODY, TOTAL), intent="fsum").get("ok")
-    assert tools.claim(_writes(Aspect.BODY, TOTAL), agent="b") == {
-        "ok": False,
-        "granted": FrozenList(),
-        "conflicts": FrozenList((
-            f"{TOTAL}: you write its body, a writes its body (intent: 'fsum')",
-        )),
-        "error": None,
-        "tests": FrozenList(),
-    }
-
-
-def test_members_clash_with_a_signature_but_not_a_body(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.claim(_writes(Aspect.BODY, INVOICE)).get("ok")
-    assert tools.claim(_writes(Aspect.MEMBERS, INVOICE), agent="b").get("ok")
-    match tools.claim(_writes(Aspect.SIGNATURE, INVOICE), agent="c"):
-        case {"conflicts": [body, members]}:
-            assert (
-                f"{INVOICE}: you write its signature, a writes its body" == body
-            )
-            assert (
-                f"{INVOICE}: you write its signature, b writes its members"
-                == (members)
-            )
-        case refused:
-            pytest.fail(f"unexpected result: {refused}")
-
-
-def test_a_signature_change_conflicts_with_a_hold_that_uses_it(
-    repo: Path,
-) -> None:
-    tools = _tools(repo)
-    assert tools.claim(_writes(Aspect.BODY, REPORT)).get("ok")
-    assert tools.claim(_writes(Aspect.SIGNATURE, TOTAL), agent="b").get(
-        "conflicts"
-    ) == FrozenList((f"{TOTAL}: you change its signature, which a reads",))
-    assert tools.claim(_writes(Aspect.BODY, AMOUNT), agent="c").get("ok")
-    assert tools.claim(_writes(Aspect.BODY, REPORT), agent="d").get(
-        "conflicts"
-    ) == FrozenList((f"{REPORT}: you write its body, a writes its body",))
-
-
-def test_widened_reads_conflict_with_signature_writes(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.claim(reads=[VAT]).get("ok")
-    assert tools.claim(_writes(Aspect.SIGNATURE, VAT), agent="b").get(
-        "conflicts"
-    ) == FrozenList((f"{VAT}: you change its signature, which a reads",))
-    assert tools.claim(_writes(Aspect.SIGNATURE, TOTAL), agent="b").get("ok")
-    assert tools.claim(_writes(Aspect.BODY, VAT, AMOUNT)).get(
-        "conflicts"
-    ) == FrozenList((f"{TOTAL}: b changes its signature, which you read",))
-
-
-def test_an_aspect_the_kind_lacks_is_refused(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.claim(_writes(Aspect.MEMBERS, TOTAL)) == {
-        "ok": False,
-        "granted": FrozenList(),
-        "conflicts": FrozenList(),
-        "error": f"{TOTAL} is a function and has no members to write",
-        "tests": FrozenList(),
-    }
-    assert tools.claim(_writes(Aspect.SIGNATURE, TOPLEVEL)).get("error") == (
-        f"{TOPLEVEL} is a toplevel and has no signature to write"
-    )
+    assert tools.release([str(TOTAL)], agent="b") == {"released": 1}
+    assert tools.my_holds(agent="b") == FrozenList()
     assert tools.my_holds() == FrozenList()
-
-
-def test_unknown_symbols_are_refused(repo: Path) -> None:
-    missing = "billing.py::missing"
-    tools = _tools(repo)
-    refused = tools.claim(_writes(Aspect.BODY, missing))
-    assert refused.get("error") == (
-        f"{missing} is not a symbol; to add it, claim the members of its scope"
-    )
-    assert tools.claim(reads=[missing]).get("error")
-
-
-def test_notices_are_read_for_the_named_agent(repo: Path) -> None:
-    found = librarian_at(make_repo(repo))
-    commit(repo, "callers")
-    assert claim(found, "b", Aspect.BODY, symbol(AMOUNT)).ok
-    _ = (repo / "billing.py").write_text(
-        BILLING.replace("def total(items):", "def total(items, discount=0):"),
-        encoding="utf-8",
-    )
-    stage(repo, "billing.py")
-    commit(repo, "discount")
-    (notice,) = Tools(found, "a").notices(agent="b")
-    assert notice.startswith("HEAD moved to ")
-    assert not found.notices(AgentName("b"))
-
-
-def test_edge_kinds_filter_the_graph(repo: Path) -> None:
-    tools = _tools(repo)
-    assert tools.dependencies(REPORT, [EdgeKind.CALL]) == FrozenList((
-        {"src": REPORT, "dst": TOTAL, "kind": "call", "exact": True},
-    ))
-    assert tools.dependents(TOTAL)
-    assert not tools.dependents(TOTAL, [EdgeKind.TYPE])
-
-
-def test_impact_honours_depth_and_lists_the_affected(repo: Path) -> None:
-    impact = _tools(repo).impact([TOTAL], 1)
-    assert list(impact.get("affected", ())) == [
-        {"symbol": AMOUNT, "hops": 1},
-        {"symbol": REPORT, "hops": 1},
+    assert application.calls[-4:] == [
+        call("renew", B),
+        call("release", B, FrozenList((TOTAL,))),
+        call("held", B),
+        call("held", A),
     ]
-    assert not impact.get("tests")
+    assert call("claim", B, NO_TERMS) in application.calls
 
 
-def test_preview_lists_the_changed_symbols(repo: Path) -> None:
-    tools = _tools(repo)
-    _ = (repo / "billing.py").write_text(
-        BILLING.replace("sum(i.price", "math.fsum(i.price"), encoding="utf-8"
+def test_who_owns_asks_for_the_symbol() -> None:
+    application = FakeApplication()
+    assert Tools(application, "a").who_owns(str(TOTAL)) == FrozenList()
+    assert application.calls == [call("who_owns", TOTAL)]
+
+
+def test_notices_are_read_for_the_named_agent() -> None:
+    posted = FrozenList((Notice(1, HoldId(2), B, "HEAD moved to abc."),))
+    application = FakeApplication(posted=posted)
+    assert Tools(application, "a").notices(agent="b") == FrozenList((
+        "HEAD moved to abc.",
+    ))
+    assert application.calls == [call("notices", B)]
+
+
+def test_symbols_are_listed_for_the_relative_path() -> None:
+    application = FakeApplication()
+    assert Tools(application, "a").symbols("/repo/billing.py") == FrozenList()
+    assert application.calls == [
+        call("relative", PurePath("/repo/billing.py")),
+        call("symbols", "billing.py"),
+    ]
+
+
+def test_edge_kinds_pass_to_the_graph() -> None:
+    application = FakeApplication()
+    tools = Tools(application, "a")
+    _ = tools.dependencies(str(REPORT), [EdgeKind.CALL])
+    _ = tools.dependents(str(TOTAL))
+    assert application.calls == [
+        call("dependencies", REPORT, [EdgeKind.CALL]),
+        call("dependents", TOTAL, None),
+    ]
+
+
+def test_impact_honours_depth_and_lists_the_affected() -> None:
+    reached = Impact(
+        FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))), FrozenList()
     )
-    assert list(tools.preview(str(repo / "billing.py"))) == [
+    application = FakeApplication(reached=reached)
+    impact = Tools(application, "a").impact([str(TOTAL)], 1)
+    assert impact == impact_view(reached, tests_only=False)
+    assert list(impact.get("affected", ())) == [
+        {"symbol": str(AMOUNT), "hops": 1},
+        {"symbol": str(REPORT), "hops": 1},
+    ]
+    assert application.calls == [call("impact", FrozenList((TOTAL,)), 1)]
+
+
+def test_preview_lists_the_changed_symbols() -> None:
+    changes = FrozenList((Change(TOTAL, ChangeKind.BODY, TOTAL),))
+    application = FakeApplication(changes=changes)
+    assert list(Tools(application, "a").preview("/repo/billing.py")) == [
         f"body      {TOTAL}"
     ]
-
-
-def test_hook_judges_relative_paths_from_the_working_directory(
-    repo: Path,
-) -> None:
-    def payload() -> io.StringIO:
-        return io.StringIO(
-            json.dumps({
-                "tool_name": "Write",
-                "tool_input": {"file_path": "billing.py", "content": "x = 1\n"},
-            })
-        )
-
-    def here() -> Path:
-        return repo
-
-    first = hook.run(payload(), io.StringIO(), {"LIBRARIAN_AGENT": "a"}, here)
-    second = hook.run(payload(), io.StringIO(), {"LIBRARIAN_AGENT": "b"}, here)
-    assert (first, second) == (ALLOWED, BLOCKED)
-
-
-def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
-    err = io.StringIO()
-    payload = io.StringIO(
-        json.dumps({
-            "cwd": str(tmp_path),
-            "tool_name": "Write",
-            "tool_input": {"file_path": "x.py", "content": ""},
-        })
-    )
-    assert hook.run(payload, err, {"LIBRARIAN_AGENT": "a"}) == ALLOWED
-    assert not err.getvalue()
+    assert application.calls[-1] == call("diff", "billing.py")
