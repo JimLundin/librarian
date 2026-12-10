@@ -1,5 +1,5 @@
-import io
-import json
+from io import StringIO
+from json import dumps
 from pathlib import Path, PurePath
 from typing import Final
 
@@ -30,9 +30,9 @@ REFUSED: Final = Decision(
 )
 
 
-def _payload(repo: Path) -> io.StringIO:
-    return io.StringIO(
-        json.dumps({
+def _payload(repo: Path) -> StringIO:
+    return StringIO(
+        dumps({
             "session_id": "s",
             "cwd": str(repo),
             "tool_name": EDIT,
@@ -48,10 +48,10 @@ def _nowhere() -> Path:
 def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
     application = FakeApplication()
     opener = FakeOpener(application)
-    err = io.StringIO()
+    err = StringIO()
     assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == ALLOWED
-    assert opener.opened == [(tmp_path, AS_A)]
-    assert application.calls == [
+    assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
+    assert application.calls == FrozenList((
         call(
             "check_write",
             WriteRequest(
@@ -65,14 +65,14 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                     new_string=FSUM["new_string"],
                 ),
             ),
-        )
-    ]
+        ),
+    ))
     assert not err.getvalue()
 
 
 def test_hook_blocks_with_the_refusal(tmp_path: Path) -> None:
     opener = FakeOpener(FakeApplication(checked=REFUSED))
-    err = io.StringIO()
+    err = StringIO()
     assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == BLOCKED
     assert err.getvalue() == f"{REFUSED.message}\n"
 
@@ -81,24 +81,24 @@ def test_hook_allows_what_the_application_does_not_judge(
     tmp_path: Path,
 ) -> None:
     opener = FakeOpener(FakeApplication(checked=None))
-    err = io.StringIO()
+    err = StringIO()
     assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == ALLOWED
     assert not err.getvalue()
 
 
 def test_hook_ignores_other_tools() -> None:
     opener = FakeOpener(FakeApplication())
-    payload = io.StringIO(
-        json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+    payload = StringIO(
+        dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
     )
-    assert hook.run(payload, io.StringIO(), {}, _nowhere, opener) == ALLOWED
+    assert hook.run(payload, StringIO(), {}, _nowhere, opener) == ALLOWED
     assert not opener.opened
 
 
 def test_hook_ignores_malformed_payloads() -> None:
     opener = FakeOpener(FakeApplication())
     assert (
-        hook.run(io.StringIO("not json"), io.StringIO(), {}, _nowhere, opener)
+        hook.run(StringIO("not json"), StringIO(), {}, _nowhere, opener)
         == ALLOWED
     )
     assert not opener.opened
@@ -109,8 +109,8 @@ def test_hook_judges_relative_paths_from_the_working_directory(
 ) -> None:
     application = FakeApplication()
     opener = FakeOpener(application)
-    payload = io.StringIO(
-        json.dumps({
+    payload = StringIO(
+        dumps({
             "tool_name": WRITE,
             "tool_input": {"file_path": "billing.py", "content": "x = 1\n"},
         })
@@ -119,8 +119,8 @@ def test_hook_judges_relative_paths_from_the_working_directory(
     def here() -> Path:
         return tmp_path
 
-    assert hook.run(payload, io.StringIO(), AS_A, here, opener) == ALLOWED
-    assert opener.opened == [(tmp_path, AS_A)]
+    assert hook.run(payload, StringIO(), AS_A, here, opener) == ALLOWED
+    assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
     (checked,) = application.calls
     (request,) = checked.arguments
     assert isinstance(request, WriteRequest)
@@ -128,7 +128,7 @@ def test_hook_judges_relative_paths_from_the_working_directory(
 
 
 def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
-    err = io.StringIO()
+    err = StringIO()
     assert (
         hook.run(_payload(tmp_path), err, AS_A, _nowhere, FakeOpener(None))
         == ALLOWED

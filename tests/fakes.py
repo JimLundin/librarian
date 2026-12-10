@@ -49,20 +49,35 @@ def call(method: str, *arguments: object) -> Call:
 
 
 @final
+class CallLog:
+    __slots__ = ("_calls",)
+
+    def __init__(self) -> None:
+        self._calls: FrozenList[Call] = FrozenList()
+
+    @property
+    def calls(self) -> FrozenList[Call]:
+        return self._calls
+
+    def add(self, method: str, *arguments: object) -> None:
+        self._calls = FrozenList((*self._calls, call(method, *arguments)))
+
+
+@final
 @dataclass(frozen=True, slots=True)
 class FakeRecordings:
-    calls: list[Call]
+    log: CallLog
     found: Recording | None
 
     def recording(self, test: RepoPath) -> Recording | None:
-        self.calls.append(call("recording", test))
+        self.log.add("recording", test)
         return self.found
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class FakeApplication:
-    calls: list[Call] = field(default_factory=list[Call])
+    log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
     checked: Decision | None = ALLOWED
     codemapped: CodeMap = EMPTY_MAP
@@ -81,12 +96,16 @@ class FakeApplication:
     session: KeySession | InvalidPath = UNTRACKED
     recorded: Recording | None = None
 
+    @property
+    def calls(self) -> FrozenList[Call]:
+        return self.log.calls
+
     def _called(self, method: str, *arguments: object) -> None:
-        self.calls.append(call(method, *arguments))
+        self.log.add(method, *arguments)
 
     @property
     def graph(self) -> FakeRecordings:
-        return FakeRecordings(self.calls, self.recorded)
+        return FakeRecordings(self.log, self.recorded)
 
     def refresh(self) -> Refresh:
         self._called("refresh")
@@ -175,12 +194,14 @@ class FakeApplication:
 @dataclass(frozen=True, slots=True)
 class FakeOpener:
     application: FakeApplication | None
-    opened: list[tuple[Path, Mapping[str, str]]] = field(
-        default_factory=list[tuple["Path", "Mapping[str, str]"]]
-    )
+    log: CallLog = field(default_factory=CallLog)
+
+    @property
+    def opened(self) -> FrozenList[Call]:
+        return self.log.calls
 
     def __call__(
         self, start: Path, environment: Mapping[str, str]
     ) -> FakeApplication | None:
-        self.opened.append((start, environment))
+        self.log.add("open", start, environment)
         return self.application

@@ -1,7 +1,7 @@
 from typing import Final
 lazy from pathlib import Path
 
-from ordered.types import FrozenList
+from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.edges import EdgeKind
 from librarian.core.holds import AgentName, Aspect
@@ -251,7 +251,7 @@ def test_edge_kinds_filter_the_graph(repo: Path) -> None:
 
 def test_impact_honours_depth(repo: Path) -> None:
     impact = librarian_at(make_repo(repo)).impact(FrozenList((TOTAL,)), 1)
-    assert dict(impact.reach) == {AMOUNT: 1, REPORT: 1}
+    assert impact.reach == FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1)))
     assert not impact.tests
 
 

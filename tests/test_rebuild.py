@@ -18,8 +18,8 @@ def test_rebuild_builds_the_named_repository(
     application = FakeApplication()
     opener = FakeOpener(application)
     assert main(["rebuild", str(tmp_path)], ENVIRONMENT, opener) == OK
-    assert opener.opened == [(tmp_path, ENVIRONMENT)]
-    assert application.calls == [call("build_index")]
+    assert opener.opened == FrozenList((call("open", tmp_path, ENVIRONMENT),))
+    assert application.calls == FrozenList((call("build_index"),))
     assert not capsys.readouterr().err
 
 

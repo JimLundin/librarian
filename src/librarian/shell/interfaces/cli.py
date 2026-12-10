@@ -3,7 +3,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Final, Literal, Protocol, final
+from typing import Annotated, Final, Literal, final
 lazy from collections.abc import Callable, Mapping, Sequence
 
 from pydantic import Field, TypeAdapter
@@ -13,8 +13,6 @@ from librarian.core.codemap import page, summary
 from librarian.core.writes import report
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces import hook, mcp
-lazy from librarian.core.check import Decision
-lazy from librarian.core.codemap import CodeMap
 lazy from librarian.core.holds import AgentName
 
 NO_AGENT: Final = "error: pass --agent or set LIBRARIAN_AGENT"
@@ -22,13 +20,7 @@ OK: Final = 0
 REFUSED: Final = 1
 
 
-class Application(mcp.Application, Protocol):
-    def gate(self, agent: AgentName, *, notify: bool) -> Decision: ...
-
-    def codemap(self, base: str | None) -> CodeMap: ...
-
-
-type Opener = Callable[[Path, Mapping[str, str]], Application | None]
+type Opener = Callable[[Path, Mapping[str, str]], mcp.Application | None]
 
 
 def _agent(value: str | None, environment: str | None) -> AgentName:
@@ -45,7 +37,7 @@ class HookCommand:
     repo: str
 
     @staticmethod
-    def run(_librarian: Application, _agent: str | None) -> int:
+    def run(_librarian: mcp.Application, _agent: str | None) -> int:
         return hook.run()
 
 
@@ -57,7 +49,7 @@ class GateCommand:
     agent: str | None
     no_notify: bool
 
-    def run(self, librarian: Application, agent: str | None) -> int:
+    def run(self, librarian: mcp.Application, agent: str | None) -> int:
         decision = librarian.gate(
             _agent(self.agent, agent), notify=not self.no_notify
         )
@@ -72,7 +64,7 @@ class McpCommand:
     repo: str
 
     @staticmethod
-    def run(librarian: Application, agent: str | None) -> int:
+    def run(librarian: mcp.Application, agent: str | None) -> int:
         mcp.build_server(librarian, agent).run()
         return OK
 
@@ -85,7 +77,7 @@ class MapCommand:
     base: str | None
     summary: bool
 
-    def run(self, librarian: Application, _agent: str | None) -> int:
+    def run(self, librarian: mcp.Application, _agent: str | None) -> int:
         codemap = librarian.codemap(self.base)
         _ = sys.stdout.write(
             summary(codemap) if self.summary else page(codemap)

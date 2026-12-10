@@ -1,4 +1,4 @@
-import asyncio
+from asyncio import run
 from pathlib import PurePath
 from typing import Final
 
@@ -56,10 +56,11 @@ NO_TERMS: Final = Terms(FrozenList(), FrozenList(), Intent("fsum"))
 
 def test_server_names_itself_and_describes_every_tool() -> None:
     server = build_server(FakeApplication(), "a")
-    listed = asyncio.run(server.list_tools())
+    listed = run(server.list_tools())
     assert server.name == "librarian"
-    assert {tool.name: tool.description for tool in listed} == dict(
-        DESCRIPTIONS
+    assert (
+        FrozenOrderedDict((tool.name, tool.description) for tool in listed)
+        == DESCRIPTIONS
     )
 
 
@@ -75,11 +76,11 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
     writes = FrozenList((WriteItem(str(TOTAL), Aspect.BODY),))
     view = Tools(application, "a").claim(writes, [str(REPORT)], "fsum")
     assert view.get("ok")
-    assert application.calls == [
+    assert application.calls == FrozenList((
         call("resolve", FrozenList((TOTAL,))),
         call("resolve", FrozenList((REPORT,))),
         call("claim", A, NO_TERMS),
-    ]
+    ))
 
 
 def test_an_unresolved_claim_is_refused_without_claiming() -> None:
@@ -97,19 +98,19 @@ def test_explicit_agent_overrides_the_default() -> None:
     assert tools.release([str(TOTAL)], agent="b") == {"released": 1}
     assert tools.my_holds(agent="b") == FrozenList()
     assert tools.my_holds() == FrozenList()
-    assert application.calls[-4:] == [
+    assert application.calls[-4:] == FrozenList((
         call("renew", B),
         call("release", B, FrozenList((TOTAL,))),
         call("held", B),
         call("held", A),
-    ]
+    ))
     assert call("claim", B, NO_TERMS) in application.calls
 
 
 def test_who_owns_asks_for_the_symbol() -> None:
     application = FakeApplication()
     assert Tools(application, "a").who_owns(str(TOTAL)) == FrozenList()
-    assert application.calls == [call("who_owns", TOTAL)]
+    assert application.calls == FrozenList((call("who_owns", TOTAL),))
 
 
 def test_notices_are_read_for_the_named_agent() -> None:
@@ -118,16 +119,16 @@ def test_notices_are_read_for_the_named_agent() -> None:
     assert Tools(application, "a").notices(agent="b") == FrozenList((
         "HEAD moved to abc.",
     ))
-    assert application.calls == [call("notices", B)]
+    assert application.calls == FrozenList((call("notices", B),))
 
 
 def test_symbols_are_listed_for_the_relative_path() -> None:
     application = FakeApplication()
     assert Tools(application, "a").symbols("/repo/billing.py") == FrozenList()
-    assert application.calls == [
+    assert application.calls == FrozenList((
         call("relative", PurePath("/repo/billing.py")),
         call("symbols", "billing.py"),
-    ]
+    ))
 
 
 def test_edge_kinds_pass_to_the_graph() -> None:
@@ -135,10 +136,10 @@ def test_edge_kinds_pass_to_the_graph() -> None:
     tools = Tools(application, "a")
     _ = tools.dependencies(str(REPORT), [EdgeKind.CALL])
     _ = tools.dependents(str(TOTAL))
-    assert application.calls == [
+    assert application.calls == FrozenList((
         call("dependencies", REPORT, [EdgeKind.CALL]),
         call("dependents", TOTAL, None),
-    ]
+    ))
 
 
 def test_impact_honours_depth_and_lists_the_affected() -> None:
@@ -148,17 +149,19 @@ def test_impact_honours_depth_and_lists_the_affected() -> None:
     application = FakeApplication(reached=reached)
     impact = Tools(application, "a").impact([str(TOTAL)], 1)
     assert impact == impact_view(reached, tests_only=False)
-    assert list(impact.get("affected", ())) == [
+    assert FrozenList(impact.get("affected", ())) == FrozenList((
         {"symbol": str(AMOUNT), "hops": 1},
         {"symbol": str(REPORT), "hops": 1},
-    ]
-    assert application.calls == [call("impact", FrozenList((TOTAL,)), 1)]
+    ))
+    assert application.calls == FrozenList((
+        call("impact", FrozenList((TOTAL,)), 1),
+    ))
 
 
 def test_preview_lists_the_changed_symbols() -> None:
     changes = FrozenList((Change(TOTAL, ChangeKind.BODY, TOTAL),))
     application = FakeApplication(changes=changes)
-    assert list(Tools(application, "a").preview("/repo/billing.py")) == [
-        f"body      {TOTAL}"
-    ]
+    assert Tools(application, "a").preview("/repo/billing.py") == FrozenList((
+        f"body      {TOTAL}",
+    ))
     assert application.calls[-1] == call("diff", "billing.py")

@@ -46,7 +46,7 @@ RUN: Final = CheckRun(CHECK, SCOPE, PINS)
 
 
 def _session() -> KeySession:
-    paths = parse_paths(tuple(path for path, _ in FILES))
+    paths = parse_paths(FrozenList(path for path, _ in FILES))
     assert not isinstance(paths, InvalidPath)
     tree = file_tree(paths)
     imports = import_graph(
@@ -121,8 +121,10 @@ def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     application = FakeApplication(session=_session())
     opener = FakeOpener(application)
     _ = Keys.at(ROOT, opener)
-    assert [path for path, _ in opener.opened] == [ROOT]
-    assert application.calls == [call("refresh"), call("keys")]
+    assert FrozenList(each.arguments[0] for each in opener.opened) == (
+        FrozenList((ROOT,))
+    )
+    assert application.calls == FrozenList((call("refresh"), call("keys")))
 
 
 def test_many_keys_refresh_the_graph_once() -> None:
@@ -131,7 +133,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
     selection = _reaching(keys)
     for _ in range(3):
         _ = _key(keys, selection)
-    assert application.calls == [call("refresh"), call("keys")]
+    assert application.calls == FrozenList((call("refresh"), call("keys")))
 
 
 def _digested(keys: Keys, digest: Digest) -> Key:

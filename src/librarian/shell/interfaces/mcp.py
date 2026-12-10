@@ -30,7 +30,9 @@ from librarian.core.views import (
     impact_view,
     symbol_views,
 )
+lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Target
+lazy from librarian.core.codemap import CodeMap
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
@@ -94,6 +96,10 @@ class Application(Protocol):
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
+
+    def gate(self, agent: AgentName, *, notify: bool) -> Decision: ...
+
+    def codemap(self, base: str | None) -> CodeMap: ...
 
 
 @final
