@@ -15,3 +15,9 @@ path = "src/librarian/shell/interfaces/recorder.py"
 rule = "unused"
 names = ["Recorder.pytest_configure", "Recorder.pytest_make_collect_report", "Recorder.pytest_fixture_setup", "Recorder.pytest_runtest_protocol", "Recorder.pytest_sessionfinish", "pytest_configure"]
 reason = "external-caller: pytest calls these hooks when the plugin is loaded with -p; goes with standards #669"
+
+[[exception]]
+path = "src/librarian/shell/interfaces/library.py"
+rule = "unused"
+names = ["Keys.test_key"]
+reason = "external-caller: the standards key each test file through the library (#650); goes with standards #670"
