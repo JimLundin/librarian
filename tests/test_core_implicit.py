@@ -1,4 +1,5 @@
 from typing import Final
+lazy from collections.abc import Sequence
 
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -9,13 +10,17 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Rendering,
+    TypedParameter,
     implicit_calls,
+    typed_parameters,
 )
 from librarian.core.scip import (
     Classes,
+    Occurrence,
     Sites,
     Target,
     implemented,
+    parameter_classes,
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId, SymbolKind
@@ -99,10 +104,11 @@ CLASSES: Final = Classes(
 )
 
 
-def sites(callee: str, local: str = "") -> Sites:
+def sites(callee: str, local: str = "", parameter: str = "") -> Sites:
     return Sites(
         FrozenOrderedDict({CALLEE: callee, LOCAL: "local 0"}),
         FrozenOrderedDict({"local 0": local}),
+        FrozenOrderedDict({"local 0": parameter} if parameter else {}),
     )
 
 
@@ -152,3 +158,112 @@ def test_a_python_class_symbol_has_its_dotted_name(
     symbol: str, name: str | None
 ) -> None:
     assert qualified_class(symbol) == name
+
+
+def test_a_parameter_receiver_has_its_declared_class() -> None:
+    call = Conversion(Rendering.STR, Named(LOCAL))
+    assert ids(call, sites(FUNCTION, parameter=CHILD)) == symbols(
+        "a.py::Base.__repr__"
+    )
+
+
+def typed(source: bytes) -> FrozenList[TypedParameter]:
+    return typed_parameters(repo_path("a.py"), source)
+
+
+def test_an_annotated_parameter_is_typed_by_its_annotation_name() -> None:
+    source = b'def f(a: C, b: m.D = 1, c: "E") -> None: pass\n'
+    assert typed(source) == FrozenList((
+        TypedParameter(span(1, 6, 7), span(1, 9, 10)),
+        TypedParameter(span(1, 12, 13), span(1, 17, 18)),
+        TypedParameter(span(1, 24, 25), span(1, 28, 29)),
+    ))
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [b"a", b"a=C()", b"*a: C", b"**a: C", b"a: C | None", b"a: list[C]"],
+)
+def test_a_parameter_without_one_class_name_is_untyped(
+    parameters: bytes,
+) -> None:
+    assert typed(b"def f(" + parameters + b") -> None: pass\n") == FrozenList()
+
+
+def test_the_first_parameter_of_a_method_is_typed_by_its_class() -> None:
+    source = b"class C:\n    @property\n    def f(this, a): pass\n"
+    assert typed(source) == FrozenList((
+        TypedParameter(span(3, 10, 14), span(1, 6, 7)),
+    ))
+
+
+@pytest.mark.parametrize(
+    "method",
+    [
+        b"    @staticmethod\n    def f(a): pass\n",
+        b"    @classmethod\n    def f(cls): pass\n",
+        b"    def __new__(cls): pass\n",
+        b"    def __init_subclass__(cls): pass\n",
+        b"    def f(*a): pass\n",
+        b"    def f(): pass\n",
+    ],
+)
+def test_a_parameter_python_binds_to_no_instance_is_untyped(
+    method: bytes,
+) -> None:
+    assert typed(b"class C:\n" + method) == FrozenList()
+
+
+def test_a_function_inside_a_method_binds_no_instance() -> None:
+    source = b"class C:\n    def f(self):\n        def g(a): pass\n"
+    assert typed(source) == FrozenList((
+        TypedParameter(span(2, 10, 14), span(1, 6, 7)),
+    ))
+
+
+def test_only_python_types_parameters() -> None:
+    assert typed_parameters(repo_path("a.rs"), b"fn f(a: C) {}\n") == (
+        FrozenList()
+    )
+
+
+def occurrence_at(found: Span, symbol: str, roles: int) -> Occurrence:
+    return Occurrence(symbol, roles, found.start, found.end)
+
+
+PARAMETER: Final = span(2, 6, 7)
+ANNOTATION: Final = span(2, 9, 13)
+TYPED: Final = (TypedParameter(PARAMETER, ANNOTATION),)
+
+
+def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
+    occurrences = (
+        occurrence_at(PARAMETER, "build().(a)", parameter_roles),
+        annotation,
+    )
+    return FrozenList(
+        f"{parameter} {cls}"
+        for parameter, cls in parameter_classes(
+            TYPED, occurrences, CLASSES
+        ).items()
+    )
+
+
+@pytest.mark.parametrize(
+    ("annotation", "classes"),
+    [
+        (occurrence_at(ANNOTATION, BASE, 0), (f"build().(a) {BASE}",)),
+        (occurrence_at(ANNOTATION, BASE, 1), (f"build().(a) {BASE}",)),
+        (occurrence_at(ANNOTATION, FUNCTION, 0), ()),
+        (occurrence_at(ANNOTATION, "external/C#", 0), ()),
+        (occurrence_at(LOCAL, BASE, 0), ()),
+    ],
+)
+def test_a_typed_parameter_takes_the_class_scip_resolves_its_type_name_to(
+    annotation: Occurrence, classes: Sequence[str]
+) -> None:
+    assert classes_of(1, annotation) == classes
+
+
+def test_a_parameter_scip_does_not_define_is_untyped() -> None:
+    assert classes_of(0, occurrence_at(ANNOTATION, BASE, 0)) == FrozenList()

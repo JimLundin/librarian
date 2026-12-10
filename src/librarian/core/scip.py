@@ -18,7 +18,9 @@ from librarian.core.implicit import (
     ImplicitCall,
     Named,
     Receiver,
+    TypedParameter,
     implicit_calls,
+    typed_parameters,
 )
 from librarian.core.keys import Digest
 from librarian.core.languages import spec_for
@@ -145,6 +147,7 @@ class Snapshot:
     symbols: Listed[Symbol]
     imports: Listed[int]
     implicit: Listed[ImplicitCall]
+    parameters: Listed[TypedParameter]
 
 
 @final
@@ -361,6 +364,7 @@ def snapshot(path: RepoPath, source: bytes) -> Snapshot:
         FrozenList(extract(path, source).values()),
         FrozenList(import_lines(path, source)),
         FrozenList(implicit_calls(path, source)),
+        FrozenList(typed_parameters(path, source)),
     )
 
 
@@ -596,12 +600,17 @@ class Classes:
 class Sites:
     symbols: FrozenOrderedDict[Span, str]
     local_types: FrozenOrderedDict[str, str]
+    parameter_classes: FrozenOrderedDict[str, str]
 
     def symbol_at(self, span: Span) -> str:
         return self.symbols.get(span, "")
 
-    def type_name(self, span: Span) -> str:
-        return self.local_types.get(self.symbol_at(span), "")
+    def class_of(self, span: Span, classes: Classes) -> str | None:
+        symbol = self.symbol_at(span)
+        parameter = self.parameter_classes.get(symbol)
+        if parameter is not None:
+            return parameter
+        return classes.named.get(self.local_types.get(symbol, ""))
 
 
 def _classes(
@@ -625,15 +634,42 @@ def _classes(
     )
 
 
-def _sites(doc: Document) -> Sites:
+def _spans(
+    occurrences: Sequence[Occurrence], *, definitions: bool
+) -> FrozenOrderedDict[Span, str]:
+    return FrozenOrderedDict(
+        (Span(found.start, found.end), found.symbol)
+        for found in occurrences
+        if found.is_definition is definitions
+    )
+
+
+def parameter_classes(
+    parameters: Sequence[TypedParameter],
+    occurrences: Sequence[Occurrence],
+    classes: Classes,
+) -> FrozenOrderedDict[str, str]:
+    defined = _spans(occurrences, definitions=True)
+    named = FrozenOrderedDict(
+        chain(defined.items(), _spans(occurrences, definitions=False).items())
+    )
+    return FrozenOrderedDict(
+        (parameter, cls)
+        for typed in parameters
+        if (parameter := defined.get(typed.parameter)) is not None
+        and (cls := classes.constructed(named.get(typed.type_name, "")))
+        is not None
+    )
+
+
+def _sites(doc: Document, container: Container, classes: Classes) -> Sites:
     return Sites(
-        FrozenOrderedDict(
-            (Span(found.start, found.end), found.symbol)
-            for found in doc.occurrences
-            if not found.is_definition
-        ),
+        _spans(doc.occurrences, definitions=False),
         FrozenOrderedDict(
             (typed.local, typed.type_name) for typed in doc.local_types
+        ),
+        parameter_classes(
+            container.snapshot.parameters, doc.occurrences, classes
         ),
     )
 
@@ -641,7 +677,7 @@ def _sites(doc: Document) -> Sites:
 def _class_of(receiver: Receiver, sites: Sites, classes: Classes) -> str | None:
     match receiver:
         case Named(name):
-            return classes.named.get(sites.type_name(name))
+            return sites.class_of(name, classes)
         case Construction(callee):
             return classes.constructed(sites.symbol_at(callee))
         case _:
@@ -709,7 +745,7 @@ def _implicit_edges(
 def _document_implicit_edges(
     doc: Document, container: Container, classes: Classes
 ) -> FrozenList[Edge]:
-    sites = _sites(doc)
+    sites = _sites(doc, container, classes)
     return FrozenList(
         Edge(
             _owner(container, call.at),

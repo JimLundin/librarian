@@ -55,6 +55,12 @@ FORMAT_CONVERSIONS: Final = FrozenOrderedDict({
     "!a": Rendering.REPR,
 })
 SELF_DOCUMENTING: Final = "="
+UNBOUND_DECORATORS: Final = FrozenOrderedSet(("staticmethod", "classmethod"))
+CLASS_BOUND_METHODS: Final = FrozenOrderedSet((
+    "__new__",
+    "__init_subclass__",
+    "__class_getitem__",
+))
 
 
 @final
@@ -92,6 +98,13 @@ class Conversion:
 
 
 type ImplicitCall = Construction | Conversion
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypedParameter:
+    parameter: Span
+    type_name: Span
 
 
 def span_of(node: Node) -> Span:
@@ -186,4 +199,111 @@ def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
         call
         for node in _nodes(parse(PYTHON, source).root_node)
         for call in _site(node)
+    )
+
+
+def _type_name(annotation: Node | None) -> Span | None:
+    match annotation.named_children if annotation is not None else ():
+        case [Node(type="identifier") as name]:
+            return span_of(name)
+        case [Node(type="attribute") as dotted]:
+            name = dotted.child_by_field_name("attribute")
+            return span_of(name) if name is not None else None
+        case [
+            Node(
+                type="string",
+                named_children=[_, Node(type="string_content") as quoted, _],
+            )
+        ]:
+            return span_of(quoted)
+        case _:
+            return None
+
+
+def _annotated_name(parameter: Node) -> Node | None:
+    match parameter:
+        case Node(type="typed_parameter", named_children=[first, *_]):
+            return first
+        case Node(type="typed_default_parameter"):
+            return parameter.child_by_field_name("name")
+        case _:
+            return None
+
+
+def _annotated(parameter: Node) -> TypedParameter | None:
+    name = _annotated_name(parameter)
+    type_name = _type_name(parameter.child_by_field_name("type"))
+    match name, type_name:
+        case Node(type="identifier"), Span():
+            return TypedParameter(span_of(name), type_name)
+        case _:
+            return None
+
+
+def _definition(function: Node) -> Node:
+    match function.parent:
+        case Node(type="decorated_definition") as decorated:
+            return decorated
+        case _:
+            return function
+
+
+def _decorators(definition: Node) -> FrozenList[str]:
+    return FrozenList(
+        text(expression)
+        for decorator in definition.named_children
+        if decorator.type == "decorator"
+        for expression in decorator.named_children
+    )
+
+
+def _binds_instance(function: Node) -> bool:
+    name = function.child_by_field_name("name")
+    return (
+        name is not None
+        and text(name) not in CLASS_BOUND_METHODS
+        and UNBOUND_DECORATORS.isdisjoint(_decorators(_definition(function)))
+    )
+
+
+def _class_name(function: Node) -> Node | None:
+    block = _definition(function).parent
+    match block.parent if block is not None else None:
+        case Node(type="class_definition") as owner:
+            return owner.child_by_field_name("name")
+        case _:
+            return None
+
+
+def _bound(function: Node) -> TypedParameter | None:
+    parameters = function.child_by_field_name("parameters")
+    match (
+        parameters.named_children if parameters is not None else (),
+        _class_name(function),
+    ):
+        case [Node(type="identifier") as first, *_], Node() as owner if (
+            _binds_instance(function)
+        ):
+            return TypedParameter(span_of(first), span_of(owner))
+        case _:
+            return None
+
+
+def _typed(node: Node) -> TypedParameter | None:
+    match node.type:
+        case "function_definition":
+            return _bound(node)
+        case _:
+            return _annotated(node)
+
+
+def typed_parameters(
+    path: RepoPath, source: bytes
+) -> FrozenList[TypedParameter]:
+    if spec_for(str(path)) is not PYTHON:
+        return FrozenList()
+    return FrozenList(
+        typed
+        for node in _nodes(parse(PYTHON, source).root_node)
+        if (typed := _typed(node)) is not None
     )

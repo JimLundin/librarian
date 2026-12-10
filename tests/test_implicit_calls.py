@@ -30,6 +30,10 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
         ("fallback", "Shown.__repr__"),
         ("constructed", "Plain.__str__"),
         ("measure", "Plain.size"),
+        ("param_str", "Plain.__str__"),
+        ("param_repr", "Plain.__repr__"),
+        ("param_fmt", "Plain.__str__"),
+        ("Plain.describe", "Plain.__str__"),
     ],
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(

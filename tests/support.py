@@ -265,6 +265,9 @@ class Plain:
     def size(self) -> int:
         return self.n
 
+    def describe(self) -> str:
+        return str(self)
+
 
 @dataclass
 class Data:
@@ -326,6 +329,18 @@ def constructed() -> str:
 
 def measure(p: Plain) -> int:
     return p.size
+
+
+def param_str(c: Plain) -> str:
+    return str(c)
+
+
+def param_repr(c: Plain) -> str:
+    return repr(c)
+
+
+def param_fmt(c: Plain) -> str:
+    return f"{c}"
 """
 INDEXED_PACKAGE: Final = FrozenOrderedDict[str, str]((
     ("src/pkg/__init__.py", "NAME = 'pkg'\n"),
