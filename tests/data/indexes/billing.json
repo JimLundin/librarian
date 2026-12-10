@@ -1,0 +1,12 @@
+{
+  "repo": "8ccee814887b76081802c20124f1c6c7fd5c81905a3b241b02fb983c297eb1a7",
+  "commands": [
+    "npx --yes @sourcegraph/scip-python@0.6.8 index --cwd {workdir} --target-only {workdir}/checkout --project-name {project} --output {output} --quiet"
+  ],
+  "indexers": [
+    {
+      "name": "scip-python",
+      "version": "0.6.8"
+    }
+  ]
+}

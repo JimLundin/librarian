@@ -18,15 +18,32 @@ class RecordedIndex:
         _ = output.write_bytes(self.data)
 
 
-def recorded_librarian(name: str, root: Path) -> Librarian:
-    found = recorded(name)
+def checkout_of(name: str, root: Path) -> Librarian:
     _ = copytree(REPOS / name, root)
     init(root)
     stage(root)
     commit(root, "init")
-    opened = Librarian.at(root, {INDEXER_ENV: SEPARATOR.join(found.commands)})
-    assert opened is not None
-    librarian = replace(opened, indexer=RecordedIndex(found.index))
-    _ = librarian.build_index()
+    found = Librarian.at(root, {INDEXER_ENV: ""})
+    assert found is not None
+    return found
+
+
+def with_recorded_index(found: Librarian, name: str) -> Librarian:
+    recording = recorded(name)
+    indexing = replace(
+        found,
+        indexer=RecordedIndex(recording.index),
+        indexers=SEPARATOR.join(recording.commands),
+    )
+    _ = indexing.build_index()
+    return replace(indexing, indexers="")
+
+
+def indexed_librarian(name: str, root: Path) -> Librarian:
+    return with_recorded_index(checkout_of(name, root), name)
+
+
+def recorded_librarian(name: str, root: Path) -> Librarian:
+    librarian = indexed_librarian(name, root)
     _ = librarian.refresh()
     return librarian

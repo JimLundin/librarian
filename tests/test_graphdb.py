@@ -1,4 +1,5 @@
 import sqlite3
+from typing import Final
 lazy from pathlib import Path
 
 from ordered.types import FrozenOrderedSet
@@ -8,6 +9,12 @@ from librarian.core.holds import Aspect
 from librarian.core.sync import Refresh, SyncReport
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
+from tests.recorded import (
+    checkout_of,
+    indexed_librarian,
+    recorded_librarian,
+    with_recorded_index,
+)
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import (
     claim,
@@ -18,13 +25,14 @@ from tests.support import (
     settled,
     symbol,
     symbols,
-    synced,
-    write_index,
 )
 
+BILLING: Final = "billing"
 
-def test_sync_is_incremental(repo: Path) -> None:
-    graph = librarian_at(make_repo(repo))
+
+def test_sync_is_incremental(tmp_path: Path) -> None:
+    graph = indexed_librarian(BILLING, tmp_path / BILLING)
+    repo = graph.checkout.root
     first = graph.refresh()
     assert (first.files.parsed, first.reindexed) == (3, True)
     assert graph.refresh() == Refresh(
@@ -39,27 +47,27 @@ def test_sync_is_incremental(repo: Path) -> None:
     assert graph.graph.symbol(symbol("caller.py::report")) is None
 
 
-def test_touch_without_change_does_not_reparse(repo: Path) -> None:
-    graph = librarian_at(make_repo(repo))
-    _ = graph.refresh()
-    _ = (repo / "caller.py").write_text(CALLER)
+def test_touch_without_change_does_not_reparse(tmp_path: Path) -> None:
+    graph = recorded_librarian(BILLING, tmp_path / BILLING)
+    _ = (graph.checkout.root / "caller.py").write_text(CALLER)
     assert graph.refresh().files.parsed == 0
 
 
-def test_untracked_files_are_included(repo: Path) -> None:
-    _ = make_repo(repo)
-    _ = (repo / "new.py").write_text(
+def test_untracked_files_are_included(tmp_path: Path) -> None:
+    graph = indexed_librarian(BILLING, tmp_path / BILLING)
+    _ = (graph.checkout.root / "new.py").write_text(
         "from billing import total\n\n\ndef fresh():\n    return total([])\n"
     )
     assert symbol("new.py::fresh") in dependents(
-        synced(repo), symbol("billing.py::total")
+        graph, symbol("billing.py::total")
     )
 
 
-def test_new_index_reloads_edges(repo: Path) -> None:
-    graph = synced(make_repo(repo, with_index=False))
+def test_new_index_reloads_edges(tmp_path: Path) -> None:
+    graph = checkout_of(BILLING, tmp_path / BILLING)
+    _ = graph.refresh()
     assert not graph.graph.is_exact(symbol("caller.py::report"))
-    write_index(repo, billing_index())
+    graph = with_recorded_index(graph, BILLING)
     assert graph.refresh().reindexed
     assert graph.graph.is_exact(symbol("caller.py::report"))
 
@@ -78,14 +86,13 @@ def test_reading_the_graph_builds_a_missing_index_in_the_background(
     assert graph.graph.is_exact(symbol("caller.py::report"))
 
 
-def test_reverting_an_edit_restores_exactness(repo: Path) -> None:
-    graph = synced(make_repo(repo))
-    _ = (repo / "caller.py").write_text(
-        CALLER.replace("return t(inv.items)", "return 0")
-    )
+def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
+    graph = recorded_librarian(BILLING, tmp_path / BILLING)
+    caller = graph.checkout.root / "caller.py"
+    _ = caller.write_text(CALLER.replace("return t(inv.items)", "return 0"))
     _ = graph.refresh()
     assert not graph.graph.is_exact(symbol("caller.py::report"))
-    _ = (repo / "caller.py").write_text(CALLER)
+    _ = caller.write_text(CALLER)
     _ = graph.refresh()
     assert graph.graph.is_exact(symbol("caller.py::report"))
     assert symbol("caller.py::report") in dependents(
@@ -93,8 +100,8 @@ def test_reverting_an_edit_restores_exactness(repo: Path) -> None:
     )
 
 
-def test_impact_is_transitive_and_finds_tests(repo: Path) -> None:
-    graph = synced(make_repo(repo))
+def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
+    graph = recorded_librarian(BILLING, tmp_path / BILLING)
     reach = graph.impact(symbols("billing.py::total")).reach
     assert entry(reach, symbol("billing.py::Invoice.amount")) == 1
     assert entry(reach, symbol("billing.py::Invoice.vat")) == 2
@@ -119,8 +126,8 @@ def test_is_test() -> None:
     assert not is_test(symbol("src/contest.py::run"))
 
 
-def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
-    found = synced(make_repo(repo))
+def test_graph_lives_next_to_holds_and_queries_with_sql(tmp_path: Path) -> None:
+    found = recorded_librarian(BILLING, tmp_path / BILLING)
     assert claim(
         found, "b", Aspect.BODY, symbol("billing.py::Invoice.amount")
     ).ok
@@ -132,8 +139,10 @@ def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
     assert rows == [("b", "billing.py::Invoice.amount")]
 
 
-def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
-    found = librarian_at(repo)
+def test_old_graph_schema_is_rebuilt_without_touching_holds(
+    tmp_path: Path,
+) -> None:
+    found = checkout_of(BILLING, tmp_path / BILLING)
     path = found.holds.path
     assert claim(found, "a", Aspect.BODY, symbol("billing.py::total")).ok
     db = sqlite3.connect(path)
@@ -142,7 +151,8 @@ def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
     )
     db.commit()
     db.close()
-    graph = synced(repo)
+    graph = librarian_at(found.checkout.root)
+    _ = graph.refresh()
     assert graph.graph.symbol(symbol("billing.py::total")) is not None
     with connect(path) as db:
         assert schema_version(db) == SCHEMA_VERSION

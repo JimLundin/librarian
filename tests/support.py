@@ -1,11 +1,9 @@
 from dataclasses import dataclass
-from shutil import which
 from time import monotonic, sleep
 from typing import Final, final
 lazy from collections.abc import Callable, Mapping, Sequence
 lazy from pathlib import Path
 
-import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
@@ -60,16 +58,6 @@ class Invoice:
     def vat(self):
         return self.amount() * RATE
 '''
-
-BUILD: Final = (
-    '[build-system]\nrequires = ["uv_build"]\nbuild-backend = "uv_build"\n'
-)
-
-
-def write_file(root: Path, path: str, text: str) -> None:
-    target = root / path
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _ = target.write_text(text)
 
 
 @final
@@ -280,9 +268,5 @@ def tracked_directory(tree: FileTree, text: str) -> Directory:
     assert isinstance(found, Directory)
     return found
 
-
-NEEDS_INDEXER: Final = pytest.mark.skipif(
-    which("npx") is None or which("uv") is None, reason="needs npx and uv"
-)
 
 IMPLICIT_MODULE: Final = "src/pkg/implicit.py"

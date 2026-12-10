@@ -7,74 +7,17 @@ from librarian.core.edges import EdgeKind
 from librarian.core.selection import Exactly, Imports, Under
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
-from tests.support import (
-    BUILD,
-    NEEDS_INDEXER,
-    commit,
-    init,
-    selected_files,
-    stage,
-    symbol,
-    tracked_file,
-    write_file,
-)
+from tests.recorded import recorded_librarian
+from tests.support import selected_files, symbol, tracked_file
 
-ROOT: Final = '[tool.uv.workspace]\nmembers = ["packages/*"]\n'
-ALPHA: Final = f'[project]\nname = "alpha"\nversion = "0.1.0"\nrequires-python = ">=3.12"\n\n{BUILD}'
-BETA: Final = f'[project]\nname = "beta"\nversion = "0.1.0"\nrequires-python = ">=3.12"\ndependencies = ["alpha"]\n\n[tool.uv.sources]\nalpha = {{ workspace = true }}\n\n{BUILD}'
-TOTAL: Final = "def total(n: int) -> int:\n    return n\n"
-REPORT: Final = (
-    "from alpha import total\n\n\ndef report() -> int:\n    return total(1)\n"
-)
-LOCK: Final = """\
-version = 1
-revision = 5
-requires-python = ">=3.12"
-
-[manifest]
-members = ["alpha", "beta"]
-
-[[package]]
-name = "alpha"
-version = "0.1.0"
-source = { editable = "packages/alpha" }
-
-[[package]]
-name = "beta"
-version = "0.1.0"
-source = { editable = "packages/beta" }
-dependencies = [{ name = "alpha" }]
-
-[package.metadata]
-requires-dist = [{ name = "alpha", editable = "packages/alpha" }]
-"""
 ALPHA_INIT: Final = "packages/alpha/src/alpha/__init__.py"
 BETA_INIT: Final = "packages/beta/src/beta/__init__.py"
 
 
-def _workspace(root: Path) -> None:
-    init(root)
-    write_file(root, ".gitignore", ".venv/\n")
-    write_file(root, "pyproject.toml", ROOT)
-    write_file(root, "packages/alpha/pyproject.toml", ALPHA)
-    write_file(root, "packages/beta/pyproject.toml", BETA)
-    write_file(root, ALPHA_INIT, TOTAL)
-    write_file(root, BETA_INIT, REPORT)
-    write_file(root, "uv.lock", LOCK)
-    stage(root)
-    commit(root, "init")
-
-
-@NEEDS_INDEXER
 def test_python_index_links_calls_between_workspace_packages(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path / "workspace"
-    _workspace(root)
-    found = Librarian.at(root, {})
-    assert found is not None
-    _ = found.build_index()
-    _ = found.refresh()
+    found = recorded_librarian("workspace", tmp_path / "workspace")
     calls = found.graph.edges_to(
         symbol(f"{ALPHA_INIT}::total"), (EdgeKind.CALL,)
     )

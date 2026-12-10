@@ -1,0 +1,12 @@
+{
+  "repo": "990a60f2da9ca8801b6c4c14bd41e18e2af0fb22d385bf1d7cefa23d83162b9f",
+  "commands": [
+    "rustup run stable rust-analyzer scip . --output {output}"
+  ],
+  "indexers": [
+    {
+      "name": "rust-analyzer",
+      "version": "1.100.0 (0ef1bc3 2026-11-09)"
+    }
+  ]
+}

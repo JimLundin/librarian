@@ -36,15 +36,8 @@ from librarian.core.symbols import (
     extract,
 )
 from librarian.core.tree import File, InvalidPath, file_tree
-from tests.support import (
-    init,
-    librarian_at,
-    repo_path,
-    stage,
-    symbol,
-    tracked_directory,
-    tracked_file,
-)
+from tests.recorded import recorded_librarian
+from tests.support import repo_path, symbol, tracked_directory, tracked_file
 
 TREE: Final = file_tree(
     FrozenList(
@@ -238,18 +231,7 @@ def _ids(nodes: OrderedSet[File | Symbol]) -> FrozenList[SymbolId]:
 def test_a_refreshed_repo_selects_what_its_functions_call(
     tmp_path: Path,
 ) -> None:
-    root = tmp_path / "repo"
-    root.mkdir()
-    init(root)
-    sources = (
-        ("a.py", "from b import helper\n\n\ndef run():\n    return helper()\n"),
-        ("b.py", "def helper():\n    return 1\n"),
-    )
-    for name, source in sources:
-        _ = (root / name).write_text(source, encoding="utf-8")
-    stage(root)
-    found = librarian_at(root)
-    _ = found.refresh()
+    found = recorded_librarian("calls", tmp_path / "calls")
     session = found.keys()
     assert not isinstance(session, InvalidPath)
     tree = session.tree
