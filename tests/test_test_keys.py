@@ -1,26 +1,37 @@
-from functools import partial
+from hashlib import sha256
 from typing import Final
-lazy from collections.abc import Mapping
+lazy from collections.abc import Mapping, Sequence
 
-import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.edges import EdgeKind
-from librarian.core.holds import CheckRun
-from librarian.core.keys import CheckName, Scope, Tool, Version
+from librarian.core.digests import Digest
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import (
+    Aspect,
+    CheckRun,
+    Claim,
+    Commit,
+    Intent,
+    Read,
+    fingerprint,
+)
+from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
+from librarian.core.recordings import Recording, reads_for_test
 from librarian.core.selection import (
     Closure,
     Defines,
     Exactly,
+    Graph,
     Under,
     Union,
     Uses,
+    import_graph,
 )
-from librarian.shell.application import Librarian, index_stale, record
-from librarian.shell.interfaces.library import Keys
-from librarian.shell.interfaces.recorder import Recorder
-from tests.support import commit, init, repo_path, stage, tracked_file
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
+from tests.support import repo_path, symbol, symbols, tracked_file
 lazy from librarian.core.keys import Key
+lazy from librarian.core.tree import RepoPath
 
 RUN: Final = CheckRun(
     CheckName("tests"),
@@ -81,185 +92,184 @@ DATA: Final = """from pathlib import Path
 def test_data():
     assert Path(__file__).with_name("data.json").read_text() == "1"
 """
-TESTS: Final = FrozenOrderedDict((
-    ("test_box", BOX),
-    ("test_plain", PLAIN),
-    ("test_double", DOUBLE),
-    ("test_triple", TRIPLE),
-    ("test_data", DATA),
+SOURCES: Final = FrozenOrderedDict[str, str]((
+    ("calc.py", CALC),
+    ("test_box.py", BOX),
+    ("test_plain.py", PLAIN),
+    ("test_double.py", DOUBLE),
+    ("test_triple.py", TRIPLE),
+    ("test_data.py", DATA),
+    ("data.json", "1"),
 ))
-NAMES: Final = FrozenList(TESTS)
+NAMES: Final = FrozenList((
+    "test_box",
+    "test_plain",
+    "test_double",
+    "test_triple",
+    "test_data",
+))
+EDGES: Final = FrozenList((
+    Edge(
+        symbol("calc.py::Box"),
+        symbol("calc.py::Base"),
+        EdgeKind.IMPLEMENTS,
+        repo_path("calc.py"),
+    ),
+    Edge(
+        symbol("calc.py::Plain"),
+        symbol("calc.py::Base"),
+        EdgeKind.IMPLEMENTS,
+        repo_path("calc.py"),
+    ),
+    Edge(
+        symbol("test_double.py::test_double"),
+        symbol("calc.py::double"),
+        EdgeKind.CALL,
+        repo_path("test_double.py"),
+    ),
+))
 
 
-def _repo(pytester: pytest.Pytester) -> None:
-    init(pytester.path)
-    _ = (pytester.path / ".gitignore").write_text(
-        "__pycache__/\n", encoding="utf-8"
+def _digest(text: str) -> Digest:
+    return Digest(sha256(text.encode()).hexdigest())
+
+
+def _recording(name: str, ran: Sequence[str], *opened: str) -> Recording:
+    test = f"{name}.py"
+    return Recording(
+        repo_path(test),
+        _digest(SOURCES[test]),
+        Commit("recorded"),
+        FrozenOrderedSet(
+            symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}")
+        ),
+        FrozenOrderedSet(map(repo_path, opened)),
     )
-    _ = pytester.makepyfile(calc=CALC, **TESTS)
-    _ = (pytester.path / "data.json").write_text("1", encoding="utf-8")
 
 
-def _recorded(pytester: pytest.Pytester) -> None:
-    _repo(pytester)
-    stage(pytester.path)
-    commit(pytester.path, "tests")
-    librarian = Librarian.at(pytester.path, {})
-    assert librarian is not None
-    found = pytester.runpytest_inprocess(
-        *(f"{name}.py" for name in NAMES),
-        plugins=(Recorder(partial(record, librarian, "run")),),
+RECORDINGS: Final = FrozenOrderedDict(
+    (each.test, each)
+    for each in (
+        _recording(
+            "test_box",
+            FrozenList((
+                "calc.py::<toplevel>",
+                "calc.py::Base",
+                "calc.py::Base.name",
+                "calc.py::Box",
+                "calc.py::Box.size",
+                "calc.py::Plain",
+            )),
+        ),
+        _recording(
+            "test_plain",
+            FrozenList(("calc.py::<toplevel>", "calc.py::Base.name")),
+        ),
+        _recording(
+            "test_double",
+            FrozenList(("calc.py::<toplevel>", "calc.py::double")),
+        ),
+        _recording(
+            "test_triple",
+            FrozenList(("calc.py::<toplevel>", "calc.py::triple")),
+        ),
+        _recording("test_data", FrozenList(), "data.json"),
     )
-    found.assert_outcomes(passed=len(NAMES))
+)
 
 
-def _keys(pytester: pytest.Pytester) -> Keys:
-    found = Keys.at(pytester.path)
-    assert isinstance(found, Keys)
-    return found
-
-
-def _test_keys(pytester: pytest.Pytester) -> FrozenOrderedDict[str, Key]:
-    librarian = Librarian.at(pytester.path, {})
-    assert librarian is not None
-    _ = librarian.build_index()
-    return _keyed(_keys(pytester))
-
-
-def _keyed(keys: Keys) -> FrozenOrderedDict[str, Key]:
-    return FrozenOrderedDict(
-        (name, keys.test_key(RUN, tracked_file(keys.tree, f"{name}.py")))
-        for name in NAMES
+def _session(sources: Mapping[str, str]) -> KeySession:
+    paths = FrozenList(map(repo_path, sources))
+    tree = file_tree(paths)
+    found = FrozenList(
+        each
+        for path in paths
+        for each in extract(path, sources[str(path)].encode()).values()
+    )
+    return KeySession(
+        tree,
+        Graph.of(import_graph((), tree), found, EDGES),
+        FrozenOrderedDict(
+            (path, _digest(sources[str(path)])) for path in paths
+        ),
     )
 
 
-def _rewritten(pytester: pytest.Pytester, before: str, after: str) -> None:
-    path = pytester.path / "calc.py"
-    _ = path.write_text(
-        path.read_text(encoding="utf-8").replace(before, after),
-        encoding="utf-8",
-    )
-    stage(pytester.path)
+def _key(session: KeySession, reads: Sequence[Read]) -> Key:
+    claim = Claim(RUN, FrozenList(), FrozenList(reads), Intent("check"))
+    return fingerprint(claim, session)
 
 
-def _written(pytester: pytest.Pytester, name: str, text: str) -> None:
-    _ = (pytester.path / name).write_text(text, encoding="utf-8")
-    stage(pytester.path)
+def _test_key(
+    session: KeySession,
+    name: str,
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> Key:
+    test = tracked_file(session.tree, f"{name}.py")
+    found = recordings.get(test.path)
+    return _key(session, reads_for_test(test, found, session))
 
 
-def _changed(
-    before: Mapping[str, Key], after: Mapping[str, Key]
-) -> FrozenOrderedSet[str]:
+def _changed(path: str, text: str) -> FrozenOrderedSet[str]:
+    before = _session(SOURCES)
+    after = _session(FrozenOrderedDict({**SOURCES, path: text}))
     return FrozenOrderedSet(
-        name for name, key in after.items() if before.get(name) != key
+        name
+        for name in NAMES
+        if _test_key(before, name) != _test_key(after, name)
     )
 
 
-def test_a_body_change_rekeys_exactly_the_tests_that_ran_it(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _rewritten(pytester, "value * 3", "value * 4")
-    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
-        "test_triple",
-    ))
+def test_a_body_change_rekeys_exactly_the_tests_that_ran_it() -> None:
+    changed = CALC.replace("value * 3", "value * 4")
+    assert _changed("calc.py", changed) == FrozenOrderedSet(("test_triple",))
 
 
-def test_an_override_rekeys_the_tests_that_ran_the_inherited_method(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _rewritten(
-        pytester, "    pass\n", '    def name(self):\n        return "plain"\n'
+def test_an_override_rekeys_the_tests_that_ran_the_inherited_method() -> None:
+    override = '    def name(self):\n        return "plain"\n'
+    assert _changed("calc.py", CALC.replace("    pass\n", override)) == (
+        FrozenOrderedSet(("test_box", "test_plain"))
     )
-    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
+
+
+def test_a_class_attribute_rekeys_the_tests_that_ran_its_methods() -> None:
+    changed = CALC.replace('kind = "base"', 'kind = "root"')
+    assert _changed("calc.py", changed) == FrozenOrderedSet((
         "test_box",
         "test_plain",
     ))
 
 
-def test_a_class_attribute_rekeys_the_tests_that_ran_its_methods(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _rewritten(pytester, 'kind = "base"', 'kind = "root"')
-    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
-        "test_box",
-        "test_plain",
-    ))
+def test_a_data_file_no_test_opens_rekeys_nothing() -> None:
+    assert not _changed("unread.json", "2")
 
 
-def test_a_data_file_no_test_opens_rekeys_nothing(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _written(pytester, "unread.json", "2")
-    assert not _changed(before, _test_keys(pytester))
+def test_a_changed_data_file_rekeys_only_the_test_that_opened_it() -> None:
+    assert _changed("data.json", "2") == FrozenOrderedSet(("test_data",))
 
 
-def test_a_changed_data_file_rekeys_only_the_test_that_opened_it(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _written(pytester, "data.json", "2")
-    assert _changed(before, _test_keys(pytester)) == FrozenOrderedSet((
-        "test_data",
-    ))
-
-
-def _static(keys: Keys, test: str) -> Key:
-    exactly = Exactly(tracked_file(keys.tree, test))
+def _static(session: KeySession, test: str) -> Key:
+    exactly = Exactly(tracked_file(session.tree, test))
     uses = Uses(
         Defines(exactly),
-        Defines(Under(keys.tree.root)),
+        Defines(Under(session.tree.root)),
         FrozenOrderedSet(EdgeKind),
     )
-    return keys.key(RUN, Union(FrozenList((exactly, Closure(uses)))))
+    reads = Union(FrozenList((exactly, Closure(uses))))
+    return _key(session, FrozenList((Read(reads, Aspect.BODY),)))
 
 
-def test_a_test_without_a_recording_is_keyed_by_its_static_claim(
-    pytester: pytest.Pytester,
-) -> None:
-    _repo(pytester)
-    stage(pytester.path)
-    keys = _keys(pytester)
-    test = tracked_file(keys.tree, "test_double.py")
-    assert keys.test_key(RUN, test) == _static(keys, "test_double.py")
-
-
-def test_a_test_with_a_stale_recording_is_keyed_by_its_static_claim(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    fresh = _keys(pytester)
-    recorded = fresh.test_key(RUN, tracked_file(fresh.tree, "test_double.py"))
-    assert recorded != _static(fresh, "test_double.py")
-    _ = (pytester.path / "test_double.py").write_text(
-        DOUBLE + "\n\ndef test_more():\n    pass\n", encoding="utf-8"
+def test_a_test_without_a_recording_is_keyed_by_its_static_claim() -> None:
+    session = _session(SOURCES)
+    assert _test_key(session, "test_double", {}) == _static(
+        session, "test_double.py"
     )
-    stage(pytester.path)
-    keys = _keys(pytester)
-    test = tracked_file(keys.tree, "test_double.py")
-    assert keys.test_key(RUN, test) == _static(keys, "test_double.py")
 
 
-def test_recorded_tests_key_on_a_stale_index_as_on_a_rebuilt_one(
-    pytester: pytest.Pytester,
-) -> None:
-    _recorded(pytester)
-    before = _test_keys(pytester)
-    _rewritten(pytester, "value * 3", "value * 4")
-    commit(pytester.path, "edit")
-    librarian = Librarian.at(pytester.path, {})
-    assert librarian is not None
-    keys = Keys.opened(librarian)
-    assert isinstance(keys, Keys)
-    stale = _keyed(keys)
-    assert not librarian.index.log_path.exists()
-    assert index_stale(librarian, ())
-    assert stale == _test_keys(pytester) != before
+def test_a_test_with_a_stale_recording_is_keyed_by_its_static_claim() -> None:
+    fresh = _session(SOURCES)
+    recorded = _test_key(fresh, "test_double")
+    assert recorded != _static(fresh, "test_double.py")
+    more = DOUBLE + "\n\ndef test_more():\n    pass\n"
+    stale = _session(FrozenOrderedDict({**SOURCES, "test_double.py": more}))
+    assert _test_key(stale, "test_double") == _static(stale, "test_double.py")

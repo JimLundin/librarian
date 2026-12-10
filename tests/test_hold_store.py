@@ -1,87 +1,132 @@
 from dataclasses import replace
+from functools import partial
 from sqlite3 import connect
 from typing import Final
+lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-import pytest
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.holds import AgentName, Aspect
+from librarian.core.claims import (
+    ClaimResult,
+    Edit,
+    Terms,
+    dropped,
+    plan_claim,
+    released,
+    resolve,
+    touching,
+)
+from librarian.core.digests import Digest
+from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.keys import KeySession
+from librarian.core.selection import Graph, import_graph
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
-from tests.support import FakeClock, claim, librarian_at, read, symbol
-lazy from librarian.shell.application import Librarian
+from tests.support import BILLING, FakeClock, repo_path, symbol
+lazy from librarian.core.claims import Held
+lazy from librarian.core.symbols import SymbolId
 
 TOTAL: Final = symbol("billing.py::total")
 VAT: Final = symbol("billing.py::Invoice.vat")
 INVOICE: Final = symbol("billing.py::Invoice")
 A: Final = AgentName("a")
+BILLING_PY: Final = repo_path("billing.py")
 
 
-@pytest.fixture
-def clocked(repo: Path, clock: FakeClock) -> Librarian:
-    found = librarian_at(repo)
-    return replace(
-        found, holds=HoldStore(found.holds.path, ttl=600, clock=clock)
+def _session() -> KeySession:
+    tree = file_tree(FrozenList((BILLING_PY,)))
+    found = FrozenList(extract(BILLING_PY, BILLING.encode()).values())
+    return KeySession(
+        tree,
+        Graph.of(import_graph((), tree), found, ()),
+        FrozenOrderedDict(((BILLING_PY, Digest("billing")),)),
     )
 
 
-def _later(found: Librarian, clock: FakeClock, seconds: float) -> Librarian:
-    return replace(
-        found, holds=replace(found.holds, clock=FakeClock(clock.now + seconds))
-    )
+SESSION: Final = _session()
 
 
-def test_a_claim_is_all_or_nothing(clocked: Librarian) -> None:
-    assert claim(clocked, "a", Aspect.BODY, TOTAL).ok
-    result = claim(clocked, "b", Aspect.BODY, VAT, TOTAL)
+def _claim(
+    store: HoldStore,
+    agent: str,
+    aspect: Aspect,
+    *symbol_ids: SymbolId,
+    reads: Sequence[SymbolId] = (),
+) -> ClaimResult:
+    targets = resolve(FrozenList(symbol_ids), SESSION.graph)
+    widening = resolve(FrozenList(reads), SESSION.graph)
+    assert isinstance(targets, FrozenOrderedDict)
+    assert isinstance(widening, FrozenOrderedDict)
+    edits = FrozenList(Edit(target, aspect) for target in targets.values())
+    terms = Terms(edits, FrozenList(widening.values()), Intent(""))
+    name = AgentName(agent)
+    return store.claim(name, partial(plan_claim, name, terms, SESSION), None)
+
+
+def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
+    return touching(symbol_id, store.active(), SESSION)
+
+
+def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
+    return replace(store, clock=FakeClock(clock.now + seconds))
+
+
+def test_a_claim_is_all_or_nothing(store: HoldStore) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    result = _claim(store, "b", Aspect.BODY, VAT, TOTAL)
     assert not result.ok
     assert not result.granted
-    assert [held.agent for held in clocked.who_owns(VAT)] == []
+    assert not _owners(store, VAT)
 
 
-def test_a_signature_hold_covers_a_body_write(clocked: Librarian) -> None:
-    assert claim(clocked, "a", Aspect.SIGNATURE, TOTAL).ok
-    covered = claim(clocked, "a", Aspect.BODY, TOTAL)
+def test_a_signature_hold_covers_a_body_write(store: HoldStore) -> None:
+    assert _claim(store, "a", Aspect.SIGNATURE, TOTAL).ok
+    covered = _claim(store, "a", Aspect.BODY, TOTAL)
     assert covered.ok
     assert not covered.granted
-    assert claim(clocked, "a", Aspect.SIGNATURE, VAT).granted
+    assert _claim(store, "a", Aspect.SIGNATURE, VAT).granted
 
 
-def test_holds_expire_and_renew(clocked: Librarian, clock: FakeClock) -> None:
-    assert claim(clocked, "a", Aspect.BODY, TOTAL).ok
-    assert _later(clocked, clock, 500).renew(A) == 1
-    assert _later(clocked, clock, 1000).who_owns(TOTAL)
-    later = _later(clocked, clock, 1700)
-    assert not later.who_owns(TOTAL)
-    assert claim(later, "b", Aspect.BODY, TOTAL).ok
+def test_holds_expire_and_renew(store: HoldStore, clock: FakeClock) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert _later(store, clock, 500).renew(A) == 1
+    assert _owners(_later(store, clock, 1000), TOTAL)
+    later = _later(store, clock, 1700)
+    assert not _owners(later, TOTAL)
+    assert _claim(later, "b", Aspect.BODY, TOTAL).ok
 
 
 def test_an_expired_hold_is_gone_once_seen_late(
-    clocked: Librarian, clock: FakeClock
+    store: HoldStore, clock: FakeClock
 ) -> None:
-    assert claim(clocked, "a", Aspect.BODY, TOTAL).ok
-    assert not _later(clocked, clock, 700).held(A)
-    assert not clocked.held(A)
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert not _later(store, clock, 700).holds_for(A)
+    assert not store.holds_for(A)
 
 
-def test_the_cap_admits_exactly_its_count(clocked: Librarian) -> None:
-    capped = replace(clocked, holds=replace(clocked.holds, max_per_agent=2))
-    assert claim(capped, "a", Aspect.BODY, TOTAL).ok
-    refused = claim(capped, "a", Aspect.BODY, VAT, INVOICE)
+def test_the_cap_admits_exactly_its_count(store: HoldStore) -> None:
+    capped = replace(store, max_per_agent=2)
+    assert _claim(capped, "a", Aspect.BODY, TOTAL).ok
+    refused = _claim(capped, "a", Aspect.BODY, VAT, INVOICE)
     assert refused.error == "hold cap reached: 1 held + 2 asked > 2"
-    assert claim(capped, "a", Aspect.BODY, VAT).ok
+    assert _claim(capped, "a", Aspect.BODY, VAT).ok
 
 
 def test_release_drops_the_named_symbols_then_the_rest(
-    clocked: Librarian,
+    store: HoldStore,
 ) -> None:
-    assert claim(clocked, "a", Aspect.BODY, TOTAL, VAT).ok
-    assert read(clocked, "a", INVOICE).ok
-    assert clocked.release(A, (TOTAL,)) == 1
+    assert _claim(store, "a", Aspect.BODY, TOTAL, VAT).ok
+    assert _claim(store, "a", Aspect.BODY, reads=(INVOICE,)).ok
+    named = partial(released, FrozenOrderedSet((TOTAL,)), SESSION)
+    assert store.release(A, named) == 1
     assert [
-        [edit.aspect for edit in held.terms.edits] for held in clocked.held(A)
+        [edit.aspect for edit in held.terms.edits]
+        for held in store.holds_for(A)
     ] == [[Aspect.BODY], []]
-    assert clocked.release(A) == len((VAT, INVOICE))
-    assert not clocked.held(A)
+    assert store.release(A, dropped) == len((VAT, INVOICE))
+    assert not store.holds_for(A)
 
 
 def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:

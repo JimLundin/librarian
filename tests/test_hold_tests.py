@@ -1,14 +1,19 @@
-from functools import partial
+from hashlib import sha256
 from typing import Final
 
-import pytest
-from ordered.types import FrozenList
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.holds import Aspect
-from librarian.shell.application import Librarian, record
-from librarian.shell.interfaces.mcp import Tools, WriteItem
-from librarian.shell.interfaces.recorder import Recorder
-from tests.support import commit, init, stage
+from librarian.core.affects import RecordedTest, granted_writes, hold_tests
+from librarian.core.claims import Edit, Held, Terms
+from librarian.core.digests import Digest
+from librarian.core.edges import Edge, EdgeKind
+from librarian.core.holds import AgentName, Aspect, HoldId, Intent
+from librarian.core.keys import Key, KeySession
+from librarian.core.selection import Graph, import_graph
+from librarian.core.symbols import extract
+from librarian.core.tree import file_tree
+from tests.support import repo_path, symbol
+lazy from librarian.core.symbols import SymbolId
 
 CALC: Final = """def double(value):
     return value * 2
@@ -43,51 +48,86 @@ STATIC: Final = """from calc import triple
 def test_static():
     assert triple(2) == 6
 """
+SOURCES: Final = FrozenOrderedDict[str, str]((
+    ("calc.py", CALC),
+    ("test_double.py", DOUBLE),
+    ("test_triple.py", TRIPLE),
+    ("test_static.py", STATIC),
+))
+CALLS: Final = FrozenList((
+    ("test_double.py::test_double", "calc.py::double"),
+    ("test_double.py::never_run", "calc.py::triple"),
+    ("test_triple.py::test_triple", "calc.py::triple"),
+    ("test_static.py::test_static", "calc.py::triple"),
+))
 
 
-def _librarian(pytester: pytest.Pytester) -> Librarian:
-    librarian = Librarian.at(pytester.path, {})
-    assert librarian is not None
-    return librarian
+def _digest(text: str) -> Digest:
+    return Digest(sha256(text.encode()).hexdigest())
 
 
-def _tools(pytester: pytest.Pytester) -> Tools:
-    init(pytester.path)
-    _ = (pytester.path / ".gitignore").write_text(
-        "__pycache__/\n", encoding="utf-8"
+def _session() -> KeySession:
+    paths = FrozenList(map(repo_path, SOURCES))
+    tree = file_tree(paths)
+    found = FrozenList(
+        each
+        for path in paths
+        for each in extract(path, SOURCES[str(path)].encode()).values()
     )
-    _ = pytester.makepyfile(calc=CALC, test_double=DOUBLE, test_triple=TRIPLE)
-    stage(pytester.path)
-    commit(pytester.path, "tests")
-    found = pytester.runpytest_inprocess(
-        "test_double.py",
-        "test_triple.py",
-        plugins=(Recorder(partial(record, _librarian(pytester), "run")),),
+    edges = FrozenList(
+        Edge(symbol(src), symbol(dst), EdgeKind.CALL, symbol(src).path)
+        for src, dst in CALLS
     )
-    found.assert_outcomes(passed=2)
-    _ = pytester.makepyfile(test_static=STATIC)
-    stage(pytester.path)
-    return Tools(_librarian(pytester), "a")
+    return KeySession(
+        tree,
+        Graph.of(import_graph((), tree), found, edges),
+        FrozenOrderedDict(
+            (path, _digest(SOURCES[str(path)])) for path in paths
+        ),
+    )
 
 
-def _body(symbol: str) -> FrozenList[WriteItem]:
-    return FrozenList((WriteItem(symbol, Aspect.BODY),))
+def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
+    return RecordedTest(
+        repo_path(test), _digest(SOURCES[test]), FrozenList(ran)
+    )
 
 
-def test_a_body_hold_names_the_tests_that_ran_it_and_static_ones_that_reach_it(
-    pytester: pytest.Pytester,
-) -> None:
-    claimed = _tools(pytester).claim(_body("calc.py::triple"))
-    assert claimed.get("ok")
-    assert claimed.get("tests") == FrozenList((
-        "test_static.py",
-        "test_triple.py",
+def _named(written: SymbolId, *recorded: RecordedTest) -> FrozenList[str]:
+    found = hold_tests(
+        FrozenOrderedSet((written,)), FrozenList(recorded), _session()
+    )
+    return FrozenList(map(str, found))
+
+
+def test_a_body_hold_writes_its_symbol() -> None:
+    session = _session()
+    triple = next(
+        each
+        for each in session.graph.symbols
+        if each.id == symbol("calc.py::triple")
+    )
+    terms = Terms(
+        FrozenList((Edit(triple, Aspect.BODY),)), FrozenList(), Intent("")
+    )
+    held = Held(HoldId(1), AgentName("a"), terms, Key("key"), None, 0.0)
+    assert granted_writes(FrozenList((held,)), session) == FrozenOrderedSet((
+        triple.id,
     ))
 
 
-def test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test(
-    pytester: pytest.Pytester,
-) -> None:
-    claimed = _tools(pytester).claim(_body("calc.py::unused"))
-    assert claimed.get("ok")
-    assert claimed.get("tests") == FrozenList()
+def test_a_hold_names_the_tests_that_ran_it_and_static_ones_that_reach_it() -> (
+    None
+):
+    triple = symbol("calc.py::triple")
+    assert _named(
+        triple, _recorded("test_double.py"), _recorded("test_triple.py", triple)
+    ) == FrozenList(("test_static.py", "test_triple.py"))
+
+
+def test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test() -> None:
+    assert not _named(
+        symbol("calc.py::unused"),
+        _recorded("test_double.py"),
+        _recorded("test_triple.py"),
+    )
