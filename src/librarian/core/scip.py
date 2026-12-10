@@ -677,6 +677,10 @@ UNDECLARED: Final = Resolved(FrozenList(), FrozenList())
 class Types:
     declared: FrozenOrderedDict[str, Resolved]
     aliases: FrozenOrderedDict[str, Resolved]
+    returns: FrozenOrderedDict[str, Resolved]
+
+    def standing_for(self, key: str) -> Resolved:
+        return self.aliases.get(key, self.returns.get(key, UNDECLARED))
 
     def expanded(self, keys: Sequence[str]) -> FrozenOrderedSet[str]:
         order: list[str] = []
@@ -686,8 +690,7 @@ class Types:
             if current in order:
                 continue
             order.append(current)
-            alias = self.aliases.get(current)
-            stack.extend(reversed(alias.members) if alias is not None else ())
+            stack.extend(reversed(self.standing_for(current).members))
         return FrozenOrderedSet(order)
 
     def members(
@@ -714,8 +717,7 @@ class Types:
                 (
                     element
                     for key in self.expanded(declared.members)
-                    if (alias := self.aliases.get(key)) is not None
-                    for element in alias.elements
+                    for element in self.standing_for(key).elements
                 ),
             )
         )
@@ -744,7 +746,16 @@ def resolved(
     declared: DeclaredType, names: Names, classes: Classes
 ) -> Resolved:
     return Resolved(
-        _type_keys(declared.members, names, classes),
+        FrozenList(
+            chain(
+                _type_keys(declared.members, names, classes),
+                (
+                    symbol
+                    for call in declared.calls
+                    if (symbol := names.symbol_at(call))
+                ),
+            )
+        ),
         FrozenList(
             key
             for elements in declared.elements
@@ -771,6 +782,12 @@ def declared_types(
             for alias in each.aliases
             if (key := type_key(alias.alias, names, classes)) is not None
         ),
+        FrozenOrderedDict(
+            (symbol, resolved(returned.declared, names, classes))
+            for each, names in dispatches
+            for returned in each.returns
+            if (symbol := names.defined.get(returned.name)) is not None
+        ),
     )
     iterated = FrozenOrderedDict(
         (
@@ -787,6 +804,7 @@ def declared_types(
     return Types(
         FrozenOrderedDict(chain(found.declared.items(), iterated.items())),
         found.aliases,
+        found.returns,
     )
 
 

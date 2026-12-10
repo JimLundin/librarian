@@ -281,7 +281,7 @@ IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
 IMPLICIT_SOURCE: Final = """\
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Annotated, Optional, Union
+from typing import Annotated, Final, Optional, Union
 
 
 class Plain:
@@ -331,12 +331,60 @@ def inherited() -> Child:
     return Child(3)
 
 
-def fmt_repr(found: Plain) -> str:
+def show() -> str:
+    found = build()
+    return str(found)
+
+
+def rep() -> str:
+    found = build()
+    return repr(found)
+
+
+def fmt() -> str:
+    found = build()
+    return f"{found}"
+
+
+def fmt_repr() -> str:
+    found = build()
     return f"{found!r}"
 
 
-def fallback(found: Shown) -> str:
+def fallback() -> str:
+    found = Shown()
     return str(found)
+
+
+def echo[T](value: T) -> T:
+    return value
+
+
+def opaque_value() -> str:
+    found = echo(Plain(7))
+    return str(found)
+
+
+TYPED: Plain = build()
+QUALIFIED: Final[Plain] = build()
+RETURNED: Final = build()
+CONSTRUCTED: Final = Shown()
+
+
+def typed_constant() -> str:
+    return str(TYPED) + repr(TYPED)
+
+
+def qualified_constant() -> str:
+    return f"{QUALIFIED}" + repr(QUALIFIED)
+
+
+def returned_constant() -> str:
+    return str(RETURNED) + f"{RETURNED!r}"
+
+
+def constructed_constant() -> str:
+    return f"{CONSTRUCTED}"
 
 
 def either_str(found: Plain | Shown) -> str:
@@ -471,7 +519,7 @@ COMMANDS = Adapter[Command](Command)
 
 
 def run_command() -> int:
-    command = COMMANDS.validate(Hook())
+    command: Command = COMMANDS.validate(Hook())
     return command.run()
 
 

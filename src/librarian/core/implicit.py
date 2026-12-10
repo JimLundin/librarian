@@ -66,7 +66,8 @@ CLASS_BOUND_METHODS: Final = FrozenOrderedSet((
     "__class_getitem__",
 ))
 UNION_FORMS: Final = FrozenOrderedSet(("Optional", "Union"))
-ANNOTATED: Final = "Annotated"
+QUALIFIED_FORMS: Final = FrozenOrderedSet(("Annotated", "Final"))
+BARE_QUALIFIER: Final = "Final"
 UNION_OPERATOR: Final = "|"
 GENERIC_FORMS: Final = FrozenOrderedSet(("generic_type", "subscript"))
 ITERATIONS: Final = FrozenOrderedSet(("for_in_clause", "for_statement"))
@@ -128,6 +129,7 @@ class Elements:
 class DeclaredType:
     members: Listed[TypeRef]
     elements: Listed[Elements]
+    calls: Listed[Span]
 
 
 @final
@@ -162,6 +164,7 @@ class Access:
 @dataclass(frozen=True, slots=True)
 class Dispatch:
     declared: Listed[Declared]
+    returns: Listed[Declared]
     aliases: Listed[TypeAlias]
     iterations: Listed[Iteration]
     accesses: Listed[Access]
@@ -299,7 +302,7 @@ def _type_ref(node: Node | None) -> TypeRef | None:
             return None
 
 
-NO_TYPE: Final = DeclaredType(FrozenList(), FrozenList())
+NO_TYPE: Final = DeclaredType(FrozenList(), FrozenList(), FrozenList())
 
 
 def _joined(types: Iterable[DeclaredType]) -> DeclaredType:
@@ -307,6 +310,7 @@ def _joined(types: Iterable[DeclaredType]) -> DeclaredType:
     return DeclaredType(
         FrozenList(member for each in found for member in each.members),
         FrozenList(elements for each in found for elements in each.elements),
+        FrozenList(call for each in found for call in each.calls),
     )
 
 
@@ -330,11 +334,13 @@ def _generic_type(node: Node) -> DeclaredType:
     match _type_ref(form), arguments:
         case TypeRef(text=name), _ if name in UNION_FORMS:
             return _joined(_declared_type(argument) for argument in arguments)
-        case TypeRef(text=name), [first, *_] if name == ANNOTATED:
+        case TypeRef(text=name), [first, *_] if name in QUALIFIED_FORMS:
             return _declared_type(first)
         case TypeRef() as found, [first, *_]:
             element = Elements(found, _declared_type(first).members)
-            return DeclaredType(FrozenList(), FrozenList((element,)))
+            return DeclaredType(
+                FrozenList(), FrozenList((element,)), FrozenList()
+            )
         case _:
             return NO_TYPE
 
@@ -363,7 +369,9 @@ def _declared_type(node: Node | None) -> DeclaredType:
             found = _type_ref(node)
             if found is None:
                 return NO_TYPE
-            return DeclaredType(FrozenList((found,)), FrozenList())
+            return DeclaredType(
+                FrozenList((found,)), FrozenList(), FrozenList()
+            )
 
 
 def _parameter_name(parameter: Node) -> Span | None:
@@ -425,14 +433,18 @@ def _bound(function: Node) -> Declared | None:
         ):
             found = TypeRef(span_of(owner), text(owner))
             return Declared(
-                span_of(first), DeclaredType(FrozenList((found,)), FrozenList())
+                span_of(first),
+                DeclaredType(FrozenList((found,)), FrozenList(), FrozenList()),
             )
         case _:
             return None
 
 
 def _declared_at(name: Span | None, annotation: Node | None) -> Declared | None:
-    declared = _declared_type(annotation)
+    return _typed(name, _declared_type(annotation))
+
+
+def _typed(name: Span | None, declared: DeclaredType) -> Declared | None:
     if name is None or declared == NO_TYPE:
         return None
     return Declared(name, declared)
@@ -447,6 +459,49 @@ def _property(function: Node) -> Declared | None:
     )
 
 
+def _result(value: Node | None) -> DeclaredType:
+    match value:
+        case Node(type="call"):
+            name = callee(value, PYTHON)
+            if name is None:
+                return NO_TYPE
+            return DeclaredType(
+                FrozenList(), FrozenList(), FrozenList((span_of(name),))
+            )
+        case _:
+            return NO_TYPE
+
+
+def _declares_no_type(annotation: Node | None) -> bool:
+    match annotation:
+        case None:
+            return True
+        case Node(named_children=[only]):
+            found = _type_ref(only)
+            return found is not None and found.text == BARE_QUALIFIER
+        case _:
+            return False
+
+
+def _assigned(assignment: Node) -> Declared | None:
+    annotation = assignment.child_by_field_name("type")
+    return _typed(
+        _name(assignment.child_by_field_name("left")),
+        _result(assignment.child_by_field_name("right"))
+        if _declares_no_type(annotation)
+        else _declared_type(annotation),
+    )
+
+
+def _returned(node: Node) -> Declared | None:
+    if node.type != "function_definition":
+        return None
+    return _declared_at(
+        _name(node.child_by_field_name("name")),
+        node.child_by_field_name("return_type"),
+    )
+
+
 def _declared(node: Node) -> FrozenList[Declared | None]:
     match node.type:
         case "function_definition":
@@ -458,12 +513,7 @@ def _declared(node: Node) -> FrozenList[Declared | None]:
                 ),
             ))
         case "assignment":
-            return FrozenList((
-                _declared_at(
-                    _name(node.child_by_field_name("left")),
-                    node.child_by_field_name("type"),
-                ),
-            ))
+            return FrozenList((_assigned(node),))
         case _:
             return FrozenList()
 
@@ -508,7 +558,7 @@ def _access(node: Node) -> Access | None:
 
 
 NO_DISPATCH: Final = Dispatch(
-    FrozenList(), FrozenList(), FrozenList(), FrozenList()
+    FrozenList(), FrozenList(), FrozenList(), FrozenList(), FrozenList()
 )
 
 
@@ -522,6 +572,9 @@ def dispatch(path: RepoPath, source: bytes) -> Dispatch:
             for node in nodes
             for found in _declared(node)
             if found is not None
+        ),
+        FrozenList(
+            found for node in nodes if (found := _returned(node)) is not None
         ),
         FrozenList(
             found for node in nodes if (found := _alias(node)) is not None

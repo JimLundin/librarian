@@ -153,7 +153,9 @@ CLASSES: Final = Classes(
     }),
     FrozenOrderedDict({CHILD: FrozenOrderedSet((BASE,))}),
 )
-NO_TYPES: Final = Types(FrozenOrderedDict(), FrozenOrderedDict())
+NO_TYPES: Final = Types(
+    FrozenOrderedDict(), FrozenOrderedDict(), FrozenOrderedDict()
+)
 
 
 def resolved(*members: str) -> Resolved:
@@ -162,7 +164,9 @@ def resolved(*members: str) -> Resolved:
 
 def declared_as(*members: str) -> Types:
     return Types(
-        FrozenOrderedDict({"local 0": resolved(*members)}), FrozenOrderedDict()
+        FrozenOrderedDict({"local 0": resolved(*members)}),
+        FrozenOrderedDict(),
+        FrozenOrderedDict(),
     )
 
 
@@ -235,8 +239,20 @@ def dispatch_of(source: bytes) -> Dispatch:
     return dispatch(repo_path("a.py"), source)
 
 
+def naming(*members: TypeRef) -> DeclaredType:
+    return DeclaredType(FrozenList(members), FrozenList(), FrozenList())
+
+
+def holding(*elements: Elements) -> DeclaredType:
+    return DeclaredType(FrozenList(), FrozenList(elements), FrozenList())
+
+
+def returned_by(*calls: Span) -> DeclaredType:
+    return DeclaredType(FrozenList(), FrozenList(), FrozenList(calls))
+
+
 def declared_at(name: Span, *members: TypeRef) -> Declared:
-    return Declared(name, DeclaredType(FrozenList(members), FrozenList()))
+    return Declared(name, naming(*members))
 
 
 def shown(declared: DeclaredType) -> str:
@@ -309,16 +325,34 @@ def test_an_annotated_assignment_declares_its_annotation() -> None:
         declared_at(span(4, 2, 3), TypeRef(span(4, 5, 6), "F")),
         Declared(
             span(5, 0, 1),
-            DeclaredType(
-                FrozenList(),
-                FrozenList((
-                    Elements(
-                        TypeRef(span(5, 3, 7), "list"),
-                        FrozenList((TypeRef(span(5, 8, 9), "G"),)),
-                    ),
-                )),
+            holding(
+                Elements(
+                    TypeRef(span(5, 3, 7), "list"),
+                    FrozenList((TypeRef(span(5, 8, 9), "G"),)),
+                )
             ),
         ),
+    ))
+
+
+def test_an_unannotated_assignment_declares_the_call_it_assigns() -> None:
+    source = (
+        b"a = f()\nb: Final = m.g(1)\nc: Final[C] = f()\nd: D = f()\n"
+        b"e = h\ng: Final = 1\nk = f().x\n"
+    )
+    assert dispatch_of(source).declared == FrozenList((
+        Declared(span(1, 0, 1), returned_by(span(1, 4, 5))),
+        Declared(span(2, 0, 1), returned_by(span(2, 13, 14))),
+        declared_at(span(3, 0, 1), TypeRef(span(3, 9, 10), "C")),
+        declared_at(span(4, 0, 1), TypeRef(span(4, 3, 4), "D")),
+    ))
+
+
+def test_a_function_declares_its_return_annotation() -> None:
+    source = b"def f() -> C: pass\ndef g(): pass\ndef h() -> A | None: pass\n"
+    assert dispatch_of(source).returns == FrozenList((
+        declared_at(span(1, 4, 5), TypeRef(span(1, 11, 12), "C")),
+        declared_at(span(3, 4, 5), TypeRef(span(3, 11, 12), "A")),
     ))
 
 
@@ -457,6 +491,7 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
             "src.pkg.Site": resolved(GATE, "src.pkg.Inner"),
             "src.pkg.Inner": resolved(QUIET, "src.pkg.Site"),
         }),
+        FrozenOrderedDict(),
     )
     assert types.members(
         (HOOK, "src.pkg.Site", FUNCTION, "src.pkg.Other"), UNION_CLASSES
@@ -476,6 +511,7 @@ def test_a_receiver_takes_the_classes_its_declared_type_names(
             "f().(y)": resolved(FUNCTION),
         }),
         FrozenOrderedDict({"src.pkg.Site": resolved(GATE, QUIET)}),
+        FrozenOrderedDict(),
     )
     assert types.classes_of(symbol, UNION_CLASSES) == FrozenOrderedSet(classes)
 
@@ -492,7 +528,11 @@ def types_of(
 
 def declaring(*declared: Declared) -> Dispatch:
     return Dispatch(
-        FrozenList(declared), FrozenList(), FrozenList(), FrozenList()
+        FrozenList(declared),
+        FrozenList(),
+        FrozenList(),
+        FrozenList(),
+        FrozenList(),
     )
 
 
@@ -539,10 +579,7 @@ def test_declared_types_resolve_names_through_scip() -> None:
         TypeRef(span(3, 23, 26), "int"),
     )
     alias = TypeAlias(
-        TypeRef(span(1, 5, 9), "Site"),
-        DeclaredType(
-            FrozenList((TypeRef(span(1, 12, 16), "Gate"),)), FrozenList()
-        ),
+        TypeRef(span(1, 5, 9), "Site"), naming(TypeRef(span(1, 12, 16), "Gate"))
     )
     occurrences = FrozenList((
         occurrence_at(span(1, 5, 9), SOURCE_MODULE, 1),
@@ -554,6 +591,7 @@ def test_declared_types_resolve_names_through_scip() -> None:
     ))
     found = Dispatch(
         FrozenList((declared,)),
+        FrozenList(),
         FrozenList((alias,)),
         FrozenList(),
         FrozenList(),
@@ -561,6 +599,7 @@ def test_declared_types_resolve_names_through_scip() -> None:
     assert types_of(found, occurrences, UNION_CLASSES) == Types(
         FrozenOrderedDict({"f().(x)": resolved(HOOK, "src.pkg.Site")}),
         FrozenOrderedDict({"src.pkg.Site": resolved(GATE)}),
+        FrozenOrderedDict(),
     )
 
 
@@ -575,17 +614,15 @@ ITERABLE: Final = span(3, 20, 25)
 def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
     found = Dispatch(
         FrozenList((Declared(ITEMS, declared),)),
+        FrozenList(),
         FrozenList((
             TypeAlias(
                 TypeRef(ALIAS, "Hooks"),
-                DeclaredType(
-                    FrozenList(),
-                    FrozenList((
-                        Elements(
-                            TypeRef(FORM, "Sequence"),
-                            FrozenList((TypeRef(ELEMENT, "Hook"),)),
-                        ),
-                    )),
+                holding(
+                    Elements(
+                        TypeRef(FORM, "Sequence"),
+                        FrozenList((TypeRef(ELEMENT, "Hook"),)),
+                    )
                 ),
             ),
         )),
@@ -604,22 +641,13 @@ def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
     return types.classes_of("local 0", UNION_CLASSES)
 
 
-SEQUENCE_OF_HOOKS: Final = DeclaredType(
-    FrozenList(),
-    FrozenList((
-        Elements(
-            TypeRef(FORM, "Sequence"), FrozenList((TypeRef(ELEMENT, "Hook"),))
-        ),
-    )),
+SEQUENCE_OF_HOOKS: Final = holding(
+    Elements(TypeRef(FORM, "Sequence"), FrozenList((TypeRef(ELEMENT, "Hook"),)))
 )
 
 
 @pytest.mark.parametrize(
-    "declared",
-    [
-        SEQUENCE_OF_HOOKS,
-        DeclaredType(FrozenList((TypeRef(ALIAS, "Hooks"),)), FrozenList()),
-    ],
+    "declared", [SEQUENCE_OF_HOOKS, naming(TypeRef(ALIAS, "Hooks"))]
 )
 def test_a_variable_takes_the_element_type_its_iterable_declares(
     declared: DeclaredType,
@@ -632,10 +660,7 @@ def test_a_variable_takes_the_element_type_its_iterable_declares(
     [
         (SEQUENCE_OF_HOOKS, GATE),
         (SEQUENCE_OF_HOOKS, ""),
-        (
-            DeclaredType(FrozenList((TypeRef(ELEMENT, "Hook"),)), FrozenList()),
-            SEQUENCE,
-        ),
+        (naming(TypeRef(ELEMENT, "Hook")), SEQUENCE),
     ],
 )
 def test_a_variable_over_no_declared_element_type_is_undeclared(
@@ -658,3 +683,43 @@ def test_a_python_module_symbol_has_its_dotted_name(
     symbol: str, name: str | None
 ) -> None:
     assert module_name(symbol) == name
+
+
+CALL: Final = span(1, 4, 9)
+RETURN: Final = span(2, 11, 15)
+BOUND: Final = span(1, 0, 1)
+BUILD: Final = span(2, 4, 9)
+
+
+def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
+    found = Dispatch(
+        FrozenList((Declared(BOUND, returned_by(CALL)),)),
+        FrozenList((declared_at(BUILD, TypeRef(RETURN, "Hook")),)),
+        FrozenList(),
+        FrozenList(),
+        FrozenList(),
+    )
+    occurrences = (
+        occurrence_at(BOUND, "local 0", 1),
+        occurrence_at(CALL, callee, 0),
+        occurrence_at(BUILD, FUNCTION, 1),
+        occurrence_at(RETURN, returned, 0),
+    )
+    types = types_of(found, occurrences, UNION_CLASSES)
+    return types.classes_of("local 0", UNION_CLASSES)
+
+
+@pytest.mark.parametrize(
+    ("callee", "returned", "classes"),
+    [
+        (FUNCTION, HOOK, (HOOK,)),
+        (GATE, HOOK, (GATE,)),
+        (FUNCTION, "build().[T]", ()),
+        (f"{SOURCE_MODULE}other().", HOOK, ()),
+        ("", HOOK, ()),
+    ],
+)
+def test_a_name_assigned_a_call_takes_the_type_the_callee_declares(
+    callee: str, returned: str, classes: Sequence[str]
+) -> None:
+    assert assigned(callee, returned) == FrozenOrderedSet(classes)

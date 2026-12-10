@@ -23,8 +23,18 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
         ("build", "Plain.__init__"),
         ("make", "Data.__post_init__"),
         ("inherited", "Plain.__init__"),
+        ("show", "Plain.__str__"),
+        ("rep", "Plain.__repr__"),
+        ("fmt", "Plain.__str__"),
         ("fmt_repr", "Plain.__repr__"),
         ("fallback", "Shown.__repr__"),
+        ("typed_constant", "Plain.__str__"),
+        ("typed_constant", "Plain.__repr__"),
+        ("qualified_constant", "Plain.__str__"),
+        ("qualified_constant", "Plain.__repr__"),
+        ("returned_constant", "Plain.__str__"),
+        ("returned_constant", "Plain.__repr__"),
+        ("constructed_constant", "Shown.__repr__"),
         ("either_str", "Plain.__str__"),
         ("either_str", "Shown.__repr__"),
         ("constructed", "Plain.__str__"),
@@ -45,6 +55,7 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
         ("Shelf.property_each", "Plain.__str__"),
         ("fail", "Failed.__init__"),
         ("run_command", "Hook.run"),
+        ("run_command", "Gate.run"),
         ("run_either", "Gate.run"),
         ("run_optional", "Gate.run"),
         ("run_maybe", "Gate.run"),
@@ -65,7 +76,14 @@ def test_an_implicit_call_links_its_caller_to_the_implementation(
 def test_a_conversion_links_only_the_dunder_python_calls(
     indexed_package: Librarian,
 ) -> None:
-    assert _sid("Plain.__repr__") not in _uses(indexed_package, "param_str")
+    assert _sid("Plain.__repr__") not in _uses(indexed_package, "show")
+
+
+@NEEDS_INDEXER
+def test_a_name_whose_value_has_no_declared_type_links_nothing(
+    indexed_package: Librarian,
+) -> None:
+    assert _sid("Plain.__str__") not in _uses(indexed_package, "opaque_value")
 
 
 @NEEDS_INDEXER

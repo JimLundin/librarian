@@ -131,7 +131,7 @@ def main(
     environment: Mapping[str, str] = os.environ,
 ) -> int:
     namespace = build_parser().parse_args(argv)
-    command = COMMAND.validate_python(vars(namespace))
+    command: Command = COMMAND.validate_python(vars(namespace))
     match Librarian.at(Path(command.repo), environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
