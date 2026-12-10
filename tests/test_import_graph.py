@@ -6,6 +6,7 @@ import pytest
 from ordered.types import FrozenList
 
 from librarian.core.selection import (
+    Closure,
     Exactly,
     ImportedBy,
     Imports,
@@ -167,10 +168,10 @@ def test_imports_follow_imports_in_every_language(
     assert isinstance(tree, FileTree)
     first = Exactly(tracked_file(tree, f"a{language.suffix}"))
     everything = Under(tree.root)
-    closure = Union(FrozenList((first, Imports(first, everything))))
+    closure = Union(FrozenList((first, Closure(Imports(first, everything)))))
     assert _selected(found, closure) == _files(tree, language, "a", "b", "c")
     assert _selected(
-        found, OfRole(ImportedBy(closure, everything), Role.TEST)
+        found, OfRole(Closure(ImportedBy(closure, everything)), Role.TEST)
     ) == _files(tree, language, "tests/reach")
 
 

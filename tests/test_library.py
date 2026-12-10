@@ -14,6 +14,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.selection import (
+    Closure,
     Exactly,
     ImportedBy,
     Imports,
@@ -72,12 +73,16 @@ def _exactly(keys: Keys, *texts: str) -> Union:
 
 def _module(keys: Keys) -> Selection:
     seed = _exactly(keys, "a.py")
-    return Union(FrozenList((seed, Imports(seed, Under(keys.tree.root)))))
+    return Union(
+        FrozenList((seed, Closure(Imports(seed, Under(keys.tree.root)))))
+    )
 
 
 def _reaching(keys: Keys) -> Selection:
     module = _module(keys)
-    tests = OfRole(ImportedBy(module, Under(keys.tree.root)), Role.TEST)
+    tests = OfRole(
+        Closure(ImportedBy(module, Under(keys.tree.root))), Role.TEST
+    )
     return Union(FrozenList((module, tests)))
 
 

@@ -125,6 +125,18 @@ class UsedBy:
     kinds: FrozenOrderedSet[EdgeKind]
 
 
+type Step = Uses | UsedBy | Imports | ImportedBy
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Closure:
+    step: Step
+
+
+type Walk = Step | Closure
+
+
 @final
 @dataclass(frozen=True, slots=True)
 class Union:
@@ -152,6 +164,7 @@ type Selection = (
     | DefinedIn
     | Uses
     | UsedBy
+    | Closure
     | One
     | Union
     | Minus
@@ -313,34 +326,54 @@ def _files(node: Directory | File) -> FrozenList[File]:
             return FrozenList((node,))
 
 
-def _walk[K](
+def _step[K](
+    frontier: Iterable[K],
+    allowed: Container[K],
+    links: Callable[[K], Iterable[K]],
+) -> FrozenOrderedSet[K]:
+    return FrozenOrderedSet(
+        linked for key in frontier for linked in links(key) if linked in allowed
+    )
+
+
+def _closure[K](
     seen: OrderedSet[K],
-    frontier: Sequence[K],
+    frontier: Iterable[K],
     allowed: Container[K],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[K]:
     new = FrozenOrderedSet(
         linked
-        for key in frontier
-        for linked in links(key)
-        if linked in allowed and linked not in seen
+        for linked in _step(frontier, allowed, links)
+        if linked not in seen
     )
     if not new:
         return FrozenOrderedSet(seen)
-    return _walk(seen | new, FrozenList(new), allowed, links)
+    return _closure(seen | new, new, allowed, links)
+
+
+def _walk[K](
+    walk: Walk,
+    frontier: Sequence[K],
+    allowed: Container[K],
+    links: Callable[[K], Iterable[K]],
+) -> FrozenOrderedSet[K]:
+    match walk:
+        case Closure():
+            return _closure(FrozenOrderedSet[K](), frontier, allowed, links)
+        case _:
+            return _step(frontier, allowed, links)
 
 
 def _reach[K, N](
+    walk: Walk,
     seeds: Sequence[K],
     within: Sequence[N],
     key: Callable[[N], K],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[N]:
     reached = _walk(
-        FrozenOrderedSet[K](),
-        seeds,
-        FrozenOrderedSet(key(node) for node in within),
-        links,
+        walk, seeds, FrozenOrderedSet(key(node) for node in within), links
     )
     return FrozenOrderedSet(node for node in within if key(node) in reached)
 
@@ -428,7 +461,7 @@ def _defined_in(
 
 
 def _select_symbols(
-    selection: Defines | DefinedIn | Uses | UsedBy, tree: FileTree, graph: Graph
+    selection: Defines | DefinedIn, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Defines(of=of):
@@ -437,22 +470,43 @@ def _select_symbols(
                 for file in files_of(_select(of, tree, graph))
                 for symbol in graph.defines.get(file.path, ())
             )
-        case DefinedIn(of=of):
-            return _defined_in(symbols_of(_select(of, tree, graph)), tree)
+        case _:
+            return _defined_in(
+                symbols_of(_select(selection.of, tree, graph)), tree
+            )
+
+
+def _stepped(walk: Walk) -> Step:
+    match walk:
+        case Closure(step=step):
+            return step
+        case _:
+            return walk
+
+
+def _walked(walk: Walk, tree: FileTree, graph: Graph) -> FrozenOrderedSet[Node]:
+    step = _stepped(walk)
+    seeds = _select(step.of, tree, graph)
+    within = _select(step.within, tree, graph)
+    match step:
+        case Imports() | ImportedBy():
+            return FrozenOrderedSet(
+                _reach(
+                    walk,
+                    FrozenList(file.path for file in files_of(seeds)),
+                    FrozenList(files_of(within)),
+                    _path,
+                    _file_links(step, graph.files),
+                )
+            )
         case _:
             return FrozenOrderedSet(
                 _reach(
-                    FrozenList(
-                        symbol.id
-                        for symbol in symbols_of(
-                            _select(selection.of, tree, graph)
-                        )
-                    ),
-                    FrozenList(
-                        symbols_of(_select(selection.within, tree, graph))
-                    ),
+                    walk,
+                    FrozenList(symbol.id for symbol in symbols_of(seeds)),
+                    FrozenList(symbols_of(within)),
                     _id,
-                    _symbol_links(selection, graph),
+                    _symbol_links(step, graph),
                 )
             )
 
@@ -469,21 +523,9 @@ def _select(
                 for file in files_of(_select(selection.of, tree, graph))
                 if _kept(selection, file)
             )
-        case Imports() | ImportedBy():
-            return FrozenOrderedSet(
-                _reach(
-                    FrozenList(
-                        file.path
-                        for file in files_of(_select(selection.of, tree, graph))
-                    ),
-                    FrozenList(
-                        files_of(_select(selection.within, tree, graph))
-                    ),
-                    _path,
-                    _file_links(selection, graph.files),
-                )
-            )
-        case Defines() | DefinedIn() | Uses() | UsedBy():
+        case Imports() | ImportedBy() | Uses() | UsedBy() | Closure():
+            return _walked(selection, tree, graph)
+        case Defines() | DefinedIn():
             return _select_symbols(selection, tree, graph)
         case Union(parts=parts):
             return FrozenOrderedSet(

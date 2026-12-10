@@ -7,6 +7,7 @@ from hypothesis import strategies as st
 from ordered.types import FrozenList, FrozenOrderedSet
 
 from librarian.core.selection import (
+    Closure,
     Exactly,
     FileImport,
     Graph,
@@ -111,21 +112,33 @@ def test_of_role_keeps_the_files_in_that_role() -> None:
     )
 
 
-def test_imports_follows_imports_transitively() -> None:
+def test_imports_takes_one_step() -> None:
     assert _selected(
         Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY))
+    ) == _files("src/b.py")
+
+
+def test_a_closure_of_imports_follows_imports_transitively() -> None:
+    assert _selected(
+        Closure(Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY)))
     ) == _files("lib/d.py", "src/b.py", "src/c.py", "src/e.py")
 
 
-def test_imports_stays_inside_within() -> None:
-    assert _selected(Imports(_exactly("src/a.py"), Under(SOURCE))) == _files(
-        "src/b.py", "src/c.py"
-    )
+def test_a_closure_stays_inside_within() -> None:
+    assert _selected(
+        Closure(Imports(_exactly("src/a.py"), Under(SOURCE)))
+    ) == _files("src/b.py", "src/c.py")
 
 
-def test_imported_by_follows_importers_transitively() -> None:
+def test_imported_by_takes_one_step() -> None:
     assert _selected(
         ImportedBy(_exactly("src/b.py"), Under(ROOT_DIRECTORY))
+    ) == _files("src/a.py", "tests/helpers.py")
+
+
+def test_a_closure_of_imported_by_follows_importers_transitively() -> None:
+    assert _selected(
+        Closure(ImportedBy(_exactly("src/b.py"), Under(ROOT_DIRECTORY)))
     ) == _files(
         "src/a.py",
         "tests/helpers.py",
@@ -137,7 +150,8 @@ def test_imported_by_follows_importers_transitively() -> None:
 def test_tests_that_reach_a_file_are_its_test_importers() -> None:
     assert _selected(
         OfRole(
-            ImportedBy(_exactly("src/c.py"), Under(ROOT_DIRECTORY)), Role.TEST
+            Closure(ImportedBy(_exactly("src/c.py"), Under(ROOT_DIRECTORY))),
+            Role.TEST,
         )
     ) == _files("tests/helpers.py", "tests/test_a.py", "tests/test_helpers.py")
 
@@ -163,7 +177,8 @@ def test_an_import_cycle_ends_the_walk() -> None:
         TREE,
     )
     assert _selected(
-        Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY)), graph=graph
+        Closure(Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY))),
+        graph=graph,
     ) == _files("src/a.py", "src/b.py")
 
 
@@ -272,6 +287,8 @@ def _branches(
         st.builds(Prefixed, parts, st.sampled_from(PREFIXES)),
         st.builds(Imports, parts, parts),
         st.builds(ImportedBy, parts, parts),
+        st.builds(Closure, st.builds(Imports, parts, parts)),
+        st.builds(Closure, st.builds(ImportedBy, parts, parts)),
         st.builds(Union, st.lists(parts, max_size=3).map(FrozenList)),
         st.builds(Minus, parts, parts),
     )
@@ -300,6 +317,51 @@ def test_union_does_not_depend_on_the_order_of_its_parts(
 ) -> None:
     assert _selected(Union(FrozenList((first, second)))) == _selected(
         Union(FrozenList((second, first)))
+    )
+
+
+IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
+RANDOM_IMPORTS: Final = st.lists(
+    st.builds(
+        FileImport, st.sampled_from(IMPORTABLE), st.sampled_from(IMPORTABLE)
+    )
+).map(lambda imports: import_graph(imports, TREE))
+type FileStep = Imports | ImportedBy
+STEPS: Final[Sequence[type[FileStep]]] = (Imports, ImportedBy)
+
+
+def _of_files(files: Sequence[File]) -> Selection:
+    return Union(FrozenList(Exactly(file) for file in files))
+
+
+def _repeated(
+    reached: Sequence[File], step: type[FileStep], graph: ImportGraph
+) -> FrozenList[File]:
+    grown = _selected(
+        Union(
+            FrozenList((
+                _of_files(reached),
+                step(_of_files(reached), Under(ROOT_DIRECTORY)),
+            ))
+        ),
+        graph=graph,
+    )
+    if grown == FrozenList(reached):
+        return grown
+    return _repeated(grown, step, graph)
+
+
+@given(
+    RANDOM_IMPORTS,
+    st.lists(st.sampled_from(IMPORTABLE), min_size=1),
+    st.sampled_from(STEPS),
+)
+def test_a_closure_repeats_its_step_to_a_fixed_point(
+    graph: ImportGraph, seeds: Sequence[str], step: type[FileStep]
+) -> None:
+    once = step(_of_files(_files(*seeds)), Under(ROOT_DIRECTORY))
+    assert _selected(Closure(once), graph=graph) == _repeated(
+        _selected(once, graph=graph), step, graph
     )
 
 
@@ -473,9 +535,11 @@ def test_a_test_reaches_what_its_conftest_imports() -> None:
     )
     assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in _selected(
         OfRole(
-            ImportedBy(
-                Exactly(tracked_file(CONFTEST_TREE, "src/m.py")),
-                within=Under(CONFTEST_TREE.root),
+            Closure(
+                ImportedBy(
+                    Exactly(tracked_file(CONFTEST_TREE, "src/m.py")),
+                    within=Under(CONFTEST_TREE.root),
+                )
             ),
             Role.TEST,
         ),

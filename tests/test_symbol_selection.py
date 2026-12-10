@@ -10,6 +10,7 @@ lazy from ordered.types import OrderedSet
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.selection import (
+    Closure,
     DefinedIn,
     Defines,
     Exactly,
@@ -115,31 +116,92 @@ def test_defined_in_selects_the_files_of_the_symbols() -> None:
     ) == FrozenList((_file("lib/c.py"), _file("src/a.py")))
 
 
-def test_uses_follows_edges_of_the_kinds_transitively() -> None:
-    assert _selected(Uses(One(RUN), EVERYTHING, CALLS)) == FrozenList((
-        HELPER,
-        LEAF,
-    ))
-    assert _selected(Uses(One(RUN), EVERYTHING, CALLS_AND_TYPES)) == (
+def test_uses_takes_one_step() -> None:
+    assert _selected(Uses(One(RUN), EVERYTHING, CALLS)) == FrozenList((HELPER,))
+
+
+def test_a_closure_of_uses_follows_edges_of_the_kinds_transitively() -> None:
+    assert _selected(Closure(Uses(One(RUN), EVERYTHING, CALLS))) == (
+        FrozenList((HELPER, LEAF))
+    )
+    assert _selected(Closure(Uses(One(RUN), EVERYTHING, CALLS_AND_TYPES))) == (
         FrozenList((HELPER, LEAF, MODEL))
     )
 
 
-def test_uses_stays_inside_within() -> None:
+def test_a_closure_of_uses_stays_inside_within() -> None:
     within = Defines(Under(tracked_directory(TREE, "src")))
-    assert _selected(Uses(One(TEST_RUN), within, CALLS)) == FrozenList((
-        RUN,
-        HELPER,
-    ))
+    assert _selected(Closure(Uses(One(TEST_RUN), within, CALLS))) == (
+        FrozenList((RUN, HELPER))
+    )
 
 
-def test_used_by_follows_edges_backwards() -> None:
+def test_used_by_takes_one_step() -> None:
     assert _selected(UsedBy(One(LEAF), EVERYTHING, CALLS)) == FrozenList((
-        RUN,
         HELPER,
-        TEST_RUN,
     ))
-    assert _selected(UsedBy(One(MODEL), EVERYTHING, CALLS)) == FrozenList()
+
+
+def test_a_closure_of_used_by_follows_edges_backwards() -> None:
+    assert _selected(Closure(UsedBy(One(LEAF), EVERYTHING, CALLS))) == (
+        FrozenList((RUN, HELPER, TEST_RUN))
+    )
+    assert _selected(Closure(UsedBy(One(MODEL), EVERYTHING, CALLS))) == (
+        FrozenList()
+    )
+
+
+SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN))
+type SymbolStep = Uses | UsedBy
+STEPS: Final[Sequence[type[SymbolStep]]] = (Uses, UsedBy)
+RANDOM_GRAPHS: Final = st.lists(
+    st.builds(
+        _edge,
+        st.sampled_from(SYMBOLS),
+        st.sampled_from(SYMBOLS),
+        st.sampled_from(EdgeKind),
+    )
+).map(lambda edges: Graph.of(import_graph((), TREE), SYMBOLS, edges))
+
+
+def _of_symbols(symbols: OrderedSet[File | Symbol]) -> Selection:
+    return Union(FrozenList(One(found) for found in symbols_of(symbols)))
+
+
+def _repeated(
+    reached: OrderedSet[File | Symbol], step: type[SymbolStep], graph: Graph
+) -> FrozenOrderedSet[File | Symbol]:
+    grown = select(
+        Union(
+            FrozenList((
+                _of_symbols(reached),
+                step(_of_symbols(reached), EVERYTHING, CALLS_AND_TYPES),
+            ))
+        ),
+        TREE,
+        graph,
+    )
+    if grown == FrozenOrderedSet(reached):
+        return grown
+    return _repeated(grown, step, graph)
+
+
+@given(
+    RANDOM_GRAPHS,
+    st.lists(st.sampled_from(SYMBOLS), min_size=1),
+    st.sampled_from(STEPS),
+)
+def test_a_closure_repeats_its_step_to_a_fixed_point(
+    graph: Graph, seeds: Sequence[Symbol], step: type[SymbolStep]
+) -> None:
+    once = step(
+        Union(FrozenList(One(seed) for seed in seeds)),
+        EVERYTHING,
+        CALLS_AND_TYPES,
+    )
+    assert select(Closure(once), TREE, graph) == _repeated(
+        select(once, TREE, graph), step, graph
+    )
 
 
 FILES: Final = FrozenList(
