@@ -6,7 +6,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter
 
 from librarian.core.digests import Digest
@@ -23,7 +23,9 @@ from librarian.core.graph import (
     start_walk,
     step,
 )
+from librarian.core.holds import Commit
 from librarian.core.imports import ImportedPath, importable
+from librarian.core.recordings import Recording
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
@@ -61,6 +63,7 @@ from librarian.core.sync import (
 from librarian.core.tree import (
     InvalidPath,
     RepoPath,
+    WirePath,
     file_tree,
     parse_path,
     parse_paths,
@@ -76,7 +79,7 @@ from librarian.shell.infrastructure.shared.database import (
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "8"
+SCHEMA_VERSION: Final = "9"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -154,6 +157,17 @@ CREATE TABLE IF NOT EXISTS graph_fixture_edges (
     PRIMARY KEY (src, dst)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS graph_fixture_edges_dst ON graph_fixture_edges(dst);
+CREATE TABLE IF NOT EXISTS graph_recordings (
+    test    TEXT PRIMARY KEY,
+    content TEXT NOT NULL,
+    at      TEXT NOT NULL,
+    run     TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_ran (
+    test   TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    PRIMARY KEY (test, symbol)
+) WITHOUT ROWID;
 """
 DECLARATIONS: Final = json.dumps([
     SymbolKind.FUNCTION.value,
@@ -171,6 +185,8 @@ DROP TABLE IF EXISTS graph_imports;
 DROP TABLE IF EXISTS graph_fixtures;
 DROP TABLE IF EXISTS graph_requests;
 DROP TABLE IF EXISTS graph_fixture_edges;
+DROP TABLE IF EXISTS graph_recordings;
+DROP TABLE IF EXISTS graph_ran;
 """
 
 
@@ -178,6 +194,20 @@ DROP TABLE IF EXISTS graph_fixture_edges;
 @dataclass(frozen=True, slots=True)
 class MetaValue:
     value: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RecordingRow:
+    test: WirePath
+    content: Digest
+    at: Commit
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class RanRow:
+    symbol: WireId
 
 
 @final
@@ -355,6 +385,10 @@ type SymbolHashesRows = Listed[SymbolHashes]
 HASHES: Final = TypeAdapter[SymbolHashesRows](SymbolHashesRows)
 type MetaValueRows = Listed[MetaValue]
 META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows)
+type RecordingRows = Listed[RecordingRow]
+RECORDINGS: Final = TypeAdapter[RecordingRows](RecordingRows)
+type RanRows = Listed[RanRow]
+RAN: Final = TypeAdapter[RanRows](RanRows)
 type ExactnessRows = Listed[Exactness]
 EXACTNESS: Final = TypeAdapter[ExactnessRows](ExactnessRows)
 
@@ -400,12 +434,17 @@ def schema_version(db: sqlite3.Connection) -> str | None:
         return None
 
 
+def _statements(script: str) -> FrozenList[str]:
+    return FrozenList(
+        statement for each in script.split(";") if (statement := each.strip())
+    )
+
+
 def _migrate(path: Path) -> None:
-    with connect(path) as db:
-        _ = db.executescript(
-            DROP if schema_version(db) != SCHEMA_VERSION else ""
-        )
-        _ = db.executescript(SCHEMA)
+    with transaction(path) as db:
+        dropped = DROP if schema_version(db) != SCHEMA_VERSION else ""
+        for statement in _statements(dropped + SCHEMA):
+            _ = db.execute(statement)
         _ = db.execute(
             "INSERT OR REPLACE INTO graph_meta VALUES ('schema', ?)",
             (SCHEMA_VERSION,),
@@ -779,6 +818,53 @@ class GraphStore:
             )
             files = FrozenList(_stored(db))
         return file_imports(names, importable(imported, files))
+
+    def record(self, run: str, recordings: Sequence[Recording]) -> None:
+        with transaction(self.path) as db:
+            _ = db.executemany(
+                "DELETE FROM graph_ran WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
+                ((str(each.test), str(each.test), run) for each in recordings),
+            )
+            _ = db.executemany(
+                "INSERT OR REPLACE INTO graph_recordings VALUES (?, ?, ?, ?)",
+                (
+                    (str(each.test), each.content, each.commit, run)
+                    for each in recordings
+                ),
+            )
+            _ = db.executemany(
+                "INSERT OR IGNORE INTO graph_ran VALUES (?, ?)",
+                (
+                    (str(each.test), str(symbol_id))
+                    for each in recordings
+                    for symbol_id in each.symbols
+                ),
+            )
+
+    def recording(self, test: RepoPath) -> Recording | None:
+        with connect(self.path) as db:
+            found = first(
+                db,
+                RECORDINGS,
+                "SELECT test, content, at FROM graph_recordings WHERE test = ?",
+                (str(test),),
+            )
+            ran = fetch(
+                db,
+                RAN,
+                "SELECT symbol FROM graph_ran WHERE test = ? ORDER BY symbol",
+                (str(test),),
+            )
+        match found:
+            case RecordingRow(test=test_path, content=content, at=at):
+                return Recording(
+                    test_path,
+                    content,
+                    at,
+                    FrozenOrderedSet(row.symbol for row in ran),
+                )
+            case _:
+                return None
 
     def impact(
         self,

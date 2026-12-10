@@ -143,6 +143,10 @@ class Checkout:
         )
         return FrozenOrderedDict(sorted((*clean, *hashed)))
 
+    def digest(self, path: str) -> Digest | None:
+        data = self.read(path)
+        return Digest(str(blob_hash(data))) if data is not None else None
+
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(
             (path, FileStat(found.st_mtime_ns, found.st_size))

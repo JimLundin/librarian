@@ -104,7 +104,7 @@ ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastru
 [tool.pytest]
 strict = true
 testpaths = ["tests"]
-addopts = ["--hypothesis-profile=fast", "-m", "not slow", "-n", "auto"]
+addopts = ["--hypothesis-profile=fast", "-m", "not slow", "-n", "auto", "-p", "pytester"]
 markers = ["slow: runs only in the full profile"]
 
 [tool.mutmut]

@@ -1,8 +1,10 @@
 from dataclasses import dataclass
 from functools import partial
+from pathlib import Path
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
-lazy from pathlib import Path, PurePath
+lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from pathlib import PurePath
+lazy from types import CodeType
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -29,6 +31,8 @@ from librarian.core.holds import AgentName, Commit
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import by_others, since_base
+from librarian.core.recordings import CodeStart, ModuleStart, Recording
+from librarian.core.recordings import ran as ran_symbols
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
@@ -43,6 +47,7 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.notices import Notice
+lazy from librarian.core.recordings import Start
 lazy from librarian.core.scip import IndexMeta
 
 DB_ENV: Final = "LIBRARIAN_DB"
@@ -50,6 +55,7 @@ INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
 TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
+MODULE_CODE: Final = "<module>"
 
 
 def _proposed(path: str, old: bytes | None, new: bytes | None) -> Proposed:
@@ -64,6 +70,31 @@ def _diff(
     path: str, old: bytes | None, new: bytes | None
 ) -> FrozenList[Change]:
     return _proposed(path, old, new).changes
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Recorded:
+    commit: Commit
+    symbols: FrozenList[Symbol]
+
+
+def _start(code: CodeType, path: RepoPath) -> Start:
+    if code.co_name == MODULE_CODE:
+        return ModuleStart(path)
+    return CodeStart(path, code.co_firstlineno)
+
+
+def _starts(
+    codes: Iterable[CodeType], sources: Mapping[str, RepoPath]
+) -> FrozenList[Start]:
+    return FrozenList(
+        FrozenOrderedSet(
+            _start(code, path)
+            for code in codes
+            if (path := sources.get(code.co_filename)) is not None
+        )
+    )
 
 
 @final
@@ -374,3 +405,62 @@ class Librarian:
             partial(self._record_index, chosen.commands),
         )
         return chosen
+
+
+def _sources(
+    checkout: Checkout, ran: Mapping[Path, Sequence[CodeType]]
+) -> FrozenOrderedDict[str, RepoPath]:
+    tracked = FrozenOrderedSet(graphed(checkout.tracked_files(untracked=True)))
+    return FrozenOrderedDict(
+        (filename, path)
+        for filename in FrozenOrderedSet(
+            code.co_filename for codes in ran.values() for code in codes
+        )
+        if (relative := checkout.relative(Path(filename))) in tracked
+        and isinstance(path := parse_path(str(relative)), RepoPath)
+    )
+
+
+def _recording(
+    librarian: Librarian, test: Path, starts: Sequence[Start], found: Recorded
+) -> Recording | None:
+    checkout = librarian.checkout
+    relative = checkout.relative(test)
+    if relative is None:
+        return None
+    match parse_path(relative), checkout.digest(relative):
+        case RepoPath() as test_path, str() as content:
+            return Recording(
+                test_path,
+                content,
+                found.commit,
+                ran_symbols(found.symbols, starts),
+            )
+        case _:
+            return None
+
+
+def record(
+    librarian: Librarian, run: str, ran: Mapping[Path, Sequence[CodeType]]
+) -> None:
+    match librarian.checkout.head_commit():
+        case None:
+            return
+        case head:
+            commit = Commit(head)
+    sources = _sources(librarian.checkout, ran)
+    found = Recorded(
+        commit,
+        FrozenList(
+            symbol
+            for path in FrozenOrderedSet(sources.values())
+            for symbol in librarian.symbols(str(path))
+        ),
+    )
+    recordings = (
+        _recording(librarian, test, _starts(codes, sources), found)
+        for test, codes in ran.items()
+    )
+    librarian.graph.record(
+        run, FrozenList(each for each in recordings if each is not None)
+    )

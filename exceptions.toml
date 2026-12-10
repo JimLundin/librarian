@@ -8,4 +8,10 @@ reason = "external-caller: MCP clients read these keys from the tool results"
 path = "tools/measure.py"
 rule = "unused"
 names = ["pytest_addoption", "pytest_configure", "pytest_runtest_protocol", "pytest_unconfigure"]
-reason = "external-caller: pytest calls these hooks when the tool loads the module as a plugin"
+reason = "external-caller: pytest calls these hooks when the tool loads the module as a plugin; goes with standards #669"
+
+[[exception]]
+path = "src/librarian/shell/interfaces/recorder.py"
+rule = "unused"
+names = ["Recorder.pytest_configure", "Recorder.pytest_make_collect_report", "Recorder.pytest_fixture_setup", "Recorder.pytest_runtest_protocol", "Recorder.pytest_sessionfinish", "pytest_configure"]
+reason = "external-caller: pytest calls these hooks when the plugin is loaded with -p; goes with standards #669"
