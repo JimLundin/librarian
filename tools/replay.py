@@ -487,20 +487,21 @@ def _outcome(
 
 
 def _suite(context: Context, commit: str) -> Finished | Skipped | Stopped:
-    synced = _outcome(
+    match synced := _outcome(
         _in_tree(context, SYNC, f"{commit}-sync.log", NO_EXTRA),
         commit=commit,
         stage="uv sync",
         ran_to_end=SYNCED,
-    )
-    if not isinstance(synced, Finished):
-        return synced
-    return _outcome(
-        _in_tree(context, PYTEST, f"{commit}-full.log", NO_EXTRA),
-        commit=commit,
-        stage="the suite",
-        ran_to_end=RAN_TO_END,
-    )
+    ):
+        case Finished():
+            return _outcome(
+                _in_tree(context, PYTEST, f"{commit}-full.log", NO_EXTRA),
+                commit=commit,
+                stage="the suite",
+                ran_to_end=RAN_TO_END,
+            )
+        case _:
+            return synced
 
 
 def _replayed(
