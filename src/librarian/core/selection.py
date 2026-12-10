@@ -546,5 +546,6 @@ def select(
         for node in tree.nodes.values()
         if isinstance(node, File) and node in found
     )
-    symbols = (symbol for symbol in graph.symbols if symbol in found)
+    ids = FrozenOrderedSet(symbol.id for symbol in symbols_of(found))
+    symbols = (symbol for symbol in graph.symbols if symbol.id in ids)
     return FrozenOrderedSet(chain(files, symbols))

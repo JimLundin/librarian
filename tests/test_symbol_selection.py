@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
@@ -101,6 +102,11 @@ def _file(text: str) -> File:
 
 def test_one_selects_the_symbol() -> None:
     assert _selected(One(HELPER)) == FrozenList((HELPER,))
+
+
+def test_one_selects_the_current_symbol_with_its_id() -> None:
+    stale = replace(HELPER, body=Digest("old"))
+    assert _selected(One(stale)) == FrozenList((HELPER,))
 
 
 def test_defines_selects_the_symbols_of_the_files() -> None:
