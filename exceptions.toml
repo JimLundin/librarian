@@ -3,3 +3,9 @@ path = "src/librarian/core/views.py"
 rule = "unused"
 names = ["Renewed.renewed", "SymbolView.lines", "ImpactView.affected"]
 reason = "external-caller: MCP clients read these keys from the tool results"
+
+[[exception]]
+path = "tools/measure.py"
+rule = "unused"
+names = ["pytest_addoption", "pytest_configure", "pytest_runtest_protocol", "pytest_unconfigure"]
+reason = "external-caller: pytest calls these hooks when the tool loads the module as a plugin"
