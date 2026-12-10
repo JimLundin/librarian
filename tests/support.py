@@ -264,6 +264,7 @@ IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
 IMPLICIT_SOURCE: Final = """\
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import Annotated, Optional, Union
 
 
 class Plain:
@@ -398,6 +399,80 @@ class Failed(Exception):
 
 def fail() -> None:
     raise Failed
+
+
+class Hook:
+    def run(self) -> int:
+        return 1
+
+    @property
+    def at(self) -> int:
+        return 1
+
+
+class Gate:
+    def run(self) -> int:
+        return 2
+
+    @property
+    def at(self) -> int:
+        return 2
+
+
+class Quiet:
+    pass
+
+
+type Command = Annotated[Hook | Gate | Quiet, "command"]
+type Site = Hook | Gate
+
+
+class Adapter[T]:
+    def __init__(self, shape: object) -> None:
+        self.shape = shape
+
+    def validate(self, value: T) -> T:
+        return value
+
+
+COMMANDS = Adapter[Command](Command)
+
+
+def run_command() -> int:
+    command = COMMANDS.validate(Hook())
+    return command.run()
+
+
+def site_at(sites: list[Site]) -> list[int]:
+    return [site.at for site in sites]
+
+
+def run_either(found: Hook | Gate) -> int:
+    return found.run()
+
+
+def run_optional(found: Optional[Gate]) -> int:
+    return found.run() if found else 0
+
+
+def run_maybe(found: Gate | None) -> int:
+    return found.run() if found else 0
+
+
+def run_union(found: Union[Hook, Gate]) -> int:
+    return found.run()
+
+
+def run_site(found: Site) -> int:
+    return found.at
+
+
+@dataclass
+class Station:
+    site: Hook | Gate
+
+    def run(self) -> int:
+        return self.site.run()
 """
 INDEXED_PACKAGE: Final = FrozenOrderedDict[str, str]((
     ("src/pkg/__init__.py", "NAME = 'pkg'\n"),

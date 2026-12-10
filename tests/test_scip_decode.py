@@ -265,11 +265,13 @@ def test_a_document_reads_the_type_scip_gives_a_local() -> None:
             b"local 3", b"```python\n(variable) each: list[Plain]\n```"
         )
         + documented(b"local 4", b"```python\n(constant) EACH: Plain\n```")
+        + documented(b"local 5", b"```python\nsrc.pkg.Site = adapt(1)\n```")
     )
     assert document(data).local_types == FrozenList((
         LocalType("local 0", QualifiedType("src.pkg.Plain")),
         LocalType("local 1", DisplayedType("Plain")),
         LocalType("local 4", DisplayedType("Plain")),
+        LocalType("local 5", QualifiedType("src.pkg.Site")),
     ))
 
 

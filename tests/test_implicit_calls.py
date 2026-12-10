@@ -41,6 +41,16 @@ def _uses(found: Librarian, qualname: str) -> FrozenOrderedSet[SymbolId]:
         ("comprehension_str", "Plain.__str__"),
         ("comprehension_fmt", "Plain.__str__"),
         ("fail", "Failed.__init__"),
+        ("run_command", "Hook.run"),
+        ("run_command", "Gate.run"),
+        ("run_either", "Gate.run"),
+        ("run_optional", "Gate.run"),
+        ("run_maybe", "Gate.run"),
+        ("run_union", "Gate.run"),
+        ("run_site", "Gate.at"),
+        ("site_at", "Hook.at"),
+        ("site_at", "Gate.at"),
+        ("Station.run", "Gate.run"),
     ],
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(

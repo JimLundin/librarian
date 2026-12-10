@@ -9,6 +9,7 @@ from librarian.core.languages import PYTHON, parse, spec_for, text
 from librarian.core.names import callee
 from librarian.core.symbols import Position, Span, end_of, start_of
 lazy from librarian.core.tree import RepoPath
+lazy from librarian.core.wire import Listed
 
 SPREAD_ARGUMENTS: Final = FrozenOrderedSet((
     "keyword_argument",
@@ -23,8 +24,9 @@ class Dunder(StrEnum):
     STR = auto()
     REPR = auto()
 
-    def method_of(self, cls: str) -> str:
-        return f"{cls}__{self.value}__()."
+    @property
+    def descriptor(self) -> str:
+        return f"__{self.value}__()."
 
 
 CONSTRUCTION_DUNDERS: Final = FrozenList((Dunder.INIT, Dunder.POST_INIT))
@@ -62,6 +64,10 @@ CLASS_BOUND_METHODS: Final = FrozenOrderedSet((
     "__init_subclass__",
     "__class_getitem__",
 ))
+UNION_FORMS: Final = FrozenOrderedSet(("Optional", "Union"))
+ANNOTATED: Final = "Annotated"
+UNION_OPERATOR: Final = "|"
+GENERIC_FORMS: Final = FrozenOrderedSet(("generic_type", "subscript"))
 
 
 @final
@@ -106,6 +112,42 @@ type ImplicitCall = Construction | Conversion
 class TypedName:
     name: Span
     type_name: Span
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypeRef:
+    name: Span
+    text: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Declared:
+    declared: Span
+    types: Listed[TypeRef]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class TypeAlias:
+    alias: TypeRef
+    types: Listed[TypeRef]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Access:
+    receiver: Span
+    member: Span
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Dispatch:
+    declared: Listed[Declared]
+    aliases: Listed[TypeAlias]
+    accesses: Listed[Access]
 
 
 def span_of(node: Node) -> Span:
@@ -225,17 +267,25 @@ def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
     )
 
 
+def _type_ref(node: Node | None) -> TypeRef | None:
+    match node:
+        case Node(type="identifier"):
+            return TypeRef(span_of(node), text(node))
+        case Node(type="attribute"):
+            return _type_ref(node.child_by_field_name("attribute"))
+        case Node(
+            type="string",
+            named_children=[_, Node(type="string_content") as quoted, _],
+        ):
+            return TypeRef(span_of(quoted), text(quoted))
+        case _:
+            return None
+
+
 def _type_name(annotation: Node | None) -> Span | None:
     match annotation.named_children if annotation is not None else ():
-        case [Node(type="identifier" | "attribute") as name]:
-            return _name(name)
-        case [
-            Node(
-                type="string",
-                named_children=[_, Node(type="string_content") as quoted, _],
-            )
-        ]:
-            return span_of(quoted)
+        case [only] if (found := _type_ref(only)) is not None:
+            return found.name
         case _:
             return None
 
@@ -351,4 +401,126 @@ def typed_names(path: RepoPath, source: bytes) -> FrozenList[TypedName]:
         for node in _nodes(parse(PYTHON, source).root_node)
         for typed in _typed(node)
         if typed is not None
+    )
+
+
+def _generic(node: Node) -> tuple[Node | None, FrozenList[Node]]:
+    match node:
+        case Node(type="generic_type", named_children=[form, *parameters]):
+            return form, FrozenList(
+                argument
+                for parameter in parameters
+                if parameter.type == "type_parameter"
+                for argument in parameter.named_children
+            )
+        case _:
+            return node.child_by_field_name("value"), FrozenList(
+                node.children_by_field_name("subscript")
+            )
+
+
+def _generic_members(node: Node) -> FrozenList[TypeRef]:
+    form, arguments = _generic(node)
+    match _type_ref(form), arguments:
+        case TypeRef(text=name), _ if name in UNION_FORMS:
+            return FrozenList(
+                member
+                for argument in arguments
+                for member in _members(argument)
+            )
+        case TypeRef(text=name), [first, *_] if name == ANNOTATED:
+            return _members(first)
+        case _:
+            return FrozenList()
+
+
+def _union(node: Node) -> FrozenList[TypeRef]:
+    operator = node.child_by_field_name("operator")
+    if operator is None or text(operator) != UNION_OPERATOR:
+        return FrozenList()
+    return FrozenList(
+        member
+        for side in ("left", "right")
+        for member in _members(node.child_by_field_name(side))
+    )
+
+
+def _members(node: Node | None) -> FrozenList[TypeRef]:
+    match node:
+        case Node(type="type"):
+            return FrozenList(
+                member
+                for child in node.named_children
+                for member in _members(child)
+            )
+        case Node(type="binary_operator"):
+            return _union(node)
+        case Node(type=form) if form in GENERIC_FORMS:
+            return _generic_members(node)
+        case _:
+            found = _type_ref(node)
+            return FrozenList((found,)) if found is not None else FrozenList()
+
+
+def _declared_name(node: Node) -> Span | None:
+    match node.type:
+        case "typed_parameter" | "typed_default_parameter":
+            return _name(_annotated_name(node))
+        case "assignment":
+            return _name(node.child_by_field_name("left"))
+        case _:
+            return None
+
+
+def _declared(node: Node) -> Declared | None:
+    name = _declared_name(node)
+    types = _members(node.child_by_field_name("type"))
+    if name is None or not types:
+        return None
+    return Declared(name, types)
+
+
+def _alias(node: Node) -> TypeAlias | None:
+    if node.type != "type_alias_statement":
+        return None
+    left = node.child_by_field_name("left")
+    match left.named_children if left is not None else ():
+        case [Node(type="identifier") as name]:
+            types = _members(node.child_by_field_name("right"))
+            alias = TypeRef(span_of(name), text(name))
+            return TypeAlias(alias, types) if types else None
+        case _:
+            return None
+
+
+def _access(node: Node) -> Access | None:
+    if node.type != "attribute":
+        return None
+    match (
+        _name(node.child_by_field_name("object")),
+        node.child_by_field_name("attribute"),
+    ):
+        case Span() as receiver, Node() as member:
+            return Access(receiver, span_of(member))
+        case _:
+            return None
+
+
+NO_DISPATCH: Final = Dispatch(FrozenList(), FrozenList(), FrozenList())
+
+
+def dispatch(path: RepoPath, source: bytes) -> Dispatch:
+    if spec_for(str(path)) is not PYTHON:
+        return NO_DISPATCH
+    nodes = _nodes(parse(PYTHON, source).root_node)
+    return Dispatch(
+        FrozenList(
+            found for node in nodes if (found := _declared(node)) is not None
+        ),
+        FrozenList(
+            found for node in nodes if (found := _alias(node)) is not None
+        ),
+        FrozenList(
+            found for node in nodes if (found := _access(node)) is not None
+        ),
     )
