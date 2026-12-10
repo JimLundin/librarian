@@ -163,7 +163,7 @@ def _with_packages(
     return FrozenList((path, imported) for imported in (target, *inits))
 
 
-def _conftests(file: File, tree: FileTree) -> FrozenList[RepoPath]:
+def conftests(file: File, tree: FileTree) -> FrozenList[RepoPath]:
     match file:
         case File(
             path=RepoPath(parts=[*directories, _]),
@@ -186,7 +186,7 @@ def _with_conftests(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
         (node.path, conftest)
         for node in tree.nodes.values()
         if isinstance(node, File)
-        for conftest in _conftests(node, tree)
+        for conftest in conftests(node, tree)
     )
 
 

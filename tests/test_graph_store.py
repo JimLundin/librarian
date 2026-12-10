@@ -7,7 +7,7 @@ from ordered.types import FrozenList, FrozenOrderedDict
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import FileImport
 from librarian.core.scip import NO_CONTENTS
-from tests.support import BILLING, make_repo, synced
+from tests.support import BILLING, make_repo, stage, synced
 
 AMOUNT: Final = "billing.py::Invoice.amount"
 TOTAL: Final = "billing.py::total"
@@ -71,3 +71,24 @@ def test_loading_an_index_replaces_the_one_before(repo: Path) -> None:
     assert graph.index_stamp() == "empty"
     assert FileImport("caller.py", TOTAL) not in graph.file_imports()
     assert not graph.is_exact("caller.py::report")
+
+
+def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
+    repo: Path,
+) -> None:
+    (repo / "tests").mkdir()
+    _ = (repo / "tests/conftest.py").write_text(
+        "import pytest\n\n\n@pytest.fixture\ndef invoice():\n    return 1\n"
+    )
+    _ = (repo / "tests/test_invoice.py").write_text(
+        "def test_invoice(invoice):\n    assert invoice\n"
+    )
+    stage(repo)
+    graph = synced(repo).graph
+    test = "tests/test_invoice.py::test_invoice"
+    fixture = "tests/conftest.py::invoice"
+    use = Edge(
+        test, fixture, EdgeKind.CALL, "tests/test_invoice.py", Evidence.FIXTURE
+    )
+    assert graph.edges_from(test) == FrozenList((use,))
+    assert graph.edges_to(fixture) == FrozenList((use,))

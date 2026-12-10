@@ -8,7 +8,14 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
 
-from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind, of_kinds
+from librarian.core.edges import (
+    CONTRACT_KINDS,
+    Edge,
+    EdgeKind,
+    Evidence,
+    of_kinds,
+)
+from librarian.core.fixtures import Fixture, FixtureRequest, fixture_edges
 from librarian.core.graph import (
     FileImport,
     NamedTarget,
@@ -37,6 +44,7 @@ from librarian.core.sync import (
     to_read,
     touched,
 )
+from librarian.core.tree import InvalidPath, file_tree, parse_paths
 from librarian.core.wire import Listed
 from librarian.shell.infrastructure.shared.database import (
     connect,
@@ -47,7 +55,7 @@ from librarian.shell.infrastructure.shared.database import (
 )
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "4"
+SCHEMA_VERSION: Final = "5"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -98,6 +106,26 @@ CREATE TABLE IF NOT EXISTS graph_imports (
     rooted INTEGER NOT NULL,
     PRIMARY KEY (path, target, rooted)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_fixtures (
+    id   TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS graph_fixtures_path ON graph_fixtures(path);
+CREATE TABLE IF NOT EXISTS graph_requests (
+    test TEXT NOT NULL,
+    name TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (test, name)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS graph_requests_path ON graph_requests(path);
+CREATE TABLE IF NOT EXISTS graph_fixture_edges (
+    src  TEXT NOT NULL,
+    dst  TEXT NOT NULL,
+    path TEXT NOT NULL,
+    PRIMARY KEY (src, dst)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS graph_fixture_edges_dst ON graph_fixture_edges(dst);
 """
 DROP: Final = """
 DROP TABLE IF EXISTS graph_files;
@@ -107,6 +135,9 @@ DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
 DROP TABLE IF EXISTS graph_imports;
+DROP TABLE IF EXISTS graph_fixtures;
+DROP TABLE IF EXISTS graph_requests;
+DROP TABLE IF EXISTS graph_fixture_edges;
 """
 
 
@@ -128,6 +159,10 @@ type FileImportRows = Listed[FileImport]
 FILE_IMPORTS: Final = TypeAdapter[FileImportRows](FileImportRows)
 type ImportedPathRows = Listed[ImportedPath]
 IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
+type FixtureRows = Listed[Fixture]
+FIXTURES: Final = TypeAdapter[FixtureRows](FixtureRows)
+type FixtureRequestRows = Listed[FixtureRequest]
+FIXTURE_REQUESTS: Final = TypeAdapter[FixtureRequestRows](FixtureRequestRows)
 type NameUseRows = Listed[NameUse]
 NAME_USES: Final = TypeAdapter[NameUseRows](NameUseRows)
 type NamedTargetRows = Listed[NamedTarget]
@@ -190,6 +225,14 @@ def _forget(db: sqlite3.Connection, paths: Sequence[str]) -> None:
         "DELETE FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
+    _ = db.execute(
+        "DELETE FROM graph_fixtures WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
+    _ = db.execute(
+        "DELETE FROM graph_requests WHERE path IN (SELECT value FROM json_each(?))",
+        listed,
+    )
 
 
 def _mark_exact(
@@ -249,6 +292,22 @@ def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
         ),
     )
     _ = db.executemany(
+        "INSERT OR REPLACE INTO graph_fixtures VALUES (?, ?, ?)",
+        (
+            (fixture.id, fixture.name, file.path)
+            for file, contents in found
+            for fixture in contents.fixtures
+        ),
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_requests VALUES (?, ?, ?)",
+        (
+            (request.test, request.name, file.path)
+            for file, contents in found
+            for request in contents.requests
+        ),
+    )
+    _ = db.executemany(
         "INSERT INTO graph_files VALUES (?, ?, ?, ?)",
         (
             (file.path, file.hash, file.stat.mtime_ns, file.stat.size)
@@ -272,6 +331,34 @@ def _stored(db: sqlite3.Connection) -> FrozenOrderedDict[str, StoredFile]:
             db, STORED, "SELECT path, hash, mtime_ns, size FROM graph_files"
         )
     )
+
+
+def _fixture_edges(db: sqlite3.Connection) -> FrozenList[Edge]:
+    match parse_paths(FrozenList(_stored(db))):
+        case InvalidPath():
+            return FrozenList()
+        case paths:
+            return fixture_edges(
+                fetch(
+                    db,
+                    FIXTURE_REQUESTS,
+                    "SELECT test, name FROM graph_requests",
+                ),
+                fetch(db, FIXTURES, "SELECT id, name FROM graph_fixtures"),
+                file_tree(paths),
+            )
+
+
+def _link_fixtures(db: sqlite3.Connection) -> None:
+    _ = db.execute("DELETE FROM graph_fixture_edges")
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_fixture_edges VALUES (?, ?, ?)",
+        ((edge.src, edge.dst, edge.path) for edge in _fixture_edges(db)),
+    )
+
+
+FIXTURE_USES_FROM: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges WHERE src = ?"
+FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges WHERE dst = ?"
 
 
 @final
@@ -335,6 +422,8 @@ class GraphStore:
             _forget(db, (*gone, *(file.path for file in fresh)))
             _update_stats(db, touched(stored, read))
             _insert(db, fresh)
+            if fresh or gone:
+                _link_fixtures(db)
             return SyncReport(len(present), len(fresh), len(gone))
 
     def is_exact(self, symbol_id: str) -> bool:
@@ -387,7 +476,22 @@ class GraphStore:
                 "SELECT n.src, n.path FROM graph_names n JOIN graph_symbols s ON s.id = n.src WHERE n.name = ? AND s.exact = 0",
                 (simple_name(symbol_id),),
             )
-        return edges_to(symbol_id, scip, names, self.kind_of(symbol_id), kinds)
+        return edges_to(
+            symbol_id,
+            (*scip, *self._fixture_uses(FIXTURE_USES_TO, symbol_id)),
+            names,
+            self.kind_of(symbol_id),
+            kinds,
+        )
+
+    def _fixture_uses(self, sql: str, symbol_id: str) -> FrozenList[Edge]:
+        with connect(self.path) as db:
+            return fetch(
+                db,
+                EDGES,
+                sql,
+                (EdgeKind.CALL.value, Evidence.FIXTURE.value, symbol_id),
+            )
 
     def _scip_from(self, symbol_id: str) -> FrozenList[Edge]:
         with connect(self.path) as db:
@@ -410,10 +514,15 @@ class GraphStore:
     def edges_from(
         self, symbol_id: str, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
-        if self.is_exact(symbol_id):
-            return of_kinds(self._scip_from(symbol_id), kinds)
-        return edges_from_names(
-            symbol_id, self._named_targets(symbol_id), kinds
+        found = (
+            self._scip_from(symbol_id)
+            if self.is_exact(symbol_id)
+            else edges_from_names(
+                symbol_id, self._named_targets(symbol_id), None
+            )
+        )
+        return of_kinds(
+            (*found, *self._fixture_uses(FIXTURE_USES_FROM, symbol_id)), kinds
         )
 
     def file_imports(self) -> FrozenList[FileImport]:

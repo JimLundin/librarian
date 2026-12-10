@@ -4,6 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
 from librarian.core.names import references
@@ -54,6 +55,8 @@ class ParsedFile:
     symbols: FrozenList[Symbol]
     names: FrozenList[NameRow]
     imports: FrozenList[ImportedPath]
+    fixtures: FrozenList[Fixture]
+    requests: FrozenList[FixtureRequest]
 
 
 @final
@@ -123,6 +126,7 @@ def touched(
 
 
 def parsed(path: str, data: bytes) -> ParsedFile:
+    sites = fixture_sites(path, data)
     return ParsedFile(
         FrozenList(extract(path, data).values()),
         FrozenList(
@@ -131,4 +135,6 @@ def parsed(path: str, data: bytes) -> ParsedFile:
             for name in names
         ),
         imported_paths(path, data),
+        sites.fixtures,
+        sites.requests,
     )

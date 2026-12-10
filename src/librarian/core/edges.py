@@ -38,6 +38,7 @@ class EdgeKind(StrEnum):
 class Evidence(StrEnum):
     SCIP = auto()
     NAME = auto()
+    FIXTURE = auto()
 
 
 CONTRACT_KINDS: Final = FrozenList(

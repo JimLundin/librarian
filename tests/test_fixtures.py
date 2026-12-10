@@ -1,0 +1,89 @@
+from itertools import starmap
+from typing import Final
+lazy from collections.abc import Mapping
+
+from ordered.types import FrozenList
+
+from librarian.core.edges import Edge, EdgeKind, Evidence
+from librarian.core.fixtures import (
+    Fixture,
+    FixtureRequest,
+    fixture_edges,
+    fixture_sites,
+)
+from librarian.core.tree import file_tree
+from tests.support import repo_path
+
+FIXTURE: Final = b"""\
+import pytest
+
+
+@pytest.fixture
+def repo():
+    return 1
+"""
+TEST: Final = b"""\
+def test_reads(repo, other: int, flag=True):
+    assert repo
+"""
+SAME_MODULE: Final = b"""\
+from pytest import fixture
+
+
+@fixture(scope="module")
+def repo():
+    return 2
+
+
+def test_reads(repo):
+    assert repo
+"""
+
+
+def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
+    sites = FrozenList(starmap(fixture_sites, sources.items()))
+    return fixture_edges(
+        FrozenList(request for site in sites for request in site.requests),
+        FrozenList(fixture for site in sites for fixture in site.fixtures),
+        file_tree(FrozenList(repo_path(path) for path in sources)),
+    )
+
+
+def _use(test: str, fixture: str) -> Edge:
+    path, _, _ = test.partition("::")
+    return Edge(test, fixture, EdgeKind.CALL, path, Evidence.FIXTURE)
+
+
+def test_sites_name_fixtures_and_the_parameters_of_tests() -> None:
+    assert fixture_sites("tests/a/test_x.py", SAME_MODULE).fixtures == (
+        FrozenList((Fixture("tests/a/test_x.py::repo", "repo"),))
+    )
+    assert fixture_sites("tests/a/test_x.py", TEST).requests == FrozenList((
+        FixtureRequest("tests/a/test_x.py::test_reads", "repo"),
+        FixtureRequest("tests/a/test_x.py::test_reads", "other"),
+        FixtureRequest("tests/a/test_x.py::test_reads", "flag"),
+    ))
+
+
+def test_a_parameter_uses_the_fixture_in_the_nearest_conftest() -> None:
+    assert _edges({
+        "tests/conftest.py": FIXTURE,
+        "tests/a/conftest.py": FIXTURE,
+        "tests/a/test_x.py": TEST,
+        "tests/b/conftest.py": FIXTURE,
+    }) == FrozenList((
+        _use("tests/a/test_x.py::test_reads", "tests/a/conftest.py::repo"),
+    ))
+
+
+def test_a_fixture_in_the_same_module_wins_over_a_conftest() -> None:
+    assert _edges({
+        "tests/conftest.py": FIXTURE,
+        "tests/a/test_x.py": SAME_MODULE,
+    }) == FrozenList((
+        _use("tests/a/test_x.py::test_reads", "tests/a/test_x.py::repo"),
+    ))
+
+
+def test_a_parameter_without_a_fixture_uses_nothing() -> None:
+    assert not _edges({"tests/a/test_x.py": TEST})
