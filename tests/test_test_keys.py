@@ -2,6 +2,7 @@ from hashlib import sha256
 from typing import Final
 lazy from collections.abc import Mapping, Sequence
 
+import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
@@ -273,3 +274,46 @@ def test_a_test_with_a_stale_recording_is_keyed_by_its_static_claim() -> None:
     more = DOUBLE + "\n\ndef test_more():\n    pass\n"
     stale = _session(FrozenOrderedDict({**SOURCES, "test_double.py": more}))
     assert _test_key(stale, "test_double") == _static(stale, "test_double.py")
+
+
+NESTED: Final = FrozenOrderedDict[str, str]((
+    ("src/pkg/wire.py", "def item(value):\n    return value\n"),
+    ("tools/recordings.py", "def repo_digest(repo):\n    return repo\n"),
+    ("tests/support.py", "def write_file(path):\n    return path\n"),
+    (
+        "tests/test_record.py",
+        "from tools.recordings import repo_digest\nfrom tests.support import write_file\nfrom pkg.wire import item\n\n\ndef test_record():\n    assert repo_digest(write_file(item(1))) == 1\n",
+    ),
+))
+
+
+def _nested_key(sources: Mapping[str, str]) -> Key:
+    session = _session(sources)
+    test = tracked_file(session.tree, "tests/test_record.py")
+    recording = Recording(
+        test.path,
+        _digest(sources["tests/test_record.py"]),
+        Commit("recorded"),
+        FrozenOrderedSet(
+            symbols(
+                "src/pkg/wire.py::item",
+                "tools/recordings.py::repo_digest",
+                "tests/support.py::write_file",
+                "tests/test_record.py::<toplevel>",
+                "tests/test_record.py::test_record",
+            )
+        ),
+        FrozenOrderedSet(),
+    )
+    return _key(session, reads_for_test(test, recording, session))
+
+
+@pytest.mark.parametrize(
+    "path", ["src/pkg/wire.py", "tools/recordings.py", "tests/support.py"]
+)
+def test_a_body_change_under_any_root_rekeys_the_test_that_ran_it(
+    path: str,
+) -> None:
+    changed = NESTED[path].replace("return", "return 2 *")
+    edited = FrozenOrderedDict({**NESTED, path: changed})
+    assert _nested_key(edited) != _nested_key(NESTED)
