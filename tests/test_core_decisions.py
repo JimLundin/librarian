@@ -1,65 +1,102 @@
 from typing import Final
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList
 
 from librarian.core.check import (
     BLOCKED,
     OPTIONS,
     Decision,
+    Proposed,
+    combined,
     decide,
     format_conflicts,
-    needed,
-    required,
+    proposed,
 )
+from librarian.core.claims import ClaimResult, Edit, Module, target_id
 from librarian.core.diff import Change, ChangeKind
-from librarian.core.edges import Edge, EdgeKind
-from librarian.core.leases import ClaimResult, Conflict, Lease, Mode, Request
-from librarian.core.notices import contract_changes, messages, subjects
-from librarian.core.symbols import SymbolId
+from librarian.core.holds import (
+    Agent,
+    AgentName,
+    Aspect,
+    BothWrite,
+    Claim,
+    Hold,
+    HoldId,
+    Intent,
+    WhileUnchanged,
+)
+from librarian.core.keys import Key
+from librarian.core.notices import committed, contract_changes
+from librarian.core.selection import Union
 from tests.support import repo_path, symbol
 
+A: Final = repo_path("a.py")
 F: Final = symbol("a.py::f")
-G: Final = symbol("a.py::g")
 SCOPE: Final = symbol("a.py::")
-B: Final = repo_path("b.py")
-U: Final = symbol("b.py::u")
-V: Final = symbol("b.py::v")
-W: Final = symbol("b.py::w")
-Y: Final = symbol("b.py::y")
-Z: Final = symbol("b.py::z")
-HELD: Final = Conflict(F, Mode.BODY, "other", Mode.BODY, "fix")
+SOURCE: Final = b"def f():\n    return 1\n\n\nclass C:\n    def m(self):\n        return 1\n"
+OTHER: Final = Hold(
+    HoldId(1),
+    Claim(
+        Agent(AgentName("other")),
+        FrozenList(),
+        Union(FrozenList()),
+        Intent("fix"),
+    ),
+    Key("k"),
+    None,
+    WhileUnchanged(),
+)
 
 
-def lease(agent: str, symbol_id: SymbolId) -> Lease:
-    return Lease(1, agent, symbol_id, Mode.READ, "", None, 0.0)
+def _edits(new: bytes) -> FrozenList[tuple[str, Aspect]]:
+    return FrozenList(
+        (str(target_id(edit.target)), edit.aspect)
+        for edit in proposed(A, SOURCE, new).edits
+    )
 
 
-def test_each_change_kind_requires_its_leases() -> None:
-    assert required(Change(F, ChangeKind.BODY, SCOPE)) == FrozenList((
-        Request(F, Mode.BODY),
-    ))
-    assert required(Change(F, ChangeKind.SIGNATURE, SCOPE)) == FrozenList((
-        Request(F, Mode.SIGNATURE),
-    ))
-    assert required(Change(F, ChangeKind.REMOVED, SCOPE)) == FrozenList((
-        Request(F, Mode.SIGNATURE),
-    ))
-    assert required(Change(F, ChangeKind.ADDED, SCOPE)) == FrozenList((
-        Request(SCOPE, Mode.ADD),
-        Request(F, Mode.SIGNATURE),
+def test_a_body_change_needs_a_body_write() -> None:
+    assert _edits(
+        SOURCE.replace(b"return 1\n\n", b"return 2\n\n", 1)
+    ) == FrozenList((("a.py::f", Aspect.BODY),))
+
+
+def test_a_signature_change_needs_a_signature_write() -> None:
+    assert _edits(SOURCE.replace(b"def f():", b"def f(x):")) == FrozenList((
+        ("a.py::f", Aspect.SIGNATURE),
     ))
 
 
-def test_needed_requests_are_unique_and_ordered() -> None:
-    changes = FrozenList((
-        Change(G, ChangeKind.ADDED, SCOPE),
-        Change(F, ChangeKind.ADDED, SCOPE),
+def test_a_removal_needs_a_signature_write() -> None:
+    assert _edits(
+        SOURCE.replace(b"def f():\n    return 1\n\n\n", b"")
+    ) == FrozenList((("a.py::f", Aspect.SIGNATURE),))
+
+
+def test_an_addition_needs_its_scope_members_and_its_signature() -> None:
+    top = SOURCE + b"\n\ndef g():\n    pass\n"
+    assert _edits(top) == FrozenList((
+        ("a.py::", Aspect.MEMBERS),
+        ("a.py::g", Aspect.SIGNATURE),
     ))
-    assert needed(changes) == FrozenList((
-        Request(SCOPE, Mode.ADD),
-        Request(G, Mode.SIGNATURE),
-        Request(F, Mode.SIGNATURE),
+    method = SOURCE + b"\n    def n(self):\n        pass\n"
+    assert _edits(method) == FrozenList((
+        ("a.py::C", Aspect.MEMBERS),
+        ("a.py::C.n", Aspect.SIGNATURE),
     ))
+
+
+def test_an_unchanged_source_proposes_nothing() -> None:
+    assert proposed(A, SOURCE, SOURCE) == Proposed(FrozenList(), FrozenList())
+
+
+def test_combined_proposals_keep_each_edit_once() -> None:
+    edit = Edit(Module(A), Aspect.MEMBERS)
+    change = Change(F, ChangeKind.BODY, SCOPE)
+    part = Proposed(FrozenList((change,)), FrozenList((edit,)))
+    assert combined((part, part)) == Proposed(
+        FrozenList((change, change)), FrozenList((edit,))
+    )
 
 
 def test_a_granted_claim_allows_the_changes() -> None:
@@ -86,7 +123,7 @@ def test_an_error_blocks_with_the_error() -> None:
 
 def test_conflicts_block_with_each_holder_listed() -> None:
     changes = FrozenList((Change(F, ChangeKind.BODY, SCOPE),))
-    conflicts = FrozenList((HELD,))
+    conflicts = FrozenList((BothWrite(OTHER, F, Aspect.BODY, Aspect.BODY),))
     decision = decide(changes, ClaimResult(FrozenList(), conflicts, error=None))
     assert decision == Decision(
         allowed=False,
@@ -96,7 +133,7 @@ def test_conflicts_block_with_each_holder_listed() -> None:
     )
     assert (
         format_conflicts(conflicts)
-        == f"{BLOCKED}\n  - a.py::f: you need body, other holds body (intent: 'fix')\n{OPTIONS}"
+        == f"{BLOCKED}\n  - a.py::f: you write its body, other writes its body (intent: 'fix')\n{OPTIONS}"
     )
 
 
@@ -108,46 +145,11 @@ def test_only_signature_and_removal_are_contract_changes() -> None:
     ))
 
 
-def test_subjects_are_the_symbol_then_its_users_in_order() -> None:
-    uses = FrozenList((
-        Edge(Z, F, EdgeKind.CALL, B),
-        Edge(Y, F, EdgeKind.TYPE, B),
-    ))
-    change = Change(F, ChangeKind.SIGNATURE, SCOPE)
-    assert subjects(change, uses) == FrozenList((F, Y, Z))
-
-
-def test_holders_of_the_symbol_and_its_users_get_one_message_each() -> None:
-    uses = FrozenList((
-        Edge(U, F, EdgeKind.TYPE, B),
-        Edge(U, F, EdgeKind.CALL, B),
-        Edge(V, F, EdgeKind.CALL, B),
-        Edge(W, F, EdgeKind.CALL, B),
-    ))
-    holders = FrozenOrderedDict({
-        F: FrozenList((lease("x", F), lease("me", F))),
-        U: FrozenList((lease("x", U),)),
-        V: FrozenList((lease("y", V),)),
-    })
-    change = Change(F, ChangeKind.SIGNATURE, SCOPE)
-    sent = messages("me", change, uses, holders)
-    tail = "Re-read it before relying on the old contract."
-    assert [(m.agent, m.symbol_id, m.text) for m in sent] == [
-        (
-            "x",
-            F,
-            f"me changed the signature of {F}. Your leased code depends on it: {F} (you hold it); b.py::u (calls it, uses its type). {tail}",
-        ),
-        (
-            "y",
-            F,
-            f"me changed the signature of {F}. Your leased code depends on it: b.py::v (calls it). {tail}",
-        ),
-    ]
-
-
-def test_a_removal_says_removed() -> None:
-    holders = FrozenOrderedDict({F: FrozenList((lease("x", F),))})
-    change = Change(F, ChangeKind.REMOVED, SCOPE)
-    (sent,) = messages("me", change, (), holders)
-    assert sent.text.startswith(f"me removed {F}. ")
+def test_a_commit_names_its_contract_changes() -> None:
+    me = AgentName("me")
+    changes = FrozenList(Change(F, kind, SCOPE) for kind in ChangeKind)
+    assert committed(me, changes) == (
+        f"me removed {F}; changed the signature of {F}"
+    )
+    body = FrozenList((Change(F, ChangeKind.BODY, SCOPE),))
+    assert committed(me, body) == "me changed code"

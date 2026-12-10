@@ -8,19 +8,20 @@ lazy from collections.abc import Mapping, Sequence
 
 from pydantic import Field, TypeAdapter
 
+from librarian.core.claims import AGENT_ENV, agent_name
 from librarian.core.codemap import page, summary
-from librarian.core.leases import AGENT_ENV, agent_name
 from librarian.core.writes import report
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces import hook
 from librarian.shell.interfaces.mcp import build_server
+lazy from librarian.core.holds import AgentName
 
 NO_AGENT: Final = "error: pass --agent or set LIBRARIAN_AGENT"
 OK: Final = 0
 REFUSED: Final = 1
 
 
-def _agent(value: str | None, environment: str | None) -> str:
+def _agent(value: str | None, environment: str | None) -> AgentName:
     found = agent_name(value, environment)
     if found is None:
         raise SystemExit(NO_AGENT)
@@ -94,7 +95,7 @@ COMMAND: Final = TypeAdapter[Command](Command)
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="librarian",
-        description="Symbol-level leases for parallel coding agents.",
+        description="Symbol-level holds for parallel coding agents.",
     )
     _ = parser.add_argument(
         "--repo", default=".", help="path inside the repository (default: cwd)"

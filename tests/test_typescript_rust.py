@@ -3,7 +3,8 @@ from typing import Final
 import pytest
 from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.diff import ChangeKind, diff_source
+from librarian.core.check import proposed
+from librarian.core.diff import ChangeKind
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import SymbolId, SymbolKind, extract
@@ -87,7 +88,7 @@ def kinds(
 ) -> FrozenOrderedDict[SymbolId, ChangeKind]:
     return FrozenOrderedDict(
         (c.symbol_id, c.kind)
-        for c in diff_source(repo_path(path), old.encode(), new.encode())
+        for c in proposed(repo_path(path), old.encode(), new.encode()).changes
     )
 
 
@@ -245,7 +246,7 @@ def test_rust_references_are_attributed_by_column() -> None:
     assert "total" in entry(refs, symbol("lib.rs::Invoice.amount"))
 
 
-def test_rust_leases_across_agents(librarian: Librarian) -> None:
+def test_rust_holds_across_agents(librarian: Librarian) -> None:
 
     body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
     field = RS.replace(

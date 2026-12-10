@@ -2,7 +2,8 @@ from typing import Final
 
 from ordered.types import FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.diff import ChangeKind, diff_source
+from librarian.core.check import proposed
+from librarian.core.diff import ChangeKind
 from librarian.core.symbols import SymbolId, extract
 from tests.support import BILLING, entry, repo_path, symbol, symbols
 
@@ -13,7 +14,7 @@ SRC: Final = BILLING.encode()
 def kinds(new: str) -> FrozenOrderedDict[SymbolId, ChangeKind]:
     return FrozenOrderedDict(
         (change.symbol_id, change.kind)
-        for change in diff_source(P, SRC, new.encode())
+        for change in proposed(P, SRC, new.encode()).changes
     )
 
 
@@ -85,7 +86,7 @@ def test_added_and_removed() -> None:
         "    @property\n    def vat(self):\n        return self.amount() * RATE\n",
         "",
     )
-    changes = {c.symbol_id: c for c in diff_source(P, SRC, new.encode())}
+    changes = {c.symbol_id: c for c in proposed(P, SRC, new.encode()).changes}
     added = entry(changes, symbol("billing.py::refund"))
     assert (added.kind, added.parent) == (
         ChangeKind.ADDED,
@@ -96,14 +97,16 @@ def test_added_and_removed() -> None:
 
 
 def test_unknown_language_is_whole_file() -> None:
-    changes = diff_source(repo_path("config.yaml"), b"a: 1\n", b"a: 2\n")
+    changes = proposed(repo_path("config.yaml"), b"a: 1\n", b"a: 2\n").changes
     assert [(c.symbol_id, c.kind) for c in changes] == [
         (symbol("config.yaml::*"), ChangeKind.BODY)
     ]
 
 
 def test_new_file() -> None:
-    changes = diff_source(repo_path("new.py"), None, b"def f():\n    pass\n")
+    changes = proposed(
+        repo_path("new.py"), None, b"def f():\n    pass\n"
+    ).changes
     assert symbol("new.py::f") in FrozenOrderedSet(
         c.symbol_id for c in changes if c.kind is ChangeKind.ADDED
     )

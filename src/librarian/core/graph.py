@@ -161,19 +161,6 @@ def is_test(symbol_id: SymbolId) -> bool:
     )
 
 
-def reads_to_claim(
-    symbols: Sequence[SymbolId],
-    dependencies: Sequence[Edge],
-    held: Sequence[SymbolId],
-) -> FrozenList[SymbolId]:
-    skip = FrozenOrderedSet((*held, *symbols))
-    return FrozenList(
-        dst
-        for dst in sorted(FrozenOrderedSet(edge.dst for edge in dependencies))
-        if dst not in skip
-    )
-
-
 def affected_tests(
     kinds: Mapping[SymbolId, SymbolKind],
 ) -> FrozenList[SymbolId]:

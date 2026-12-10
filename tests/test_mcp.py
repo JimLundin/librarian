@@ -39,10 +39,22 @@ type Call = Callable[..., Awaitable[JsonValue]]
 async def _claim_and_own(call: Call) -> None:
     match claimed := await call(
         "claim",
-        items=[{"symbol": "billing.py::total", "mode": "body"}],
+        writes=[{"symbol": "billing.py::total", "aspect": "body"}],
+        reads=["caller.py::report"],
         intent="fsum",
     ):
-        case {"ok": True, "granted": [{"agent": "a", "mode": "body"}]}:
+        case {
+            "ok": True,
+            "granted": [
+                {
+                    "agent": "a",
+                    "writes": [
+                        {"symbol": "billing.py::total", "aspect": "body"}
+                    ],
+                    "reads": ["caller.py::report"],
+                }
+            ],
+        }:
             pass
         case _:
             pytest.fail(f"claim was not granted: {claimed}")
@@ -51,7 +63,7 @@ async def _claim_and_own(call: Call) -> None:
             pass
         case owners:
             pytest.fail(f"unexpected owners: {owners}")
-    assert await call("my_leases")
+    assert await call("my_holds")
     assert await call("renew") == {"renewed": 1}
 
 
@@ -65,9 +77,6 @@ async def _read_the_graph(call: Call) -> None:
         "exact": True,
     } in deps
     assert await call("dependencies", symbol="caller.py::report")
-    reads = await call("suggest_reads", symbols=["caller.py::report"])
-    assert isinstance(reads, list)
-    assert {"symbol": "billing.py::total", "mode": "read"} not in reads
     impact = await call(
         "impact", symbols=["billing.py::total"], tests_only=True
     )
@@ -78,7 +87,7 @@ async def _read_files_and_finish(call: Call) -> None:
     assert await call("symbols", path="billing.py")
     assert await call("preview", path="billing.py") == []
     assert await call("notices") == []
-    assert await call("release") == {"released": 1}
+    assert await call("release") == {"released": 2}
 
 
 def test_every_tool_works_through_the_server(repo: Path) -> None:

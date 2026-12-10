@@ -7,8 +7,8 @@ from hypothesis import settings
 from librarian.shell.application import Librarian
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
-from librarian.shell.infrastructure.leases import LeaseStore
 from tests.support import (
     BILLING,
     INDEXED_PACKAGE,
@@ -32,12 +32,12 @@ def clock() -> FakeClock:
 
 
 @pytest.fixture
-def store(tmp_path: Path, clock: FakeClock) -> LeaseStore:
-    return LeaseStore(tmp_path / "leases.db", ttl=600, clock=clock)
+def store(tmp_path: Path, clock: FakeClock) -> HoldStore:
+    return HoldStore(tmp_path / "holds.db", ttl=600, clock=clock)
 
 
 @pytest.fixture
-def librarian(tmp_path: Path, store: LeaseStore) -> Librarian:
+def librarian(tmp_path: Path, store: HoldStore) -> Librarian:
     init(tmp_path)
     found = Checkout.at(tmp_path)
     assert found is not None

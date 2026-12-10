@@ -21,11 +21,13 @@ from librarian.core.holds import (
     WhileUnchanged,
     Write,
     WriteUnderRead,
+    Written,
     agent_claim,
     conflicts,
     drifted,
     fingerprint,
     widened,
+    written,
 )
 from librarian.core.keys import KeySession
 from librarian.core.selection import (
@@ -167,6 +169,28 @@ def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
     assert _conflicts(_claim(BOB, MODEL, mine), held) == (
         expected if clash else FrozenList()
     )
+
+
+def test_writes_to_a_symbol_not_yet_in_the_graph_conflict() -> None:
+    new = _symbol("src/a.py::added")
+    assert _conflicts(
+        _claim(BOB, new, Aspect.SIGNATURE), _claim(ALICE, new, Aspect.SIGNATURE)
+    ) == FrozenList((
+        BothWrite(
+            _hold(_claim(ALICE, new, Aspect.SIGNATURE)),
+            new.id,
+            Aspect.SIGNATURE,
+            Aspect.SIGNATURE,
+        ),
+    ))
+
+
+def test_a_write_to_a_file_writes_its_module() -> None:
+    module = Write(Exactly(tracked_file(TREE, "src/a.py")), Aspect.MEMBERS)
+    claim = agent_claim(ALICE, FrozenList((module,)), INTENT, TREE)
+    assert written(claim, TREE, GRAPH) == FrozenOrderedSet((
+        Written(symbol("src/a.py::"), Aspect.MEMBERS),
+    ))
 
 
 def test_members_conflict_with_signature() -> None:

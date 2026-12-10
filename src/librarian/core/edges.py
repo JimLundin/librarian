@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 from enum import StrEnum, auto
-from typing import Final, assert_never, final
+from typing import Final, final
 lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -16,24 +16,6 @@ class EdgeKind(StrEnum):
     IMPORT = auto()
     IMPLEMENTS = auto()
     REF = auto()
-
-    @property
-    def phrase(self) -> str:
-        match self:
-            case EdgeKind.CALL:
-                return "calls it"
-            case EdgeKind.TYPE:
-                return "uses its type"
-            case EdgeKind.MEMBER:
-                return "uses its fields"
-            case EdgeKind.IMPORT:
-                return "imports it"
-            case EdgeKind.IMPLEMENTS:
-                return "implements it"
-            case EdgeKind.REF:
-                return "refers to it"
-            case _:
-                assert_never(self)
 
 
 class Evidence(StrEnum):

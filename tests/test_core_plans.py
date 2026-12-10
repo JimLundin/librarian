@@ -7,9 +7,7 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import NameUse, edges_to
 from librarian.core.indexers import IndexPlan, given
-from librarian.core.leases import Lease, Mode, Request, plan_claim
 from librarian.core.symbols import Position, Span, Symbol, SymbolId, SymbolKind
-from librarian.core.views import LeaseView, lease_views
 from tests.support import repo_path, symbol
 
 F: Final = symbol("a.py::f")
@@ -32,10 +30,6 @@ def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Symbol:
     )
 
 
-def lease(agent: str, mode: Mode) -> Lease:
-    return Lease(1, agent, F, mode, "", "abc", 5.0)
-
-
 def test_changes_carry_the_parent_of_their_symbol() -> None:
     old = FrozenOrderedDict({F: _symbol(F, OLD, "1"), G: _symbol(G, GONE, "1")})
     new = FrozenOrderedDict({F: _symbol(F, NEW, "2")})
@@ -55,39 +49,7 @@ def test_name_uses_point_at_the_symbol_from_their_path() -> None:
     ))
 
 
-def test_an_agent_upgrading_its_own_lease_does_not_conflict() -> None:
-    held = FrozenList((lease("a", Mode.READ),))
-    request = Request(F, Mode.SIGNATURE)
-    claim = plan_claim("a", (request,), held, held=1, cap=2)
-    assert claim.inserts == FrozenList((request,))
-    assert claim.conflicts == FrozenList()
-    assert claim.error is None
-
-
-def test_the_cap_admits_exactly_its_count_and_refuses_one_more() -> None:
-    requests = FrozenList((Request(F, Mode.BODY), Request(G, Mode.BODY)))
-    assert plan_claim("a", requests, (), held=1, cap=3).inserts == requests
-    refused = plan_claim("a", requests, (), held=2, cap=3)
-    assert refused.inserts == FrozenList()
-    assert refused.conflicts == FrozenList()
-    assert refused.error == "lease cap reached: 2 held + 2 requested > 3"
-
-
 def test_given_commands_make_a_plan_with_nothing_else() -> None:
     assert given(("a", "b")) == IndexPlan(
         FrozenList(), FrozenList(("a", "b")), FrozenList(), None
     )
-
-
-def test_a_lease_view_keeps_its_base_commit() -> None:
-    assert lease_views((lease("a", Mode.BODY),)) == FrozenList((
-        LeaseView(
-            id=1,
-            agent="a",
-            symbol=str(F),
-            mode="body",
-            intent="",
-            base_commit="abc",
-            expires_at=5.0,
-        ),
-    ))

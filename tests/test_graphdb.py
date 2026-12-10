@@ -4,18 +4,17 @@ lazy from pathlib import Path
 from ordered.types import FrozenOrderedSet
 
 from librarian.core.graph import is_test
-from librarian.core.leases import Mode
+from librarian.core.holds import Aspect
 from librarian.core.sync import Refresh, SyncReport
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
-from librarian.shell.infrastructure.leases import LeaseStore
 from librarian.shell.infrastructure.shared.database import connect
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import (
+    claim,
     dependents,
     entry,
     librarian_at,
     make_repo,
-    requests,
     settled,
     symbol,
     symbols,
@@ -120,26 +119,23 @@ def test_is_test() -> None:
     assert not is_test(symbol("src/contest.py::run"))
 
 
-def test_graph_lives_next_to_leases_and_queries_with_sql(repo: Path) -> None:
-    _ = synced(make_repo(repo))
-    leases = LeaseStore(librarian_at(repo).leases.path)
-    _ = leases.claim(
-        "b", requests(Mode.BODY, symbol("billing.py::Invoice.amount"))
-    )
-    db = sqlite3.connect(librarian_at(repo).leases.path)
+def test_graph_lives_next_to_holds_and_queries_with_sql(repo: Path) -> None:
+    found = synced(make_repo(repo))
+    assert claim(
+        found, "b", Aspect.BODY, symbol("billing.py::Invoice.amount")
+    ).ok
+    db = sqlite3.connect(found.holds.path)
     rows = db.execute(
-        "SELECT l.agent, e.src FROM graph_edges e JOIN leases l ON l.symbol_id = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
+        "SELECT h.agent, e.src FROM graph_edges e JOIN holds h JOIN json_each(h.terms, '$.edits') w ON json_extract(w.value, '$.target.id') = e.src WHERE e.dst = 'billing.py::total' AND e.kind = 'call'"
     ).fetchall()
     db.close()
     assert rows == [("b", "billing.py::Invoice.amount")]
 
 
-def test_old_graph_schema_is_rebuilt_without_touching_leases(
-    repo: Path,
-) -> None:
-    path = librarian_at(repo).leases.path
-    leases = LeaseStore(path)
-    _ = leases.claim("a", requests(Mode.BODY, symbol("billing.py::total")))
+def test_old_graph_schema_is_rebuilt_without_touching_holds(repo: Path) -> None:
+    found = librarian_at(repo)
+    path = found.holds.path
+    assert claim(found, "a", Aspect.BODY, symbol("billing.py::total")).ok
     db = sqlite3.connect(path)
     _ = db.executescript(
         "DROP TABLE graph_files; CREATE TABLE graph_files (path TEXT, hash TEXT, source TEXT); DELETE FROM graph_meta;"
@@ -150,5 +146,5 @@ def test_old_graph_schema_is_rebuilt_without_touching_leases(
     assert graph.graph.kind_of(symbol("billing.py::total")) is not None
     with connect(path) as db:
         assert schema_version(db) == SCHEMA_VERSION
-    (lease,) = leases.who_owns(symbol("billing.py::total"))
-    assert lease.agent == "a"
+    (held,) = found.who_owns(symbol("billing.py::total"))
+    assert held.agent == "a"

@@ -13,6 +13,7 @@ from librarian.core.edges import CONTRACT_KINDS
 from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
     Defines,
+    One,
     Under,
     Union,
     Uses,
@@ -22,7 +23,7 @@ from librarian.core.selection import (
 )
 lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.symbols import SymbolId, module_id
 lazy from librarian.core.tree import FileTree
 
 AgentName = NewType("AgentName", str)
@@ -104,7 +105,7 @@ class Hold:
     id: HoldId
     claim: Claim
     fingerprint: Key
-    base: Commit
+    base: Commit | None
     until: At | WhileUnchanged
 
 
@@ -149,17 +150,31 @@ def widened(claim: Claim, wider: Selection) -> Claim:
     return replace(claim, reads=Union(FrozenList((claim.reads, wider))))
 
 
-def _written(
+def _targets(
+    selection: Selection, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[SymbolId]:
+    match selection:
+        case One(symbol=symbol):
+            return FrozenOrderedSet((symbol.id,))
+        case _:
+            found = select(selection, tree, graph)
+            return FrozenOrderedSet((
+                *(module_id(file.path) for file in files_of(found)),
+                *(symbol.id for symbol in symbols_of(found)),
+            ))
+
+
+def written(
     claim: Claim, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Written]:
     return FrozenOrderedSet(
-        Written(symbol.id, write.aspect)
+        Written(symbol, write.aspect)
         for write in claim.writes
-        for symbol in symbols_of(select(write.selection, tree, graph))
+        for symbol in _targets(write.selection, tree, graph)
     )
 
 
-def _read(
+def read_symbols(
     claim: Claim, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
@@ -167,17 +182,17 @@ def _read(
     )
 
 
-def _signatures(written: OrderedSet[Written]) -> FrozenOrderedSet[SymbolId]:
+def _signatures(writes: OrderedSet[Written]) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
-        write.symbol for write in written if write.aspect is Aspect.SIGNATURE
+        write.symbol for write in writes if write.aspect is Aspect.SIGNATURE
     )
 
 
 def _against(
     claim: Claim, hold: Hold, tree: FileTree, graph: Graph
 ) -> FrozenList[Conflict]:
-    wanted = _written(claim, tree, graph)
-    held = _written(hold.claim, tree, graph)
+    wanted = written(claim, tree, graph)
+    held = written(hold.claim, tree, graph)
     both = (
         BothWrite(hold, mine.symbol, mine.aspect, theirs.aspect)
         for mine in wanted
@@ -186,11 +201,12 @@ def _against(
     )
     under_their_reads = (
         WriteUnderRead(hold, symbol, claim.holder)
-        for symbol in _signatures(wanted) & _read(hold.claim, tree, graph)
+        for symbol in _signatures(wanted)
+        & read_symbols(hold.claim, tree, graph)
     )
     under_my_reads = (
         WriteUnderRead(hold, symbol, hold.claim.holder)
-        for symbol in _signatures(held) & _read(claim, tree, graph)
+        for symbol in _signatures(held) & read_symbols(claim, tree, graph)
     )
     return FrozenList((*both, *under_their_reads, *under_my_reads))
 

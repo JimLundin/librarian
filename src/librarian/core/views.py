@@ -3,27 +3,33 @@ lazy from collections.abc import Sequence
 
 from ordered.types import FrozenList
 
+from librarian.core.claims import describe, target_id
 from librarian.core.edges import Edge, Evidence
 from librarian.core.graph import nearest_first
-from librarian.core.leases import ClaimResult, Lease, Mode
-from librarian.core.symbols import DECLARATIONS, Symbol, SymbolId
+from librarian.core.symbols import DECLARATIONS, Symbol
+lazy from librarian.core.claims import ClaimResult, Held
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.wire import Listed
 
 
-class LeaseView(TypedDict, closed=True):
+class WriteView(TypedDict, closed=True):
+    symbol: str
+    aspect: str
+
+
+class HoldView(TypedDict, closed=True):
     id: int
     agent: str
-    symbol: str
-    mode: str
+    writes: Listed[WriteView]
+    reads: Listed[str]
     intent: str
-    base_commit: str | None
+    base: str | None
     expires_at: float
 
 
 class ClaimView(TypedDict, closed=True):
     ok: bool
-    granted: Listed[LeaseView]
+    granted: Listed[HoldView]
     conflicts: Listed[str]
     error: str | None
 
@@ -49,11 +55,6 @@ class EdgeView(TypedDict, closed=True):
     exact: bool
 
 
-class ReadSuggestion(TypedDict, closed=True):
-    symbol: str
-    mode: str
-
-
 class Hop(TypedDict, closed=True):
     symbol: str
     hops: int
@@ -64,26 +65,33 @@ class ImpactView(TypedDict, closed=True):
     tests: Listed[str]
 
 
-def lease_views(leases: Sequence[Lease]) -> Listed[LeaseView]:
+def hold_views(holds: Sequence[Held]) -> Listed[HoldView]:
     return FrozenList(
-        LeaseView(
-            id=lease.id,
-            agent=lease.agent,
-            symbol=str(lease.symbol_id),
-            mode=lease.mode.value,
-            intent=lease.intent,
-            base_commit=lease.base_commit,
-            expires_at=lease.expires_at,
+        HoldView(
+            id=held.id,
+            agent=held.agent,
+            writes=FrozenList(
+                WriteView(
+                    symbol=str(target_id(edit.target)), aspect=edit.aspect.value
+                )
+                for edit in held.terms.edits
+            ),
+            reads=FrozenList(
+                str(target_id(target)) for target in held.terms.reads
+            ),
+            intent=held.terms.intent,
+            base=held.base,
+            expires_at=held.expires_at,
         )
-        for lease in leases
+        for held in holds
     )
 
 
 def claim_view(result: ClaimResult) -> ClaimView:
     return ClaimView(
         ok=result.ok,
-        granted=lease_views(result.granted),
-        conflicts=FrozenList(str(conflict) for conflict in result.conflicts),
+        granted=hold_views(result.granted),
+        conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,
     )
 
@@ -109,13 +117,6 @@ def edge_views(edges: Sequence[Edge]) -> Listed[EdgeView]:
             exact=edge.evidence is Evidence.SCIP,
         )
         for edge in edges
-    )
-
-
-def read_suggestions(symbols: Sequence[SymbolId]) -> Listed[ReadSuggestion]:
-    return FrozenList(
-        ReadSuggestion(symbol=str(symbol), mode=Mode.READ.value)
-        for symbol in symbols
     )
 
 

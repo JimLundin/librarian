@@ -1,7 +1,7 @@
 [project]
 name = "librarian"
 version = "0.3.0"
-description = "Symbol-level leases for parallel coding agents (part of Orchestra)"
+description = "Symbol-level holds for parallel coding agents (part of Orchestra)"
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [

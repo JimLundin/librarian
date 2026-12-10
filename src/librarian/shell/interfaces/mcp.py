@@ -4,55 +4,65 @@ from typing import Final, final
 lazy from collections.abc import Sequence
 
 from mcp.server.mcpserver import MCPServer
-from ordered.types import FrozenList
+from ordered.types import FrozenList, FrozenOrderedDict
 
-from librarian.core.leases import Mode, Request, agent_name
+from librarian.core.claims import (
+    ClaimResult,
+    Edit,
+    Terms,
+    UnknownSymbol,
+    agent_name,
+)
+from librarian.core.holds import Aspect, Intent
 from librarian.core.symbols import read_symbol_id
+from librarian.core.tree import InvalidPath
 from librarian.core.views import (
     ClaimView,
     EdgeView,
+    HoldView,
     ImpactView,
-    LeaseView,
-    ReadSuggestion,
     Released,
     Renewed,
     SymbolView,
     claim_view,
     edge_views,
+    hold_views,
     impact_view,
-    lease_views,
-    read_suggestions,
     symbol_views,
 )
+lazy from librarian.core.claims import Target
 lazy from librarian.core.edges import EdgeKind
+lazy from librarian.core.holds import AgentName
+lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.wire import Listed
 lazy from librarian.shell.application import Librarian
 
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 
-CLAIM: Final = 'Claim symbols before editing them. All are granted or none. items: [{"symbol": "path/to/file.py::Class.method", "mode": "read|body|signature|add"}]. Use "body" to change internals, "signature" to change or remove a contract, "read" for code you depend on, "add" on a scope ("path::" or a class) to add new symbols in it. State your intent: other agents see it on conflict.'
-RENEW: Final = "Extend all your leases. Call every few minutes while you work."
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads what your writes use; list in reads any other symbols you rely on, or "path::" for a whole file. State your intent: other agents see it on conflict.'
+RENEW: Final = "Extend all your holds. Call every few minutes while you work."
 RELEASE: Final = (
-    "Release leases on the given symbols, or all of yours when you finish."
+    "Release your holds on the given symbols, or all of them when you finish."
 )
-WHO_OWNS: Final = "Who holds leases on a symbol, in which mode, and why."
-MY_LEASES: Final = "Everything you currently hold."
-NOTICES: Final = "Contract changes by other agents that affect code you hold. Check before finishing."
+WHO_OWNS: Final = "Which holds write or read a symbol, by whom and why."
+MY_HOLDS: Final = "Everything you currently hold."
+NOTICES: Final = (
+    "Changes by other agents to code your holds read. Check before finishing."
+)
 SYMBOLS: Final = "List the symbols in a file with their ids, kinds and line ranges, to know what to claim."
-DEPENDENTS: Final = "Who uses this symbol, and how (kind: call | type | member | import | implements | ref; exact: from the SCIP index, else matched by name). These are who gets a notice if you change its signature."
+DEPENDENTS: Final = "Who uses this symbol, and how (kind: call | type | member | import | implements | ref; exact: from the SCIP index, else matched by name). Their holds read it, so changing its signature clashes with them."
 DEPENDENCIES: Final = "What this symbol uses, and how."
-SUGGEST_READS: Final = "Read leases worth claiming for the symbols you plan to edit: the contracts they call, construct, read fields of or implement (not mere imports), minus what you already hold. Pass the result to claim()."
 IMPACT: Final = "Everything that transitively depends on these symbols (callers of callers, implementors, ...), with distance in hops, plus the tests that reach them. Use it to judge how risky a signature change is and which tests to run."
 PREVIEW: Final = (
-    "Symbol-level diff of a file against HEAD: what you would need leases for."
+    "Symbol-level diff of a file against HEAD: what you would need to hold."
 )
 
 
 @final
 @dataclass(frozen=True, slots=True)
-class ClaimItem:
+class WriteItem:
     symbol: str
-    mode: Mode
+    aspect: Aspect
 
 
 @final
@@ -67,7 +77,7 @@ class Tools:
     librarian: Librarian
     agent: str | None
 
-    def _who(self, agent: str | None) -> str:
+    def _who(self, agent: str | None) -> AgentName:
         name = agent_name(agent, self.agent)
         if name is None:
             raise MissingAgentError
@@ -76,18 +86,52 @@ class Tools:
     def _path(self, path: str) -> str:
         return self.librarian.relative(PurePath(path))
 
+    def _resolve(
+        self, symbols: Sequence[str]
+    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+        return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
+
+    def _claim(
+        self,
+        agent: AgentName,
+        edits: Sequence[Edit],
+        reads: Sequence[str],
+        intent: str,
+    ) -> ClaimView:
+        match self._resolve(reads):
+            case UnknownSymbol() | InvalidPath() as refused:
+                return claim_view(
+                    ClaimResult(FrozenList(), FrozenList(), str(refused))
+                )
+            case targets:
+                terms = Terms(
+                    FrozenList(edits),
+                    FrozenList(targets.values()),
+                    Intent(intent),
+                )
+                return claim_view(self.librarian.claim(agent, terms))
+
     def claim(
         self,
-        items: Sequence[ClaimItem],
+        writes: Sequence[WriteItem] = (),
+        reads: Sequence[str] = (),
         intent: str = "",
         agent: str | None = None,
     ) -> ClaimView:
-        requests = FrozenList(
-            Request(read_symbol_id(item.symbol), item.mode) for item in items
-        )
-        return claim_view(
-            self.librarian.claim(self._who(agent), requests, intent)
-        )
+        who = self._who(agent)
+        match self._resolve(FrozenList(item.symbol for item in writes)):
+            case UnknownSymbol() | InvalidPath() as refused:
+                return claim_view(
+                    ClaimResult(FrozenList(), FrozenList(), str(refused))
+                )
+            case targets:
+                edits = FrozenList(
+                    Edit(target, item.aspect)
+                    for item in writes
+                    if (target := targets.get(read_symbol_id(item.symbol)))
+                    is not None
+                )
+                return self._claim(who, edits, reads, intent)
 
     def renew(self, agent: str | None = None) -> Renewed:
         return Renewed(renewed=self.librarian.renew(self._who(agent)))
@@ -101,11 +145,11 @@ class Tools:
             )
         )
 
-    def who_owns(self, symbol: str) -> Listed[LeaseView]:
-        return lease_views(self.librarian.who_owns(read_symbol_id(symbol)))
+    def who_owns(self, symbol: str) -> Listed[HoldView]:
+        return hold_views(self.librarian.who_owns(read_symbol_id(symbol)))
 
-    def my_leases(self, agent: str | None = None) -> Listed[LeaseView]:
-        return lease_views(self.librarian.held(self._who(agent)))
+    def my_holds(self, agent: str | None = None) -> Listed[HoldView]:
+        return hold_views(self.librarian.held(self._who(agent)))
 
     def notices(self, agent: str | None = None) -> Listed[str]:
         return FrozenList(
@@ -128,15 +172,6 @@ class Tools:
     ) -> Listed[EdgeView]:
         return edge_views(
             self.librarian.dependencies(read_symbol_id(symbol), kinds)
-        )
-
-    def suggest_reads(
-        self, symbols: Sequence[str], agent: str | None = None
-    ) -> Listed[ReadSuggestion]:
-        return read_suggestions(
-            self.librarian.reads_to_claim(
-                self._who(agent), FrozenList(map(read_symbol_id, symbols))
-            )
         )
 
     def impact(
@@ -166,12 +201,11 @@ def build_server(librarian: Librarian, agent: str | None) -> MCPServer:
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)
     server.add_tool(tools.who_owns, description=WHO_OWNS)
-    server.add_tool(tools.my_leases, description=MY_LEASES)
+    server.add_tool(tools.my_holds, description=MY_HOLDS)
     server.add_tool(tools.notices, description=NOTICES)
     server.add_tool(tools.symbols, description=SYMBOLS)
     server.add_tool(tools.dependents, description=DEPENDENTS)
     server.add_tool(tools.dependencies, description=DEPENDENCIES)
-    server.add_tool(tools.suggest_reads, description=SUGGEST_READS)
     server.add_tool(tools.impact, description=IMPACT)
     server.add_tool(tools.preview, description=PREVIEW)
     return server

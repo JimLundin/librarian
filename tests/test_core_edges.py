@@ -16,17 +16,6 @@ from librarian.core.languages import (
 from tests.support import repo_path, symbol
 
 
-def test_each_edge_kind_reads_as_a_phrase() -> None:
-    assert [kind.phrase for kind in EdgeKind] == [
-        "calls it",
-        "uses its type",
-        "uses its fields",
-        "imports it",
-        "implements it",
-        "refers to it",
-    ]
-
-
 def test_every_kind_but_import_is_a_contract() -> None:
     assert (
         FrozenList((

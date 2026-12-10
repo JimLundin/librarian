@@ -2,14 +2,15 @@ from dataclasses import dataclass
 from shutil import which
 from time import monotonic, sleep
 from typing import Final, final
-lazy from collections.abc import Callable, Mapping
+lazy from collections.abc import Callable, Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
-from librarian.core.leases import Mode, Request
+from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.holds import AgentName, Aspect, Intent
 from librarian.core.selection import files_of, select
 from librarian.core.symbols import SymbolId, parse_symbol_id
 from librarian.core.tree import (
@@ -129,8 +130,24 @@ def symbols(*texts: str) -> FrozenList[SymbolId]:
     return FrozenList(map(symbol, texts))
 
 
-def requests(mode: Mode, *symbol_ids: SymbolId) -> FrozenList[Request]:
-    return FrozenList(Request(sid, mode) for sid in symbol_ids)
+def claim(
+    found: Librarian,
+    agent: str,
+    aspect: Aspect,
+    *symbol_ids: SymbolId,
+    reads: Sequence[SymbolId] = (),
+) -> ClaimResult:
+    targets = found.resolve(FrozenList(symbol_ids))
+    widening = found.resolve(FrozenList(reads))
+    assert isinstance(targets, FrozenOrderedDict)
+    assert isinstance(widening, FrozenOrderedDict)
+    edits = FrozenList(Edit(target, aspect) for target in targets.values())
+    terms = Terms(edits, FrozenList(widening.values()), Intent(""))
+    return found.claim(AgentName(agent), terms)
+
+
+def read(found: Librarian, agent: str, *symbol_ids: SymbolId) -> ClaimResult:
+    return claim(found, agent, Aspect.BODY, reads=symbol_ids)
 
 
 def dependents(

@@ -42,7 +42,7 @@ from librarian.shell.infrastructure.shared.files import (
 )
 
 STATE_DIR: Final = "librarian"
-DATABASE: Final = "leases.db"
+DATABASE: Final = "librarian.db"
 WORKTREE_CHANGES: Final = (
     GIT_STATUS_WT_MODIFIED
     | GIT_STATUS_WT_DELETED

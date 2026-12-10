@@ -1,19 +1,34 @@
 from dataclasses import dataclass
 from functools import partial
-from typing import TYPE_CHECKING, Final, final
+from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path, PurePath
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.check import AUTO_INTENT, Decision, decide, needed
+from librarian.core.check import (
+    AUTO_INTENT,
+    Decision,
+    Proposed,
+    combined,
+    decide,
+    proposed,
+)
+from librarian.core.claims import (
+    ClaimResult,
+    Terms,
+    dropped,
+    plan_claim,
+    released,
+    resolve,
+    touching,
+)
 from librarian.core.codemap import CodeMap
-from librarian.core.diff import Change, diff_source
-from librarian.core.edges import CONTRACT_KINDS, Edge, EdgeKind
-from librarian.core.graph import Impact, affected_tests, reads_to_claim
+from librarian.core.graph import Impact, affected_tests
+from librarian.core.holds import AgentName, Commit
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
-from librarian.core.notices import contract_changes, messages, subjects
+from librarian.core.notices import by_others, since_base
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
@@ -21,13 +36,14 @@ from librarian.core.tree import InvalidPath, RepoPath, parse_path
 from librarian.core.writes import WriteRequest, new_content
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles, available
-from librarian.shell.infrastructure.leases import LeaseStore
+lazy from librarian.core.claims import Held, Target, UnknownSymbol
+lazy from librarian.core.diff import Change
+lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.notices import Notice
 lazy from librarian.core.scip import IndexMeta
-
-if TYPE_CHECKING:
-    from librarian.core.leases import ClaimResult, Lease, Notice, Request
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -36,21 +52,25 @@ TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
 
 
+def _proposed(path: str, old: bytes | None, new: bytes | None) -> Proposed:
+    match parse_path(path):
+        case RepoPath() as found:
+            return proposed(found, old, new)
+        case _:
+            return Proposed(FrozenList(), FrozenList())
+
+
 def _diff(
     path: str, old: bytes | None, new: bytes | None
 ) -> FrozenList[Change]:
-    match parse_path(path):
-        case RepoPath() as found:
-            return diff_source(found, old, new)
-        case _:
-            return FrozenList()
+    return _proposed(path, old, new).changes
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Librarian:
     checkout: Checkout
-    leases: LeaseStore
+    holds: HoldStore
     graph: GraphStore
     index: IndexFiles
     indexers: str | None = None
@@ -66,7 +86,7 @@ class Librarian:
                 path = checkout.database(environment.get(DB_ENV))
                 return cls(
                     checkout,
-                    LeaseStore(path),
+                    HoldStore(path),
                     GraphStore.open(path),
                     IndexFiles.beside(path, environment.get(INDEX_ENV)),
                     environment.get(INDEXER_ENV),
@@ -85,6 +105,9 @@ class Librarian:
 
     def refresh(self) -> Refresh:
         _ = self._reindex(())
+        return self._sync()
+
+    def _sync(self) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
@@ -115,29 +138,74 @@ class Librarian:
             self.checkout.read(path),
         )
 
-    def claim(
-        self, agent: str, requests: Sequence[Request], intent: str
-    ) -> ClaimResult:
-        return self.leases.claim(
-            agent, requests, intent, self.checkout.head_commit()
-        )
+    def _base(self) -> Commit | None:
+        match self.checkout.head_commit():
+            case None:
+                return None
+            case head:
+                return Commit(head)
 
-    def renew(self, agent: str) -> int:
-        return self.leases.renew(agent)
+    def _session(self) -> KeySession | InvalidPath:
+        _ = self._sync()
+        return self.keys()
 
-    def release(self, agent: str, symbols: Sequence[SymbolId] = ()) -> int:
-        return self.leases.release(agent, symbols)
+    def resolve(
+        self, symbols: Sequence[SymbolId]
+    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+        match self._session():
+            case InvalidPath() as invalid:
+                return invalid
+            case session:
+                return resolve(symbols, session.graph)
 
-    def held(self, agent: str | None) -> FrozenList[Lease]:
-        return self.leases.leases_for(agent) if agent else self.leases.active()
+    def claim(self, agent: AgentName, terms: Terms) -> ClaimResult:
+        match self._session():
+            case InvalidPath() as invalid:
+                return ClaimResult(FrozenList(), FrozenList(), str(invalid))
+            case session:
+                return self.holds.claim(
+                    agent,
+                    partial(plan_claim, agent, terms, session),
+                    self._base(),
+                )
 
-    def who_owns(self, symbol: SymbolId) -> FrozenList[Lease]:
-        return self.leases.who_owns(symbol)
+    def renew(self, agent: AgentName) -> int:
+        return self.holds.renew(agent)
+
+    def release(
+        self, agent: AgentName, symbols: Sequence[SymbolId] = ()
+    ) -> int:
+        if not symbols:
+            return self.holds.release(agent, dropped)
+        match self._session():
+            case InvalidPath():
+                return 0
+            case session:
+                return self.holds.release(
+                    agent, partial(released, FrozenOrderedSet(symbols), session)
+                )
+
+    def held(self, agent: AgentName) -> FrozenList[Held]:
+        return self.holds.holds_for(agent)
+
+    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]:
+        match self._session():
+            case InvalidPath():
+                return FrozenList()
+            case session:
+                return touching(symbol, self.holds.active(), session)
 
     def notices(
-        self, agent: str, *, mark_seen: bool = True
+        self, agent: AgentName, *, mark_seen: bool = True
     ) -> FrozenList[Notice]:
-        return self.leases.notices(agent, mark_seen=mark_seen)
+        match self._session():
+            case InvalidPath():
+                pass
+            case session:
+                _ = self.holds.drift(
+                    partial(since_base, agent, session, self._base())
+                )
+        return self.holds.notices(agent, mark_seen=mark_seen)
 
     def dependents(
         self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None = None
@@ -156,20 +224,6 @@ class Librarian:
         reach = graph.impact(symbols, depth)
         return Impact(reach, affected_tests(graph.kinds((*symbols, *reach))))
 
-    def reads_to_claim(
-        self, agent: str, symbols: Sequence[SymbolId]
-    ) -> FrozenList[SymbolId]:
-        graph = self._current()
-        uses = FrozenList(
-            edge
-            for symbol in symbols
-            for edge in graph.edges_from(symbol, CONTRACT_KINDS)
-        )
-        held = FrozenList(
-            lease.symbol_id for lease in self.leases.leases_for(agent)
-        )
-        return reads_to_claim(symbols, uses, held)
-
     def keys(self) -> KeySession | InvalidPath:
         match self.checkout.tree():
             case InvalidPath() as invalid:
@@ -185,9 +239,14 @@ class Librarian:
                     self.checkout.digests(tree),
                 )
 
-    def _check(self, agent: str, changes: Sequence[Change]) -> Decision:
+    def _check(self, agent: AgentName, change: Proposed) -> Decision:
+        if not change.edits:
+            return decide(
+                change.changes, ClaimResult(FrozenList(), FrozenList(), None)
+            )
         return decide(
-            changes, self.leases.claim(agent, needed(changes), AUTO_INTENT)
+            change.changes,
+            self.claim(agent, Terms(change.edits, FrozenList(), AUTO_INTENT)),
         )
 
     def _check_edit(self, request: WriteRequest, path: str) -> Decision | None:
@@ -195,9 +254,9 @@ class Librarian:
         match new_content(request.tool, request.tool_input, current):
             case None:
                 return None
-            case proposed:
+            case content:
                 return self._check(
-                    request.agent, _diff(path, current, proposed)
+                    AgentName(request.agent), _proposed(path, current, content)
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -207,24 +266,35 @@ class Librarian:
             case path:
                 return self._check_edit(request, path)
 
-    def _staged_changes(self, paths: Sequence[str]) -> FrozenList[Change]:
-        return FrozenList(
-            change
-            for path in paths
-            for change in _diff(
-                path,
-                self.checkout.read_revision(path),
-                self.checkout.read_staged(path),
+    def _staged(self, paths: Sequence[str]) -> Proposed:
+        return combined(
+            FrozenList(
+                _proposed(
+                    path,
+                    self.checkout.read_revision(path),
+                    self.checkout.read_staged(path),
+                )
+                for path in paths
             )
         )
 
-    def gate(self, agent: str, *, notify: bool) -> Decision:
+    def gate(self, agent: AgentName, *, notify: bool) -> Decision:
         paths = self.checkout.staged_paths()
-        changes = self._staged_changes(paths)
-        decision = self._check(agent, changes)
-        _ = self._notify(agent, changes if decision.allowed and notify else ())
+        staged = self._staged(paths)
+        decision = self._check(agent, staged)
+        if decision.allowed and notify and staged.changes:
+            _ = self._notify(agent, staged.changes)
         _ = self._reindex(paths)
         return decision
+
+    def _notify(self, author: AgentName, changes: Sequence[Change]) -> int:
+        match self._session():
+            case InvalidPath():
+                return 0
+            case session:
+                return self.holds.drift(
+                    partial(by_others, author, changes, session, self._base())
+                )
 
     def _index_source(
         self, built: IndexMeta | None, staged: Sequence[str]
@@ -242,18 +312,6 @@ class Librarian:
         return stale(built, self._index_source(built, staged)) and (
             self._rebuild()
         )
-
-    def _notify_one(self, author: str, change: Change) -> int:
-        uses = self.graph.edges_to(change.symbol_id, CONTRACT_KINDS)
-        holders = FrozenOrderedDict(
-            (sid, self.leases.who_owns(sid)) for sid in subjects(change, uses)
-        )
-        return self.leases.post(messages(author, change, uses, holders))
-
-    def _notify(self, author: str, changes: Sequence[Change]) -> int:
-        contract = contract_changes(changes)
-        _ = self.refresh() if contract else None
-        return sum(self._notify_one(author, change) for change in contract)
 
     def _plan_index(self) -> IndexPlan:
         if self.indexers is not None:

@@ -1,0 +1,247 @@
+from dataclasses import dataclass, field
+from sqlite3 import OperationalError
+from time import time
+from typing import Final, final
+lazy from collections.abc import Callable
+lazy from pathlib import Path
+lazy from sqlite3 import Connection
+
+from ordered.types import FrozenList
+from pydantic import TypeAdapter
+
+from librarian.core.claims import (
+    DEFAULT_MAX_PER_AGENT,
+    DEFAULT_TTL,
+    ClaimResult,
+    Held,
+    Terms,
+)
+from librarian.core.notices import Notice
+from librarian.core.wire import Listed
+from librarian.shell.infrastructure.shared.database import (
+    connect,
+    fetch,
+    first,
+    transaction,
+)
+lazy from librarian.core.claims import ClaimPlan
+lazy from librarian.core.holds import AgentName, Commit
+lazy from librarian.core.notices import Drift
+
+SCHEMA_VERSION: Final = "2"
+SCHEMA: Final = """
+CREATE TABLE IF NOT EXISTS hold_meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS holds (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    agent       TEXT NOT NULL,
+    terms       TEXT NOT NULL,
+    fingerprint TEXT NOT NULL,
+    base        TEXT,
+    created_at  REAL NOT NULL,
+    expires_at  REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS holds_agent ON holds(agent);
+CREATE TABLE IF NOT EXISTS notices (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    hold       INTEGER NOT NULL,
+    agent      TEXT NOT NULL,
+    message    TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    seen       INTEGER NOT NULL DEFAULT 0
+);
+"""
+DROP: Final = """
+DROP TABLE IF EXISTS leases;
+DROP TABLE IF EXISTS holds;
+DROP TABLE IF EXISTS notices;
+"""
+
+type HeldRows = Listed[Held]
+HOLDS: Final = TypeAdapter[HeldRows](HeldRows)
+type NoticeRows = Listed[Notice]
+NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
+TERMS: Final = TypeAdapter(Terms)
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class MetaValue:
+    value: str
+
+
+type MetaRows = Listed[MetaValue]
+META: Final = TypeAdapter[MetaRows](MetaRows)
+
+
+def _version(db: Connection) -> str | None:
+    try:
+        found = first(
+            db, META, "SELECT value FROM hold_meta WHERE key = 'schema'"
+        )
+    except OperationalError:
+        return None
+    return found.value if found is not None else None
+
+
+def _purge(db: Connection, now: float) -> None:
+    _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
+
+
+def _terms(terms: Terms) -> str:
+    return TERMS.dump_json(terms).decode()
+
+
+def _revise(db: Connection, old: Held, new: Held | None) -> int:
+    match new:
+        case None:
+            _ = db.execute("DELETE FROM holds WHERE id = ?", (old.id,))
+            return old.terms.size
+        case _ if new != old:
+            _ = db.execute(
+                "UPDATE holds SET terms = ?, fingerprint = ? WHERE id = ?",
+                (_terms(new.terms), new.fingerprint, old.id),
+            )
+            return old.terms.size - new.terms.size
+        case _:
+            return 0
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class HoldStore:
+    path: Path
+    ttl: float = DEFAULT_TTL
+    max_per_agent: int = DEFAULT_MAX_PER_AGENT
+    clock: Callable[[], float] = field(default=time)
+
+    def __post_init__(self) -> None:
+        with connect(self.path) as db:
+            _ = db.executescript(DROP if _version(db) != SCHEMA_VERSION else "")
+            _ = db.executescript(SCHEMA)
+            _ = db.execute(
+                "INSERT OR REPLACE INTO hold_meta VALUES ('schema', ?)",
+                (SCHEMA_VERSION,),
+            )
+
+    def claim(
+        self,
+        agent: AgentName,
+        plan: Callable[[FrozenList[Held], int], ClaimPlan],
+        base: Commit | None,
+    ) -> ClaimResult:
+        now = self.clock()
+        with transaction(self.path) as db:
+            _purge(db, now)
+            live = fetch(
+                db,
+                HOLDS,
+                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+            )
+            planned = plan(live, self.max_per_agent)
+            match planned.grant:
+                case None:
+                    return ClaimResult(
+                        FrozenList(), planned.conflicts, planned.error
+                    )
+                case grant:
+                    granted = fetch(
+                        db,
+                        HOLDS,
+                        "INSERT INTO holds(agent, terms, fingerprint, base, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, expires_at",
+                        (
+                            agent,
+                            _terms(grant.terms),
+                            grant.fingerprint,
+                            base,
+                            now,
+                            now + self.ttl,
+                        ),
+                    )
+                    return ClaimResult(granted, FrozenList(), None)
+
+    def renew(self, agent: AgentName) -> int:
+        now = self.clock()
+        with transaction(self.path) as db:
+            _purge(db, now)
+            return db.execute(
+                "UPDATE holds SET expires_at = ? WHERE agent = ?",
+                (now + self.ttl, agent),
+            ).rowcount
+
+    def release(
+        self, agent: AgentName, revise: Callable[[Held], Held | None]
+    ) -> int:
+        with transaction(self.path) as db:
+            _purge(db, self.clock())
+            mine = fetch(
+                db,
+                HOLDS,
+                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ?",
+                (agent,),
+            )
+            return sum(_revise(db, held, revise(held)) for held in mine)
+
+    def holds_for(self, agent: AgentName) -> FrozenList[Held]:
+        with transaction(self.path) as db:
+            _purge(db, self.clock())
+            return fetch(
+                db,
+                HOLDS,
+                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ? ORDER BY id",
+                (agent,),
+            )
+
+    def active(self) -> FrozenList[Held]:
+        with transaction(self.path) as db:
+            _purge(db, self.clock())
+            return fetch(
+                db,
+                HOLDS,
+                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds ORDER BY agent, id",
+            )
+
+    def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
+        now = self.clock()
+        with transaction(self.path) as db:
+            _purge(db, now)
+            found = plan(
+                fetch(
+                    db,
+                    HOLDS,
+                    "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+                )
+            )
+            _ = db.executemany(
+                "INSERT INTO notices(hold, agent, message, created_at) VALUES (?, ?, ?, ?)",
+                (
+                    (message.hold, message.agent, message.text, now)
+                    for message in found.messages
+                ),
+            )
+            _ = db.executemany(
+                "UPDATE holds SET fingerprint = ?, base = ? WHERE id = ?",
+                (
+                    (rebased.fingerprint, rebased.base, rebased.hold)
+                    for rebased in found.rebased
+                ),
+            )
+            return len(found.messages)
+
+    def notices(
+        self, agent: AgentName, *, mark_seen: bool = True
+    ) -> FrozenList[Notice]:
+        with transaction(self.path) as db:
+            found = fetch(
+                db,
+                NOTICES,
+                "SELECT id, hold, agent, message FROM notices WHERE agent = ? AND seen = 0 ORDER BY id",
+                (agent,),
+            )
+            _ = db.execute(
+                "UPDATE notices SET seen = 1 WHERE agent = ? AND seen = 0 AND ?",
+                (agent, mark_seen),
+            )
+            return found

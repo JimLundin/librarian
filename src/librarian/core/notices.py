@@ -1,22 +1,47 @@
 from dataclasses import dataclass
 from typing import final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from ordered.types import FrozenList
 
+from librarian.core.claims import hold_of
 from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind
-from librarian.core.grouping import group
-lazy from librarian.core.edges import Edge
-lazy from librarian.core.leases import Lease
-lazy from librarian.core.symbols import SymbolId
+from librarian.core.holds import drifted, fingerprint
+lazy from librarian.core.claims import Held
+lazy from librarian.core.holds import AgentName, Commit, HoldId
+lazy from librarian.core.keys import Key, KeySession
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Message:
-    agent: str
-    symbol_id: SymbolId
+    hold: HoldId
+    agent: AgentName
     text: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Notice:
+    id: int
+    hold: HoldId
+    agent: AgentName
+    message: str
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Rebased:
+    hold: HoldId
+    fingerprint: Key
+    base: Commit | None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Drift:
+    messages: FrozenList[Message]
+    rebased: FrozenList[Rebased]
 
 
 def contract_changes(changes: Sequence[Change]) -> FrozenList[Change]:
@@ -25,48 +50,79 @@ def contract_changes(changes: Sequence[Change]) -> FrozenList[Change]:
     )
 
 
-def _how(uses: Sequence[Edge]) -> FrozenOrderedDict[SymbolId, str]:
-    phrases = group(FrozenList((edge.src, edge.kind.phrase) for edge in uses))
-    return FrozenOrderedDict(
-        (src, ", ".join(sorted(found)))
-        for src, found in sorted(phrases.items())
+def _verb(change: Change) -> str:
+    match change.kind:
+        case ChangeKind.REMOVED:
+            return "removed"
+        case _:
+            return "changed the signature of"
+
+
+def committed(author: AgentName, changes: Sequence[Change]) -> str:
+    contract = contract_changes(changes)
+    if not contract:
+        return f"{author} changed code"
+    return f"{author} " + "; ".join(
+        f"{_verb(change)} {change.symbol_id}" for change in contract
     )
 
 
-def subjects(change: Change, uses: Sequence[Edge]) -> FrozenList[SymbolId]:
-    return FrozenList((change.symbol_id, *_how(uses)))
+def moved(head: Commit | None) -> str:
+    return f"HEAD moved to {head}"
 
 
-def _detail(sid: SymbolId, how: Mapping[SymbolId, str]) -> str:
-    phrase = how.get(sid)
-    return f"{sid} ({phrase})" if phrase is not None else f"{sid} (you hold it)"
-
-
-def messages(
-    author: str,
-    change: Change,
-    uses: Sequence[Edge],
-    holders: Mapping[SymbolId, Sequence[Lease]],
-) -> FrozenList[Message]:
-    how = _how(uses)
-    recipients = group(
+def drift(
+    cause: str,
+    considered: Sequence[Held],
+    session: KeySession,
+    base: Commit | None,
+) -> Drift:
+    tree = session.tree
+    return Drift(
         FrozenList(
-            (lease.agent, _detail(sid, how))
-            for sid in subjects(change, uses)
-            for lease in holders.get(sid, ())
-            if lease.agent != author
-        )
+            Message(
+                held.id,
+                held.agent,
+                f"{cause}. Your hold {held.id} reads what changed: re-read it before relying on the old contract.",
+            )
+            for held in considered
+            if drifted(hold_of(held, tree), session)
+        ),
+        FrozenList(
+            Rebased(
+                held.id, fingerprint(hold_of(held, tree).claim, session), base
+            )
+            for held in considered
+        ),
     )
-    verb = (
-        "removed"
-        if change.kind is ChangeKind.REMOVED
-        else "changed the signature of"
+
+
+def by_others(
+    author: AgentName,
+    changes: Sequence[Change],
+    session: KeySession,
+    base: Commit | None,
+    live: Sequence[Held],
+) -> Drift:
+    return drift(
+        committed(author, changes),
+        FrozenList(held for held in live if held.agent != author),
+        session,
+        base,
     )
-    return FrozenList(
-        Message(
-            agent,
-            change.symbol_id,
-            f"{author} {verb} {change.symbol_id}. Your leased code depends on it: {'; '.join(details)}. Re-read it before relying on the old contract.",
-        )
-        for agent, details in recipients.items()
+
+
+def since_base(
+    agent: AgentName,
+    session: KeySession,
+    head: Commit | None,
+    live: Sequence[Held],
+) -> Drift:
+    return drift(
+        moved(head),
+        FrozenList(
+            held for held in live if held.agent == agent and held.base != head
+        ),
+        session,
+        head,
     )

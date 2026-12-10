@@ -1,17 +1,24 @@
 from dataclasses import dataclass
-from typing import Final, assert_never, final
-lazy from collections.abc import Sequence
+from itertools import chain
+from typing import Final, final
+lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.diff import Change, ChangeKind
-from librarian.core.leases import ClaimResult, Conflict, Mode, Request
+from librarian.core.claims import Edit, Module, describe
+from librarian.core.diff import Change, ChangeKind, diff_symbols, source_symbols
+from librarian.core.holds import Aspect, Intent
+from librarian.core.symbols import Symbol
+lazy from librarian.core.claims import ClaimResult, Target
+lazy from librarian.core.holds import Conflict
+lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.tree import RepoPath
 
-AUTO_INTENT: Final = "auto-claimed by write hook"
+AUTO_INTENT: Final = Intent("auto-claimed by write hook")
 BLOCKED: Final = (
-    "Librarian blocked this edit: another agent holds part of what you changed."
+    "Librarian blocked this edit: it clashes with another agent's hold."
 )
-OPTIONS: Final = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. Changing a body only conflicts with other body or signature holders; adding new functions never conflicts."
+OPTIONS: Final = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. A body change clashes only with another write of that body or its signature, and a new function only with the same name or a signature change of its class."
 
 
 @final
@@ -23,26 +30,67 @@ class Decision:
     message: str
 
 
-def required(change: Change) -> FrozenList[Request]:
-    match change.kind:
-        case ChangeKind.BODY:
-            return FrozenList((Request(change.symbol_id, Mode.BODY),))
-        case ChangeKind.SIGNATURE | ChangeKind.REMOVED:
-            return FrozenList((Request(change.symbol_id, Mode.SIGNATURE),))
-        case ChangeKind.ADDED:
-            return FrozenList((
-                Request(change.parent, Mode.ADD),
-                Request(change.symbol_id, Mode.SIGNATURE),
-            ))
+@final
+@dataclass(frozen=True, slots=True)
+class Proposed:
+    changes: FrozenList[Change]
+    edits: FrozenList[Edit]
+
+
+def _scope(symbol: Symbol, symbols: Mapping[SymbolId, Symbol]) -> Target:
+    match symbols.get(symbol.scope):
+        case Symbol() as parent:
+            return parent
         case _:
-            assert_never(change.kind)
+            return Module(symbol.id.path)
 
 
-def needed(changes: Sequence[Change]) -> FrozenList[Request]:
-    return FrozenList(
-        FrozenOrderedSet(
-            request for change in changes for request in required(change)
-        )
+def required(
+    change: Change,
+    before: Mapping[SymbolId, Symbol],
+    after: Mapping[SymbolId, Symbol],
+) -> FrozenList[Edit]:
+    match (
+        change.kind,
+        before.get(change.symbol_id),
+        after.get(change.symbol_id),
+    ):
+        case ChangeKind.ADDED, _, Symbol() as added:
+            return FrozenList((
+                Edit(_scope(added, after), Aspect.MEMBERS),
+                Edit(added, Aspect.SIGNATURE),
+            ))
+        case ChangeKind.REMOVED, Symbol() as removed, _:
+            return FrozenList((Edit(removed, Aspect.SIGNATURE),))
+        case ChangeKind.SIGNATURE, _, Symbol() as changed:
+            return FrozenList((Edit(changed, Aspect.SIGNATURE),))
+        case ChangeKind.BODY, _, Symbol() as changed:
+            return FrozenList((Edit(changed, Aspect.BODY),))
+        case _:
+            return FrozenList()
+
+
+def proposed(path: RepoPath, old: bytes | None, new: bytes | None) -> Proposed:
+    before, after = source_symbols(path, old), source_symbols(path, new)
+    changes = diff_symbols(before, after)
+    return Proposed(
+        changes,
+        FrozenList(
+            FrozenOrderedSet(
+                edit
+                for change in changes
+                for edit in required(change, before, after)
+            )
+        ),
+    )
+
+
+def combined(parts: Sequence[Proposed]) -> Proposed:
+    return Proposed(
+        FrozenList(chain.from_iterable(part.changes for part in parts)),
+        FrozenList(
+            FrozenOrderedSet(chain.from_iterable(part.edits for part in parts))
+        ),
     )
 
 
@@ -70,6 +118,6 @@ def decide(changes: Sequence[Change], result: ClaimResult) -> Decision:
 def format_conflicts(conflicts: Sequence[Conflict]) -> str:
     return "\n".join((
         BLOCKED,
-        *(f"  - {conflict}" for conflict in conflicts),
+        *(f"  - {describe(conflict)}" for conflict in conflicts),
         OPTIONS,
     ))

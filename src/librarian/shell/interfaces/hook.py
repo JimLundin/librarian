@@ -7,7 +7,7 @@ lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
 
-from librarian.core.leases import AGENT_ENV
+from librarian.core.claims import AGENT_ENV
 from librarian.core.writes import (
     ALLOWED,
     Payload,
