@@ -9,7 +9,7 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import PlainSerializer, PlainValidator
 from tree_sitter import Node
 
-from librarian.core.keys import Digest
+from librarian.core.digests import Digest
 from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
 

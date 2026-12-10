@@ -12,12 +12,17 @@ from librarian.core.selection import (
     OfRole,
     Under,
     Union,
-    import_graph,
-    select,
 )
 from librarian.core.tree import File, FileTree, Role
 from tests.scip_fixtures import doc, index, occ
-from tests.support import init, librarian_at, stage, tracked_file, write_index
+from tests.support import (
+    init,
+    librarian_at,
+    selected_files,
+    stage,
+    tracked_file,
+    write_index,
+)
 lazy from librarian.core.selection import Selection
 lazy from librarian.shell.application import Librarian
 
@@ -148,12 +153,8 @@ def _files(tree: FileTree, language: Language, *names: str) -> FrozenList[File]:
 
 
 def _selected(found: Librarian, selection: Selection) -> FrozenList[File]:
-    tree = found.checkout.tree()
-    assert isinstance(tree, FileTree)
     _ = found.refresh()
-    return FrozenList(
-        select(selection, tree, import_graph(found.graph.file_imports(), tree))
-    )
+    return selected_files(found, selection)
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

@@ -2,9 +2,9 @@ from typing import Final
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact, reads_to_claim
-from librarian.core.keys import Digest
 from librarian.core.leases import ClaimResult, Conflict, Lease, Mode
 from librarian.core.symbols import Position, Span, Symbol, SymbolKind
 from librarian.core.views import (

@@ -3,7 +3,7 @@ from typing import Final
 
 from ordered.types import FrozenList, FrozenOrderedSet
 
-from librarian.core.keys import Digest
+from librarian.core.digests import Digest
 from librarian.core.names import references
 from librarian.core.symbols import (
     Name,

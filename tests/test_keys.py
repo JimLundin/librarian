@@ -6,9 +6,9 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.digests import Digest
 from librarian.core.keys import (
     CheckName,
-    Digest,
     InputName,
     KeySession,
     Part,

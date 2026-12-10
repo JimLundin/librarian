@@ -8,6 +8,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, kind_for_target
 from librarian.core.grouping import group
 from librarian.core.implicit import (
@@ -22,7 +23,6 @@ from librarian.core.implicit import (
     implicit_calls,
     typed_parameters,
 )
-from librarian.core.keys import Digest
 from librarian.core.languages import spec_for
 from librarian.core.symbols import (
     TOPLEVEL,

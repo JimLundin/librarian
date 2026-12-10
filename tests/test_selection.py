@@ -9,6 +9,7 @@ from ordered.types import FrozenList, FrozenOrderedSet
 from librarian.core.selection import (
     Exactly,
     FileImport,
+    Graph,
     ImportedBy,
     ImportGraph,
     Imports,
@@ -23,6 +24,7 @@ from librarian.core.selection import (
     Suffixed,
     Under,
     Union,
+    files_of,
     import_graph,
     package_inits,
     select,
@@ -82,7 +84,9 @@ def _files(*texts: str) -> FrozenList[File]:
 def _selected(
     selection: Selection, tree: FileTree = TREE, graph: ImportGraph = GRAPH
 ) -> FrozenList[File]:
-    return FrozenList(select(selection, tree, graph))
+    return FrozenList(
+        files_of(select(selection, tree, Graph.of(graph, (), ())))
+    )
 
 
 def test_under_selects_every_file_below_the_directory() -> None:
@@ -200,7 +204,7 @@ NAME_TREE: Final = file_tree(
 def _named_files(selection: Selection) -> FrozenList[str]:
     return FrozenList(
         str(file.path)
-        for file in select(selection, NAME_TREE, import_graph((), NAME_TREE))
+        for file in _selected(selection, NAME_TREE, import_graph((), NAME_TREE))
     )
 
 
@@ -467,7 +471,7 @@ def test_a_test_reaches_what_its_conftest_imports() -> None:
     graph = import_graph(
         (FileImport("tests/conftest.py", "src/m.py"),), CONFTEST_TREE
     )
-    assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in select(
+    assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in _selected(
         OfRole(
             ImportedBy(
                 Exactly(tracked_file(CONFTEST_TREE, "src/m.py")),

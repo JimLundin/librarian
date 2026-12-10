@@ -4,12 +4,12 @@ from typing import Final
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.diff import Change, ChangeKind, diff_symbols
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import NameUse, edges_to
 from librarian.core.indexers import IndexPlan, given
 from librarian.core.keys import (
     CheckName,
-    Digest,
     InputName,
     Part,
     Reads,

@@ -4,13 +4,7 @@ lazy from pathlib import Path
 from ordered.types import FrozenOrderedSet
 
 from librarian.core.edges import EdgeKind
-from librarian.core.selection import (
-    Exactly,
-    Imports,
-    Under,
-    import_graph,
-    select,
-)
+from librarian.core.selection import Exactly, Imports, Under
 from librarian.core.tree import FileTree
 from librarian.shell.application import Librarian
 from tests.support import (
@@ -18,6 +12,7 @@ from tests.support import (
     NEEDS_INDEXER,
     commit,
     init,
+    selected_files,
     stage,
     symbol,
     tracked_file,
@@ -94,10 +89,9 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
 ) -> None:
     tree = indexed_package.checkout.tree()
     assert isinstance(tree, FileTree)
-    selected = select(
+    selected = selected_files(
+        indexed_package,
         Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root)),
-        tree,
-        import_graph(indexed_package.graph.file_imports(), tree),
     )
     assert FrozenOrderedSet(str(file.path) for file in selected) == (
         FrozenOrderedSet((
@@ -114,12 +108,11 @@ def test_a_module_imported_under_an_alias_links_it(
 ) -> None:
     tree = indexed_package.checkout.tree()
     assert isinstance(tree, FileTree)
-    selected = select(
+    selected = selected_files(
+        indexed_package,
         Imports(
             Exactly(tracked_file(tree, "tests/aliased.py")), Under(tree.root)
         ),
-        tree,
-        import_graph(indexed_package.graph.file_imports(), tree),
     )
     assert "src/pkg/mod.py" in FrozenOrderedSet(
         str(file.path) for file in selected

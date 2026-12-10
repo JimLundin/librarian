@@ -3,9 +3,9 @@ lazy from pathlib import Path
 
 from ordered.types import FrozenList, FrozenOrderedDict
 
+from librarian.core.digests import Digest
 from librarian.core.keys import (
     CheckName,
-    Digest,
     InputName,
     Part,
     Reads,

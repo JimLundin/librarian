@@ -41,6 +41,14 @@ class NamedTarget:
 
 @final
 @dataclass(frozen=True, slots=True)
+class NameLink:
+    src: WireId
+    id: WireId
+    kind: SymbolKind
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class SymbolImport:
     path: WirePath
     target: WireId
@@ -82,22 +90,31 @@ def edges_to(
     return of_kinds(FrozenList(first.values()), kinds)
 
 
+def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
+    return FrozenList(
+        Edge(
+            link.src,
+            link.id,
+            kind_for_target(link.kind),
+            link.src.path,
+            Evidence.NAME,
+        )
+        for link in links
+        if link.id != link.src
+    )
+
+
 def edges_from_names(
     symbol_id: SymbolId,
     targets: Sequence[NamedTarget],
     kinds: Sequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     return of_kinds(
-        FrozenList(
-            Edge(
-                symbol_id,
-                target.id,
-                kind_for_target(target.kind),
-                symbol_id.path,
-                Evidence.NAME,
+        name_edges(
+            FrozenList(
+                NameLink(symbol_id, target.id, target.kind)
+                for target in targets
             )
-            for target in targets
-            if target.id != symbol_id
         ),
         kinds,
     )

@@ -6,9 +6,9 @@ lazy from pathlib import Path
 import pytest
 from ordered.types import FrozenList, FrozenOrderedSet
 
+from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.indexers import SEPARATOR
-from librarian.core.keys import Digest
 from librarian.core.scip import (
     SymbolHashes,
     decode_index,

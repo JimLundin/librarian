@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, NewType, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Container, Iterable, Sequence
 
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 lazy from ordered.types import OrderedSet
@@ -19,6 +19,8 @@ from librarian.core.tree import (
     language_of,
     parse_path,
 )
+lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.symbols import Symbol, SymbolId
 
 Suffix = NewType("Suffix", str)
 Prefix = NewType("Prefix", str)
@@ -91,6 +93,40 @@ class ImportedBy:
 
 @final
 @dataclass(frozen=True, slots=True)
+class One:
+    symbol: Symbol
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Defines:
+    of: Selection
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class DefinedIn:
+    of: Selection
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Uses:
+    of: Selection
+    within: Selection
+    kinds: FrozenOrderedSet[EdgeKind]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class UsedBy:
+    of: Selection
+    within: Selection
+    kinds: FrozenOrderedSet[EdgeKind]
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Union:
     parts: FrozenList[Selection]
 
@@ -112,9 +148,16 @@ type Selection = (
     | Prefixed
     | Imports
     | ImportedBy
+    | Defines
+    | DefinedIn
+    | Uses
+    | UsedBy
+    | One
     | Union
     | Minus
 )
+
+type Node = File | Symbol
 
 
 @final
@@ -129,6 +172,31 @@ class FileImport:
 class ImportGraph:
     imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
     importers: FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Graph:
+    files: ImportGraph
+    symbols: FrozenOrderedSet[Symbol]
+    defines: FrozenOrderedDict[RepoPath, FrozenOrderedSet[Symbol]]
+    uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
+    users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
+
+    @classmethod
+    def of(
+        cls,
+        files: ImportGraph,
+        symbols: Sequence[Symbol],
+        edges: Sequence[Edge],
+    ) -> Graph:
+        return cls(
+            files,
+            FrozenOrderedSet(symbols),
+            group(FrozenList((symbol.id.path, symbol) for symbol in symbols)),
+            group(FrozenList((edge.src, edge) for edge in edges)),
+            group(FrozenList((edge.dst, edge) for edge in edges)),
+        )
 
 
 def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
@@ -225,6 +293,16 @@ def import_graph(imports: Sequence[FileImport], tree: FileTree) -> ImportGraph:
     )
 
 
+def files_of(nodes: OrderedSet[Node]) -> FrozenOrderedSet[File]:
+    return FrozenOrderedSet(node for node in nodes if isinstance(node, File))
+
+
+def symbols_of(nodes: OrderedSet[Node]) -> FrozenOrderedSet[Symbol]:
+    return FrozenOrderedSet(
+        node for node in nodes if not isinstance(node, File)
+    )
+
+
 def _files(node: Directory | File) -> FrozenList[File]:
     match node:
         case Directory(children=children):
@@ -235,38 +313,54 @@ def _files(node: Directory | File) -> FrozenList[File]:
             return FrozenList((node,))
 
 
-def _walk(
-    seen: OrderedSet[File],
-    frontier: Sequence[File],
-    allowed: Mapping[RepoPath, File],
-    links: Mapping[RepoPath, FrozenOrderedSet[RepoPath]],
-) -> FrozenOrderedSet[File]:
+def _walk[K](
+    seen: OrderedSet[K],
+    frontier: Sequence[K],
+    allowed: Container[K],
+    links: Callable[[K], Iterable[K]],
+) -> FrozenOrderedSet[K]:
     new = FrozenOrderedSet(
-        found
-        for file in frontier
-        for linked in links.get(file.path, NO_LINKS)
-        if (found := allowed.get(linked)) is not None and found not in seen
+        linked
+        for key in frontier
+        for linked in links(key)
+        if linked in allowed and linked not in seen
     )
     if not new:
         return FrozenOrderedSet(seen)
     return _walk(seen | new, FrozenList(new), allowed, links)
 
 
-def _reach(
-    seeds: Sequence[File],
-    within: Sequence[File],
-    links: Mapping[RepoPath, FrozenOrderedSet[RepoPath]],
-) -> FrozenOrderedSet[File]:
-    allowed = FrozenOrderedDict((file.path, file) for file in within)
-    return _walk(FrozenOrderedSet[File](), seeds, allowed, links)
+def _reach[K, N](
+    seeds: Sequence[K],
+    within: Sequence[N],
+    key: Callable[[N], K],
+    links: Callable[[K], Iterable[K]],
+) -> FrozenOrderedSet[N]:
+    reached = _walk(
+        FrozenOrderedSet[K](),
+        seeds,
+        FrozenOrderedSet(key(node) for node in within),
+        links,
+    )
+    return FrozenOrderedSet(node for node in within if key(node) in reached)
 
 
-def _leaf(selection: Under | Exactly) -> FrozenOrderedSet[File]:
+def _path(file: File) -> RepoPath:
+    return file.path
+
+
+def _id(symbol: Symbol) -> SymbolId:
+    return symbol.id
+
+
+def _leaf(selection: Under | Exactly | One) -> FrozenOrderedSet[Node]:
     match selection:
         case Under(directory=directory):
             return FrozenOrderedSet(_files(directory))
+        case Exactly(file=file):
+            return FrozenOrderedSet((file,))
         case _:
-            return FrozenOrderedSet((selection.file,))
+            return FrozenOrderedSet((selection.symbol,))
 
 
 def _named(selection: Named | Suffixed | Prefixed, name: Segment) -> bool:
@@ -293,48 +387,122 @@ def _kept(
             return False
 
 
-def _links(
+def _file_links(
     selection: Imports | ImportedBy, graph: ImportGraph
-) -> FrozenOrderedDict[RepoPath, FrozenOrderedSet[RepoPath]]:
+) -> Callable[[RepoPath], FrozenOrderedSet[RepoPath]]:
     match selection:
         case Imports():
-            return graph.imports
+            links = graph.imports
         case _:
-            return graph.importers
+            links = graph.importers
+    return lambda path: links.get(path, NO_LINKS)
 
 
-def _select(selection: Selection, graph: ImportGraph) -> FrozenOrderedSet[File]:
+def _symbol_links(
+    selection: Uses | UsedBy, graph: Graph
+) -> Callable[[SymbolId], Iterable[SymbolId]]:
+    kinds = selection.kinds
     match selection:
-        case Under() | Exactly():
+        case Uses():
+            return lambda symbol: (
+                edge.dst
+                for edge in graph.uses.get(symbol, ())
+                if edge.kind in kinds
+            )
+        case _:
+            return lambda symbol: (
+                edge.src
+                for edge in graph.users.get(symbol, ())
+                if edge.kind in kinds
+            )
+
+
+def _defined_in(
+    symbols: OrderedSet[Symbol], tree: FileTree
+) -> FrozenOrderedSet[Node]:
+    return FrozenOrderedSet(
+        found
+        for symbol in symbols
+        if isinstance(found := tree.file(symbol.id.path), File)
+    )
+
+
+def _select_symbols(
+    selection: Defines | DefinedIn | Uses | UsedBy, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    match selection:
+        case Defines(of=of):
+            return FrozenOrderedSet(
+                symbol
+                for file in files_of(_select(of, tree, graph))
+                for symbol in graph.defines.get(file.path, ())
+            )
+        case DefinedIn(of=of):
+            return _defined_in(symbols_of(_select(of, tree, graph)), tree)
+        case _:
+            return FrozenOrderedSet(
+                _reach(
+                    FrozenList(
+                        symbol.id
+                        for symbol in symbols_of(
+                            _select(selection.of, tree, graph)
+                        )
+                    ),
+                    FrozenList(
+                        symbols_of(_select(selection.within, tree, graph))
+                    ),
+                    _id,
+                    _symbol_links(selection, graph),
+                )
+            )
+
+
+def _select(
+    selection: Selection, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    match selection:
+        case Under() | Exactly() | One():
             return _leaf(selection)
         case OfLanguage() | OfRole() | Named() | Suffixed() | Prefixed():
             return FrozenOrderedSet(
                 file
-                for file in _select(selection.of, graph)
+                for file in files_of(_select(selection.of, tree, graph))
                 if _kept(selection, file)
             )
         case Imports() | ImportedBy():
-            return _reach(
-                FrozenList(_select(selection.of, graph)),
-                FrozenList(_select(selection.within, graph)),
-                _links(selection, graph),
+            return FrozenOrderedSet(
+                _reach(
+                    FrozenList(
+                        file.path
+                        for file in files_of(_select(selection.of, tree, graph))
+                    ),
+                    FrozenList(
+                        files_of(_select(selection.within, tree, graph))
+                    ),
+                    _path,
+                    _file_links(selection, graph.files),
+                )
             )
+        case Defines() | DefinedIn() | Uses() | UsedBy():
+            return _select_symbols(selection, tree, graph)
         case Union(parts=parts):
             return FrozenOrderedSet(
-                file for part in parts for file in _select(part, graph)
+                node for part in parts for node in _select(part, tree, graph)
             )
         case _:
-            return _select(selection.base, graph) - _select(
-                selection.without, graph
+            return _select(selection.base, tree, graph) - _select(
+                selection.without, tree, graph
             )
 
 
 def select(
-    selection: Selection, tree: FileTree, graph: ImportGraph
-) -> FrozenOrderedSet[File]:
-    found = _select(selection, graph)
-    return FrozenOrderedSet(
+    selection: Selection, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    found = _select(selection, tree, graph)
+    files = (
         node
         for node in tree.nodes.values()
         if isinstance(node, File) and node in found
     )
+    symbols = (symbol for symbol in graph.symbols if symbol in found)
+    return FrozenOrderedSet(chain(files, symbols))

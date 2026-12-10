@@ -6,15 +6,15 @@ lazy from collections.abc import Mapping
 
 from ordered.types import FrozenOrderedDict
 
-from librarian.core.selection import select
-lazy from librarian.core.selection import ImportGraph, Selection
+from librarian.core.digests import Digest
+from librarian.core.selection import files_of, select
+lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.tree import FileTree, RepoPath
 
 CheckName = NewType("CheckName", str)
 Tool = NewType("Tool", str)
 Version = NewType("Version", str)
 InputName = NewType("InputName", str)
-Digest = NewType("Digest", str)
 Key = NewType("Key", str)
 
 
@@ -70,13 +70,13 @@ def content_key(
 @dataclass(frozen=True, slots=True)
 class KeySession:
     tree: FileTree
-    graph: ImportGraph
+    graph: Graph
     digests: FrozenOrderedDict[RepoPath, Digest]
 
     def key(self, check: CheckName, scope: Scope, reads: Reads) -> Key:
         files = FrozenOrderedDict(
             (file.path, digest)
-            for file in select(reads.selection, self.tree, self.graph)
+            for file in files_of(select(reads.selection, self.tree, self.graph))
             if (digest := self.digests.get(file.path)) is not None
         )
         return content_key(check, scope, files, reads)

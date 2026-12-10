@@ -10,12 +10,20 @@ from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.leases import Mode, Request
+from librarian.core.selection import files_of, select
 from librarian.core.symbols import SymbolId, parse_symbol_id
-from librarian.core.tree import Directory, File, RepoPath, parse_path
+from librarian.core.tree import (
+    Directory,
+    File,
+    InvalidPath,
+    RepoPath,
+    parse_path,
+)
 from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian
 from tests.scip_fixtures import CALLER, billing_index
 lazy from librarian.core.check import Decision
+lazy from librarian.core.selection import Selection
 lazy from librarian.core.tree import FileTree
 lazy from librarian.shell.infrastructure.index import IndexFiles
 
@@ -162,6 +170,12 @@ def edit(
     )
     assert decision is not None
     return decision
+
+
+def selected_files(found: Librarian, selection: Selection) -> FrozenList[File]:
+    session = found.keys()
+    assert not isinstance(session, InvalidPath)
+    return FrozenList(files_of(select(selection, session.tree, session.graph)))
 
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:

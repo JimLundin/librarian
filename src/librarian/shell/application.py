@@ -14,7 +14,7 @@ from librarian.core.graph import Impact, affected_tests, reads_to_claim
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import contract_changes, messages, subjects
-from librarian.core.selection import import_graph
+from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
@@ -177,7 +177,11 @@ class Librarian:
             case tree:
                 return KeySession(
                     tree,
-                    import_graph(self.graph.file_imports(), tree),
+                    Graph.of(
+                        import_graph(self.graph.file_imports(), tree),
+                        self.graph.stored_symbols(),
+                        self.graph.symbol_edges(),
+                    ),
                     self.checkout.digests(tree),
                 )
 

@@ -26,7 +26,7 @@ from pygit2 import (
 )
 from pygit2 import hash as blob_hash
 
-from librarian.core.keys import Digest
+from librarian.core.digests import Digest
 from librarian.core.sync import FileStat
 from librarian.core.tree import (
     File,
