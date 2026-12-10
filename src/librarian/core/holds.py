@@ -21,9 +21,24 @@ from librarian.core.selection import (
     select,
     symbols_of,
 )
+from librarian.core.symbols import (
+    Alias,
+    Class,
+    Constant,
+    Contract,
+    File,
+    Function,
+    TopLevel,
+)
 lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import SymbolId, module_id, signature_of
+lazy from librarian.core.symbols import (
+    Symbol,
+    SymbolId,
+    module_id,
+    scope_of,
+    signature_of,
+)
 lazy from librarian.core.tree import FileTree
 
 AgentName = NewType("AgentName", str)
@@ -60,6 +75,13 @@ class Write:
 
 @final
 @dataclass(frozen=True, slots=True)
+class Read:
+    selection: Selection
+    aspect: Aspect
+
+
+@final
+@dataclass(frozen=True, slots=True)
 class Agent:
     name: AgentName
 
@@ -83,7 +105,7 @@ type Holder = Agent | CheckRun
 class Claim:
     holder: Holder
     writes: FrozenList[Write]
-    reads: Selection
+    reads: FrozenList[Read]
     intent: Intent
 
 
@@ -127,12 +149,13 @@ def agent_claim(
     agent: Agent, writes: Sequence[Write], intent: Intent, tree: FileTree
 ) -> Claim:
     written = Union(FrozenList(write.selection for write in writes))
-    reads = Uses(written, Defines(Under(tree.root)), FrozenOrderedSet(EdgeKind))
+    uses = Uses(written, Defines(Under(tree.root)), FrozenOrderedSet(EdgeKind))
+    reads = FrozenList((Read(uses, Aspect.SIGNATURE),))
     return Claim(agent, FrozenList(writes), reads, intent)
 
 
-def widened(claim: Claim, wider: Selection) -> Claim:
-    return replace(claim, reads=Union(FrozenList((claim.reads, wider))))
+def widened(claim: Claim, wider: Read) -> Claim:
+    return replace(claim, reads=FrozenList((*claim.reads, wider)))
 
 
 def _targets(
@@ -163,7 +186,9 @@ def read_symbols(
     claim: Claim, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
-        symbol.id for symbol in symbols_of(select(claim.reads, tree, graph))
+        symbol.id
+        for read in claim.reads
+        for symbol in symbols_of(select(read.selection, tree, graph))
     )
 
 
@@ -223,19 +248,68 @@ def _holder(holder: Holder) -> object:
             assert_never(holder)
 
 
+def _members(symbol: Symbol, graph: Graph) -> FrozenList[str]:
+    return FrozenList(
+        sorted(
+            str(member.id)
+            for member in graph.symbols
+            if member.id != symbol.id and scope_of(member) == symbol.id
+        )
+    )
+
+
+def _bodied(symbol: Symbol) -> FrozenList[Digest]:
+    match symbol:
+        case (
+            Function(signature=signature, body=body)
+            | Class(signature=signature, body=body)
+            | Constant(signature=signature, body=body)
+        ):
+            return FrozenList((signature, body))
+        case Contract(signature=signature) | Alias(signature=signature):
+            return FrozenList((signature,))
+        case TopLevel(body=body):
+            return FrozenList((body,))
+        case File(content=content):
+            return FrozenList((content,))
+        case _:
+            assert_never(symbol)
+
+
+def _hashed(symbol: Symbol, aspect: Aspect, graph: Graph) -> FrozenList[str]:
+    name = str(symbol.id)
+    match aspect:
+        case Aspect.SIGNATURE:
+            return FrozenList((name, signature_of(symbol)))
+        case Aspect.BODY:
+            return FrozenList((name, aspect, *_bodied(symbol)))
+        case Aspect.MEMBERS:
+            return FrozenList((name, aspect, *_members(symbol, graph)))
+        case _:
+            assert_never(aspect)
+
+
 def fingerprint(claim: Claim, session: KeySession) -> Key:
-    found = select(claim.reads, session.tree, session.graph)
+    tree, graph = session.tree, session.graph
+    found = FrozenList(
+        (read.aspect, select(read.selection, tree, graph))
+        for read in claim.reads
+    )
+    symbols = FrozenOrderedSet(
+        _hashed(symbol, aspect, graph)
+        for aspect, nodes in found
+        for symbol in symbols_of(nodes)
+    )
+    files = FrozenOrderedSet(
+        (str(file.path), digest)
+        for _, nodes in found
+        for file in files_of(nodes)
+        if (digest := session.digests.get(file.path)) is not None
+    )
     document = {
         "holder": _holder(claim.holder),
-        "symbols": sorted(
-            (str(symbol.id), signature_of(symbol))
-            for symbol in symbols_of(found)
-        ),
-        "files": sorted(
-            (str(file.path), digest)
-            for file in files_of(found)
-            if (digest := session.digests.get(file.path)) is not None
-        ),
+        "symbols": sorted(symbols),
+        "files": sorted(files),
     }
     encoded = dumps(document, separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())

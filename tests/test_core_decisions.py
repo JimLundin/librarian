@@ -26,7 +26,6 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import Key
 from librarian.core.notices import committed, contract_changes
-from librarian.core.selection import Union
 from tests.support import repo_path, symbol
 
 A: Final = repo_path("a.py")
@@ -35,12 +34,7 @@ SCOPE: Final = symbol("a.py::")
 SOURCE: Final = b"def f():\n    return 1\n\n\nclass C:\n    def m(self):\n        return 1\n"
 OTHER: Final = Hold(
     HoldId(1),
-    Claim(
-        Agent(AgentName("other")),
-        FrozenList(),
-        Union(FrozenList()),
-        Intent("fix"),
-    ),
+    Claim(Agent(AgentName("other")), FrozenList(), FrozenList(), Intent("fix")),
     Key("k"),
     None,
 )

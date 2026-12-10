@@ -18,6 +18,7 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Intent,
+    Read,
     Write,
     WriteUnderRead,
     Written,
@@ -25,10 +26,11 @@ from librarian.core.holds import (
     conflicts,
     drifted,
     fingerprint,
+    read_symbols,
     widened,
     written,
 )
-from librarian.core.keys import KeySession
+from librarian.core.keys import Key, KeySession
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -39,11 +41,11 @@ from librarian.core.selection import (
     Union,
     Uses,
     import_graph,
-    select,
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
 from tests.support import repo_path, symbol, tracked_file
+lazy from librarian.core.selection import Selection
 
 PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
 TREE: Final = file_tree(PATHS)
@@ -110,6 +112,10 @@ def _claim(agent: Agent, target: Symbol, aspect: Aspect) -> Claim:
     )
 
 
+def _read(selection: Selection) -> Read:
+    return Read(selection, Aspect.SIGNATURE)
+
+
 def _hold(claim: Claim) -> Hold:
     return Hold(HoldId(1), claim, fingerprint(claim, SESSION), Commit("base"))
 
@@ -128,15 +134,15 @@ def _changed(target: Symbol, changed: Symbol) -> KeySession:
 
 def test_an_agent_claim_reads_what_its_writes_use() -> None:
     claim = _claim(ALICE, RUN, Aspect.BODY)
-    assert claim.reads == USES_OF_RUN
-    assert FrozenList(select(claim.reads, TREE, GRAPH)) == FrozenList((HELPER,))
+    assert claim.reads == FrozenList((Read(USES_OF_RUN, Aspect.SIGNATURE),))
+    assert read_symbols(claim, TREE, GRAPH) == FrozenOrderedSet((HELPER.id,))
 
 
 def test_a_widened_claim_also_reads_the_wider_selection() -> None:
-    claim = widened(_claim(ALICE, RUN, Aspect.BODY), One(MODEL))
-    assert FrozenList(select(claim.reads, TREE, GRAPH)) == FrozenList((
-        HELPER,
-        MODEL,
+    claim = widened(_claim(ALICE, RUN, Aspect.BODY), _read(One(MODEL)))
+    assert read_symbols(claim, TREE, GRAPH) == FrozenOrderedSet((
+        HELPER.id,
+        MODEL.id,
     ))
 
 
@@ -216,7 +222,7 @@ def test_a_signature_write_two_steps_down_does_not_conflict() -> None:
 
 
 def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
-    held = widened(_claim(ALICE, RUN, Aspect.BODY), Closure(USES_OF_RUN))
+    held = widened(_claim(ALICE, RUN, Aspect.BODY), _read(Closure(USES_OF_RUN)))
     assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
         WriteUnderRead(_hold(held), LEAF.id, BOB),
     ))
@@ -264,13 +270,13 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     target: Function | Class, digest: str
 ) -> None:
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
-    hold = _hold(widened(_claim(ALICE, RUN, Aspect.BODY), One(target)))
+    hold = _hold(widened(_claim(ALICE, RUN, Aspect.BODY), _read(One(target))))
     assert not drifted(hold, _changed(target, changed))
 
 
 def test_a_hold_drifts_when_a_read_file_changes() -> None:
     file = tracked_file(TREE, "src/b.py")
-    hold = _hold(widened(_claim(ALICE, RUN, Aspect.BODY), Exactly(file)))
+    hold = _hold(widened(_claim(ALICE, RUN, Aspect.BODY), _read(Exactly(file))))
     edited = FrozenOrderedDict[RepoPath, Digest]((
         *DIGESTS.items(),
         (file.path, Digest("edited")),
@@ -285,3 +291,28 @@ def test_a_hold_does_not_drift_when_an_unread_symbol_changes_signature() -> (
     changed = replace(MODEL, signature=Digest("changed"))
     hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
     assert not drifted(hold, _changed(MODEL, changed))
+
+
+def _keyed(aspect: Aspect, target: Symbol, session: KeySession) -> Key:
+    claim = Claim(
+        ALICE, FrozenList(), FrozenList((Read(One(target), aspect),)), INTENT
+    )
+    return fingerprint(claim, session)
+
+
+def test_a_body_change_changes_a_body_read_and_not_a_signature_read() -> None:
+    changed = _changed(HELPER, replace(HELPER, body=Digest("edited")))
+    assert _keyed(Aspect.BODY, HELPER, changed) != _keyed(
+        Aspect.BODY, HELPER, SESSION
+    )
+    assert _keyed(Aspect.SIGNATURE, HELPER, changed) == _keyed(
+        Aspect.SIGNATURE, HELPER, SESSION
+    )
+
+
+def test_adding_a_method_changes_a_members_read() -> None:
+    method = replace(_symbol("src/b.py::Model.save"), parent=MODEL.id)
+    added = _session(FrozenList((*SYMBOLS, method)))
+    assert _keyed(Aspect.MEMBERS, MODEL, added) != _keyed(
+        Aspect.MEMBERS, MODEL, SESSION
+    )

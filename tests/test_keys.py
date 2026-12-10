@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import PurePath
 from sys import addaudithook
@@ -8,7 +9,14 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.holds import CheckRun, Claim, Intent, fingerprint
+from librarian.core.holds import (
+    Aspect,
+    CheckRun,
+    Claim,
+    Intent,
+    Read,
+    fingerprint,
+)
 from librarian.core.keys import (
     CheckName,
     InputName,
@@ -52,7 +60,9 @@ TREE: Final = file_tree(FrozenList(FILES))
 
 
 def _claim(run: CheckRun, reads: Selection) -> Claim:
-    return Claim(run, FrozenList(), reads, INTENT)
+    return Claim(
+        run, FrozenList(), FrozenList((Read(reads, Aspect.BODY),)), INTENT
+    )
 
 
 def _pure(digests: Mapping[RepoPath, Digest] = FILES) -> KeySession:
@@ -133,7 +143,7 @@ def test_a_session_reads_each_edited_file_once(librarian: Librarian) -> None:
     session = _session(found)
     for scope in ("src", "lib", "tests"):
         run = CheckRun(CHECK, Scope(repo_path(scope), None), PINS)
-        _ = fingerprint(_claim(run, _reads(session).reads), session)
+        _ = fingerprint(replace(_reads(session), holder=run), session)
     assert sorted(opened) == ["lib/helper.py", "src/app.py"]
 
 

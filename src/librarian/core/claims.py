@@ -13,6 +13,7 @@ from librarian.core.holds import (
     BothWrite,
     CheckRun,
     Hold,
+    Read,
     Write,
     agent_claim,
     conflicts,
@@ -200,7 +201,8 @@ def claim_of(agent: AgentName, terms: Terms, tree: FileTree) -> Claim:
         Write(_selection(edit.target), edit.aspect) for edit in terms.edits
     )
     claim = agent_claim(Agent(agent), writes, terms.intent, tree)
-    return widened(claim, Union(FrozenList(map(_selection, terms.reads))))
+    reads = Union(FrozenList(map(_selection, terms.reads)))
+    return widened(claim, Read(reads, Aspect.SIGNATURE))
 
 
 def hold_of(held: Held, tree: FileTree) -> Hold:

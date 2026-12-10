@@ -3,12 +3,15 @@ from dataclasses import dataclass
 from typing import final
 lazy from pathlib import Path
 
-from librarian.core.holds import fingerprint
+from ordered.types import FrozenList
+
+from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.holds import Claim
+lazy from librarian.core.holds import CheckRun
 lazy from librarian.core.keys import Key
+lazy from librarian.core.selection import Selection
 
 
 @final
@@ -37,5 +40,11 @@ class Keys:
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def key(self, claim: Claim) -> Key:
+    def key(self, run: CheckRun, reads: Selection) -> Key:
+        claim = Claim(
+            run,
+            FrozenList(),
+            FrozenList((Read(reads, Aspect.BODY),)),
+            Intent("check"),
+        )
         return fingerprint(claim, self.session)

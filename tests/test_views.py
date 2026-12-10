@@ -25,7 +25,6 @@ from librarian.core.holds import (
     Intent,
 )
 from librarian.core.keys import Key
-from librarian.core.selection import Union
 from librarian.core.symbols import Function, Position, Span, TopLevel
 from librarian.core.views import (
     HoldView,
@@ -111,9 +110,7 @@ HELD: Final = Held(
 )
 BOB: Final = Hold(
     HoldId(1),
-    Claim(
-        Agent(AgentName("bob")), FrozenList(), Union(FrozenList()), Intent("")
-    ),
+    Claim(Agent(AgentName("bob")), FrozenList(), FrozenList(), Intent("")),
     Key("k"),
     None,
 )

@@ -4,7 +4,7 @@ lazy from pathlib import Path
 from ordered.types import FrozenList, FrozenOrderedDict
 
 from librarian.core.digests import Digest
-from librarian.core.holds import CheckRun, Claim, Intent
+from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, InputName, Part, Scope, Tool, Version
 from librarian.core.selection import (
     Closure,
@@ -80,12 +80,8 @@ def _reaching(keys: Keys) -> Selection:
     return Union(FrozenList((module, tests)))
 
 
-def _claim(run: CheckRun, reads: Selection) -> Claim:
-    return Claim(run, FrozenList(), reads, Intent("check"))
-
-
 def _key(keys: Keys, selection: Selection) -> Key:
-    return keys.key(_claim(RUN, selection))
+    return keys.key(RUN, selection)
 
 
 def test_keys_outside_a_repository_is_none(tmp_path: Path) -> None:
@@ -125,7 +121,7 @@ def test_many_keys_refresh_the_graph_once(tmp_path: Path) -> None:
 def _digested(keys: Keys, digest: Digest) -> Key:
     inputs = FrozenOrderedDict(((InputName("schema"), digest),))
     run = CheckRun(CHECK, SCOPE, PINS, inputs)
-    return keys.key(_claim(run, _exactly(keys, "a.py")))
+    return keys.key(run, _exactly(keys, "a.py"))
 
 
 def test_an_input_digest_changes_the_key(tmp_path: Path) -> None:
@@ -141,4 +137,4 @@ def test_a_scope_in_a_part_keys_apart_from_one_without(tmp_path: Path) -> None:
     path = repo_path("tests")
     alone = CheckRun(CHECK, Scope(path, None), PINS)
     within = CheckRun(CHECK, Scope(path, Part(path)), PINS)
-    assert keys.key(_claim(alone, reads)) != keys.key(_claim(within, reads))
+    assert keys.key(alone, reads) != keys.key(within, reads)
