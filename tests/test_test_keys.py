@@ -255,8 +255,11 @@ def test_recorded_tests_key_on_a_stale_index_as_on_a_rebuilt_one(
     before = _test_keys(pytester)
     _rewritten(pytester, "value * 3", "value * 4")
     commit(pytester.path, "edit")
-    keys = _keys(pytester)
+    librarian = Librarian.at(pytester.path, {})
+    assert librarian is not None
+    keys = Keys.opened(librarian)
+    assert isinstance(keys, Keys)
     stale = _keyed(keys)
-    assert not keys.librarian.index.log_path.exists()
-    assert index_stale(keys.librarian, ())
+    assert not librarian.index.log_path.exists()
+    assert index_stale(librarian, ())
     assert stale == _test_keys(pytester) != before
