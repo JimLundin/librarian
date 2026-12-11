@@ -16,6 +16,7 @@ from std.schema import JsonValue, TomlValue
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem
+from librarian.core.symbols import ID_SEPARATOR
 from librarian.core.tree import File, RepoPath
 lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
@@ -95,8 +96,10 @@ class KeyPath:
         return KeyPath(parts=FrozenList((*self.parts, part)))
 
     def overlaps(self, other: KeyPath) -> bool:
-        shorter = min(len(self.parts), len(other.parts))
-        return self.parts[:shorter] == other.parts[:shorter]
+        return self.encloses(other) or other.encloses(self)
+
+    def encloses(self, inner: KeyPath) -> bool:
+        return inner.parts[: len(self.parts)] == self.parts
 
 
 ROOT_KEY: Final = KeyPath(parts=FrozenList())
@@ -114,9 +117,14 @@ class Setting:
     file: File
     path: KeyPath
 
+    @override
+    def __str__(self) -> str:
+        return f"{self.file.path}{ID_SEPARATOR}{self.path}"
+
 
 type SettingDigests = FrozenOrderedDict[KeyPath, Digest]
 
+NO_KEYS: Final = FrozenOrderedDict[KeyPath, Digest]()
 NO_SETTINGS: Final = FrozenOrderedDict[RepoPath, SettingDigests]()
 
 
@@ -256,3 +264,13 @@ def config_settings(
             return FrozenOrderedDict(((ROOT_KEY, content),))
         case _:
             return FrozenOrderedDict(_below(ROOT_KEY, value=value))
+
+
+def changed_settings(
+    before: SettingDigests, *, after: SettingDigests
+) -> FrozenList[KeyPath]:
+    return FrozenList(
+        path
+        for path in (*before, *(path for path in after if path not in before))
+        if before.get(path) != after.get(path)
+    )

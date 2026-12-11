@@ -1,3 +1,4 @@
+from dataclasses import replace
 from itertools import chain
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
@@ -16,9 +17,12 @@ from librarian.core.diff import (
     source_symbols,
 )
 from librarian.core.holds import Aspect, Intent
+from librarian.core.settings import Setting, changed_settings
 from librarian.core.symbols import File, TopLevel, scope_of
+from librarian.core.tree import classify
 lazy from librarian.core.claims import ClaimResult, Target
 lazy from librarian.core.holds import Conflict
+lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import RepoPath
 
@@ -101,6 +105,25 @@ def proposed(
                 for change in changes
                 for edit in required(change, before=before, after=after)
             )
+        ),
+    )
+
+
+def config_proposed(
+    proposal: Proposed,
+    *,
+    path: RepoPath,
+    before: SettingDigests,
+    after: SettingDigests,
+) -> Proposed:
+    return replace(
+        proposal,
+        edits=FrozenList(
+            Edit(
+                target=Setting(file=classify(path), path=key),
+                aspect=Aspect.BODY,
+            )
+            for key in changed_settings(before, after=after)
         ),
     )
 

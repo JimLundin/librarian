@@ -13,7 +13,7 @@ from librarian.core.claims import (
     UnknownSymbol,
     agent_name,
     describe,
-    target_id,
+    target_subject,
 )
 from librarian.core.diff import change_line
 from librarian.core.graph import nearest_first
@@ -34,7 +34,7 @@ lazy from librarian.core.symbols import Symbol, SymbolId
 
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads what your writes use; list in reads any other symbols you rely on, or "path::" for a whole file. State your intent: other agents see it on conflict.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads what your writes use; list in reads any other symbols you rely on, or "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
 RENEW: Final = "Extend all your holds. Call every few minutes while you work."
 RELEASE: Final = (
     "Release your holds on the given symbols, or all of them when you finish."
@@ -102,12 +102,13 @@ def hold_views(holds: Sequence[Held]) -> Listed[HoldView]:
             agent=held.agent,
             writes=FrozenList(
                 WriteView(
-                    symbol=str(target_id(edit.target)), aspect=edit.aspect.value
+                    symbol=str(target_subject(edit.target)),
+                    aspect=edit.aspect.value,
                 )
                 for edit in held.terms.edits
             ),
             reads=FrozenList(
-                str(target_id(target)) for target in held.terms.reads
+                str(target_subject(target)) for target in held.terms.reads
             ),
             intent=held.terms.intent,
             base=held.base,

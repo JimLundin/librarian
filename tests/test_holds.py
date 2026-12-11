@@ -25,7 +25,7 @@ from librarian.core.holds import (
     conflicts,
     drifted,
     fingerprint,
-    read_symbols,
+    read_subjects,
     widened,
     written,
 )
@@ -149,7 +149,7 @@ def test_an_agent_claim_reads_what_its_writes_use() -> None:
     assert claim.reads == FrozenList((
         Read(selection=USES_OF_RUN, aspect=Aspect.SIGNATURE),
     ))
-    assert read_symbols(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
+    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
         HELPER.id,
     ))
 
@@ -158,7 +158,7 @@ def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     claim = widened(
         _claim(ALICE, RUN, Aspect.BODY), wider=_read(One(symbol=MODEL))
     )
-    assert read_symbols(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
+    assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
         HELPER.id,
         MODEL.id,
     ))
@@ -199,7 +199,7 @@ def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
     held = _claim(ALICE, MODEL, theirs)
     clash = FrozenOrderedSet((mine, theirs)) in CLASHING
     expected = FrozenList((
-        BothWrite(hold=_hold(held), symbol=MODEL.id, wanted=mine, held=theirs),
+        BothWrite(hold=_hold(held), subject=MODEL.id, wanted=mine, held=theirs),
     ))
     assert _conflicts(_claim(BOB, MODEL, mine), held) == (
         expected if clash else FrozenList()
@@ -213,7 +213,7 @@ def test_writes_to_a_symbol_not_yet_in_the_graph_conflict() -> None:
     ) == FrozenList((
         BothWrite(
             hold=_hold(_claim(ALICE, new, Aspect.SIGNATURE)),
-            symbol=new.id,
+            subject=new.id,
             wanted=Aspect.SIGNATURE,
             held=Aspect.SIGNATURE,
         ),
@@ -229,7 +229,7 @@ def test_a_write_to_a_file_writes_its_module() -> None:
         ALICE, writes=FrozenList((module,)), intent=INTENT, tree=TREE
     )
     assert written(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
-        Written(symbol=symbol("src/a.py::"), aspect=Aspect.MEMBERS),
+        Written(subject=symbol("src/a.py::"), aspect=Aspect.MEMBERS),
     ))
 
 
@@ -249,7 +249,7 @@ def test_a_signature_write_conflicts_with_a_hold_that_reads_the_symbol() -> (
     held = _claim(ALICE, RUN, Aspect.BODY)
     assert _conflicts(_claim(BOB, HELPER, Aspect.SIGNATURE), held) == (
         FrozenList((
-            WriteUnderRead(hold=_hold(held), symbol=HELPER.id, writer=BOB),
+            WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=BOB),
         ))
     )
 
@@ -265,14 +265,14 @@ def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
         _claim(ALICE, RUN, Aspect.BODY), wider=_read(Closure(step=USES_OF_RUN))
     )
     assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
-        WriteUnderRead(hold=_hold(held), symbol=LEAF.id, writer=BOB),
+        WriteUnderRead(hold=_hold(held), subject=LEAF.id, writer=BOB),
     ))
 
 
 def test_a_held_signature_write_conflicts_with_a_claim_that_reads_it() -> None:
     held = _claim(ALICE, HELPER, Aspect.SIGNATURE)
     assert _conflicts(_claim(BOB, RUN, Aspect.BODY), held) == FrozenList((
-        WriteUnderRead(hold=_hold(held), symbol=HELPER.id, writer=ALICE),
+        WriteUnderRead(hold=_hold(held), subject=HELPER.id, writer=ALICE),
     ))
 
 

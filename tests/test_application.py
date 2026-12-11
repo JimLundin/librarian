@@ -36,6 +36,7 @@ lazy from librarian.core.symbols import SymbolId
 
 ROOT: Final = Path("/repo")
 P: Final = "billing.py"
+PYPROJECT: Final = "pyproject.toml"
 TOTAL: Final = symbol("billing.py::total")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
 VAT: Final = symbol("billing.py::Invoice.vat")
@@ -526,3 +527,16 @@ def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
     second = found.graph.recording(TEST_FILE)
     assert second is not None
     assert (second.content, second.commit) != (first.content, first.commit)
+
+
+def test_a_config_edit_claims_only_the_settings_it_changes() -> None:
+    worktree, found = _billing()
+    config = b'[tool.ruff]\nline-length = 80\n\n[tool.importlinter]\nroot_package = "billing"\n'
+    worktree.write(PYPROJECT, config)
+    assert _claim(
+        found, "a", Aspect.BODY, symbol("pyproject.toml::tool.ruff")
+    ).ok
+    ruff = config.replace(b"80", b"90")
+    linter = config.replace(b'"billing"', b'"other"')
+    assert not _edit(worktree, found, "b", PYPROJECT, (config, ruff)).allowed
+    assert _edit(worktree, found, "b", PYPROJECT, (config, linter)).allowed

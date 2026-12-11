@@ -17,6 +17,7 @@ from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import Digest
+from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
     Class,
@@ -54,6 +55,20 @@ def read_symbol_id(text: str) -> SymbolId:
             raise InvalidSymbolIdError(invalid)
 
 
+@final
+class InvalidKeyPathError(ValueError):
+    def __init__(self, invalid: InvalidKeyPath) -> None:
+        super().__init__(invalid.text)
+
+
+def read_key_path(text: str) -> KeyPath:
+    match key_path(text):
+        case KeyPath() as found:
+            return found
+        case invalid:
+            raise InvalidKeyPathError(invalid)
+
+
 @lru_cache(maxsize=READ_CACHE)
 def read_path(text: str) -> RepoPath | InvalidPath:
     return parse_path(text)
@@ -61,6 +76,9 @@ def read_path(text: str) -> RepoPath | InvalidPath:
 
 type WireId = Annotated[
     SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
+]
+type WireKeyPath = Annotated[
+    KeyPath, PlainValidator(read_key_path), PlainSerializer(str)
 ]
 type WirePath = Annotated[
     InstanceOf[RepoPath], BeforeValidator(read_path), PlainSerializer(str)

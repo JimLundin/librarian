@@ -11,10 +11,10 @@ from librarian.core.digests import Digest
 from librarian.core.holds import written
 from librarian.core.recordings import reads_for_test
 from librarian.core.selection import select, symbols_of
+from librarian.core.symbols import SymbolId
 from librarian.core.tree import File, Language, Role
 lazy from librarian.core.claims import Held
 lazy from librarian.core.keys import KeySession
-lazy from librarian.core.symbols import SymbolId
 lazy from librarian.core.tree import Directory, RepoPath
 
 PYTEST_NAMES: Final = FrozenList(("test_*.py", "*_test.py"))
@@ -33,11 +33,12 @@ def granted_writes(
 ) -> FrozenOrderedSet[SymbolId]:
     tree, graph = session.tree, session.graph
     return FrozenOrderedSet(
-        write.symbol
+        write.subject
         for held in granted
         for write in written(
             hold_of(held, tree=tree).claim, tree=tree, graph=graph
         )
+        if isinstance(write.subject, SymbolId)
     )
 
 

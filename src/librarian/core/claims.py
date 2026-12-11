@@ -15,14 +15,22 @@ from librarian.core.holds import (
     Hold,
     Read,
     Write,
+    WriteUnderRead,
     agent_claim,
     conflicts,
     fingerprint,
-    read_symbols,
+    overlaps,
+    read_subjects,
     widened,
     written,
 )
-from librarian.core.selection import Exactly, One, Union
+from librarian.core.selection import Exactly, One, Settings, Union
+from librarian.core.settings import (
+    InvalidKeyPath,
+    Setting,
+    config_format,
+    key_path,
+)
 from librarian.core.symbols import (
     MODULE,
     Alias,
@@ -43,6 +51,7 @@ lazy from librarian.core.holds import (
     Holder,
     HoldId,
     Intent,
+    Subject,
     WorktreeRoot,
     Written,
 )
@@ -62,7 +71,7 @@ class Module:
     path: RepoPath
 
 
-type Target = Symbol | Module
+type Target = Symbol | Module | Setting
 
 
 @final
@@ -152,20 +161,34 @@ def agent_name(
     return AgentName(found) if found else None
 
 
-def target_id(target: Target) -> SymbolId:
+def target_subject(target: Target) -> Subject:
     match target:
         case Module(path=path):
             return module_id(path)
+        case Setting():
+            return target
         case _:
             return target.id
+
+
+def subject_of(symbol: SymbolId) -> Subject:
+    match config_format(symbol.path), key_path(str(symbol.qualname)):
+        case (None, _) | (_, InvalidKeyPath()):
+            return symbol
+        case _, path:
+            return Setting(file=classify(symbol.path), path=path)
 
 
 def _resolved(
     symbol: SymbolId, *, known: Mapping[SymbolId, Symbol]
 ) -> Target | UnknownSymbol:
-    if symbol.qualname == MODULE:
-        return Module(path=symbol.path)
-    return known.get(symbol) or UnknownSymbol(symbol=symbol)
+    match subject_of(symbol):
+        case Setting() as setting:
+            return setting
+        case _ if symbol.qualname == MODULE:
+            return Module(path=symbol.path)
+        case _:
+            return known.get(symbol) or UnknownSymbol(symbol=symbol)
 
 
 def resolve(
@@ -194,6 +217,8 @@ def _selection(target: Target) -> Selection:
     match target:
         case Module(path=path):
             return Exactly(file=classify(path))
+        case Setting(file=file, path=path):
+            return Settings(of=Exactly(file=file), under=path)
         case _:
             return One(symbol=target)
 
@@ -239,7 +264,7 @@ def _aspects(symbol: Symbol) -> FrozenOrderedSet[Aspect]:
 
 def _missing(edit: Edit) -> MissingAspect | None:
     match edit.target:
-        case Module():
+        case Module() | Setting():
             return None
         case symbol if edit.aspect in _aspects(symbol):
             return None
@@ -251,10 +276,21 @@ def _covers(held: Aspect, *, wanted: Aspect) -> bool:
     return held is Aspect.SIGNATURE or held is wanted
 
 
+def _within(subject: Subject, *, held: Subject) -> bool:
+    match held, subject:
+        case Setting(), Setting():
+            return held.file.path == subject.file.path and held.path.encloses(
+                subject.path
+            )
+        case _:
+            return held == subject
+
+
 def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
-    symbol = target_id(edit.target)
+    subject = target_subject(edit.target)
     return any(
-        write.symbol == symbol and _covers(write.aspect, wanted=edit.aspect)
+        _within(subject, held=write.subject)
+        and _covers(write.aspect, wanted=edit.aspect)
         for write in mine
     )
 
@@ -307,17 +343,18 @@ def plan_claim(
 def released(
     held: Held, *, symbols: OrderedSet[SymbolId], session: KeySession
 ) -> Held | None:
+    subjects = FrozenOrderedSet(map(subject_of, symbols))
     terms = replace(
         held.terms,
         edits=FrozenList(
             edit
             for edit in held.terms.edits
-            if target_id(edit.target) not in symbols
+            if target_subject(edit.target) not in subjects
         ),
         reads=FrozenList(
             target
             for target in held.terms.reads
-            if target_id(target) not in symbols
+            if target_subject(target) not in subjects
         ),
     )
     if not terms.size:
@@ -334,11 +371,17 @@ def dropped(_held: Held) -> None:
     return None
 
 
-def _touches(symbol: SymbolId, *, claim: Claim, session: KeySession) -> bool:
+def _touches(subject: Subject, *, claim: Claim, session: KeySession) -> bool:
     tree, graph = session.tree, session.graph
-    return symbol in read_symbols(claim, tree=tree, graph=graph) or any(
-        write.symbol == symbol
-        for write in written(claim, tree=tree, graph=graph)
+    return any(
+        overlaps(subject, other=found)
+        for found in (
+            *read_subjects(claim, tree=tree, graph=graph),
+            *(
+                write.subject
+                for write in written(claim, tree=tree, graph=graph)
+            ),
+        )
     )
 
 
@@ -349,7 +392,7 @@ def touching(
         held
         for held in live
         if _touches(
-            symbol,
+            subject_of(symbol),
             claim=hold_of(held, tree=session.tree).claim,
             session=session,
         )
@@ -366,14 +409,24 @@ def holder_name(holder: Holder) -> str:
             assert_never(holder)
 
 
+def _part(subject: Subject, *, aspect: Aspect) -> str:
+    match subject:
+        case Setting():
+            return "value"
+        case _:
+            return aspect
+
+
 def describe(conflict: Conflict) -> str:
     claim = conflict.hold.claim
     holder = holder_name(claim.holder)
     why = f" (intent: {claim.intent!r})" if claim.intent else ""
     match conflict:
-        case BothWrite(symbol=symbol, wanted=wanted, held=held):
-            return f"{symbol}: you write its {wanted}, {holder} writes its {held}{why}"
-        case _ if conflict.writer == claim.holder:
-            return f"{conflict.symbol}: {holder} changes its signature, which you read{why}"
+        case BothWrite(subject=subject, wanted=wanted, held=held):
+            return f"{subject}: you write its {_part(subject, aspect=wanted)}, {holder} writes its {_part(subject, aspect=held)}{why}"
+        case WriteUnderRead(subject=subject) if conflict.writer == claim.holder:
+            return f"{subject}: {holder} changes its {_part(subject, aspect=Aspect.SIGNATURE)}, which you read{why}"
+        case WriteUnderRead(subject=subject):
+            return f"{subject}: you change its {_part(subject, aspect=Aspect.SIGNATURE)}, which {holder} reads{why}"
         case _:
-            return f"{conflict.symbol}: you change its signature, which {holder} reads{why}"
+            assert_never(conflict)

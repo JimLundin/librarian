@@ -12,7 +12,7 @@ from librarian.core.check import (
     format_conflicts,
     proposed,
 )
-from librarian.core.claims import ClaimResult, Edit, Module, target_id
+from librarian.core.claims import ClaimResult, Edit, Module, target_subject
 from librarian.core.diff import (
     BodyChanged,
     SignatureChanged,
@@ -58,7 +58,7 @@ OTHER: Final = Hold(
 
 def _edits(new: bytes) -> FrozenList[tuple[str, Aspect]]:
     return FrozenList(
-        (str(target_id(edit.target)), edit.aspect)
+        (str(target_subject(edit.target)), edit.aspect)
         for edit in proposed(A, old=SOURCE, new=new).edits
     )
 
@@ -97,7 +97,7 @@ def test_an_addition_needs_its_scope_members_and_its_signature() -> None:
 def test_a_new_file_needs_its_module_members_and_its_body() -> None:
     notes = repo_path("notes.yaml")
     assert FrozenList(
-        (str(target_id(edit.target)), edit.aspect)
+        (str(target_subject(edit.target)), edit.aspect)
         for edit in proposed(notes, old=None, new=b"a: 1\n").edits
     ) == FrozenList((
         ("notes.yaml::", Aspect.MEMBERS),
@@ -151,7 +151,7 @@ def test_an_error_blocks_with_the_error() -> None:
 def test_conflicts_block_with_each_holder_listed() -> None:
     changes = FrozenList((BodyChanged(symbol_id=F, parent=SCOPE),))
     conflicts = FrozenList((
-        BothWrite(hold=OTHER, symbol=F, wanted=Aspect.BODY, held=Aspect.BODY),
+        BothWrite(hold=OTHER, subject=F, wanted=Aspect.BODY, held=Aspect.BODY),
     ))
     decision = decide(
         changes,

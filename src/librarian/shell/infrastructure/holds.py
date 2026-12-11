@@ -21,6 +21,8 @@ from librarian.core.claims import (
 )
 from librarian.core.holds import Aspect, Intent
 from librarian.core.notices import Notice
+from librarian.core.settings import Setting
+from librarian.core.tree import classify
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     connect,
@@ -28,7 +30,13 @@ from librarian.shell.infrastructure.shared.database import (
     first,
     transaction,
 )
-from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
+from librarian.shell.wire import (
+    Listed,
+    WireKeyPath,
+    WirePath,
+    WireSymbol,
+    wire_symbol,
+)
 lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
@@ -73,13 +81,22 @@ class WireModule:
     path: WirePath
 
 
-type WireTarget = WireSymbol | WireModule
+@final
+@record
+class WireSetting:
+    file: WirePath
+    key: WireKeyPath
+
+
+type WireTarget = WireSymbol | WireModule | WireSetting
 
 
 def _target(target: WireTarget) -> Target:
     match target:
         case WireModule(path=path):
             return Module(path=path)
+        case WireSetting(file=file, key=key):
+            return Setting(file=classify(file), path=key)
         case symbol:
             return symbol.symbol
 
@@ -88,6 +105,8 @@ def _wire_target(target: Target) -> WireTarget:
     match target:
         case Module(path=path):
             return WireModule(path=path)
+        case Setting(file=file, path=key):
+            return WireSetting(file=file.path, key=key)
         case symbol:
             return wire_symbol(symbol)
 

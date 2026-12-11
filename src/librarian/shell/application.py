@@ -1,5 +1,6 @@
 from dataclasses import replace
 from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from typing import Final, Protocol, final
 lazy from collections.abc import (
@@ -21,6 +22,7 @@ from librarian.core.check import (
     Decision,
     Proposed,
     combined,
+    config_proposed,
     decide,
     proposed,
 )
@@ -34,6 +36,7 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.codemap import CodeMap
+from librarian.core.digests import Digest
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
@@ -50,7 +53,13 @@ from librarian.core.resync import (
     stale_configs,
 )
 from librarian.core.selection import Graph, import_graph, tree_files
-from librarian.core.settings import ConfigFiles, config_paths, config_settings
+from librarian.core.settings import (
+    NO_KEYS,
+    ConfigFiles,
+    config_format,
+    config_paths,
+    config_settings,
+)
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
@@ -75,7 +84,7 @@ from librarian.shell.manifests import read_config, read_manifest
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
-lazy from librarian.core.digests import Digest, FileDigest
+lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.lockfiles import Environment
@@ -85,7 +94,7 @@ lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
-lazy from librarian.core.settings import ConfigValue
+lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
 lazy from librarian.core.tree import FileTree
 
@@ -97,8 +106,26 @@ UV_LOCK: Final = "uv.lock"
 MODULE_CODE: Final = "<module>"
 
 
+def _settings(path: RepoPath, *, data: bytes | None) -> SettingDigests:
+    match data:
+        case None:
+            return NO_KEYS
+        case _:
+            return config_settings(
+                _config(path, data=data),
+                content=Digest(sha256(data).hexdigest()),
+            )
+
+
 def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
     match parse_path(path):
+        case RepoPath() as found if config_format(found) is not None:
+            return config_proposed(
+                proposed(found, old=old, new=new),
+                path=found,
+                before=_settings(found, data=old),
+                after=_settings(found, data=new),
+            )
         case RepoPath() as found:
             return proposed(found, old=old, new=new)
         case _:
