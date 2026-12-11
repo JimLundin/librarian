@@ -158,10 +158,11 @@ def options(arguments: Sequence[str]) -> Options | None:
 
 
 def is_test_file(file: File) -> bool:
+    *_, name = file.path.parts
     return (
         file.role is Role.TEST
         and file.language is Language.PYTHON
-        and fnmatchcase(file.path.parts[-1], TEST_FILE)
+        and fnmatchcase(name, TEST_FILE)
     )
 
 
@@ -216,7 +217,8 @@ def _duration(line: str) -> tuple[str, float] | None:
         case None:
             return None
         case found:
-            return found[2], float(found[1])
+            seconds, path = found.groups()
+            return path, float(seconds)
 
 
 def file_seconds(output: str) -> FrozenOrderedDict[str, float]:

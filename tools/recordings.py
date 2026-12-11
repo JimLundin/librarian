@@ -85,9 +85,9 @@ def recorded(
     name: str, *, repos: Path = REPOS, indexes: Path = INDEXES
 ) -> Recorded:
     recording = RECORDING.validate_json((indexes / f"{name}.json").read_bytes())
-    if recording["repo"] != repo_digest(repos / name):
+    if recording.get("repo") != repo_digest(repos / name):
         raise StaleRecordingError(name)
     return Recorded(
         index=(indexes / f"{name}.scip").read_bytes(),
-        commands=recording["commands"],
+        commands=recording.get("commands"),
     )

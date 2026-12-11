@@ -207,9 +207,10 @@ def _executable(name: str) -> str:
 
 def _run(launch: Launch, *, deadline: float) -> Finished | OutOfTime:
     started = monotonic()
+    program, *arguments = launch.command
     with launch.log.open("w", encoding="utf-8") as output:
         process = Popen(
-            (_executable(launch.command[0]), *launch.command[1:]),
+            (_executable(program), *arguments),
             cwd=launch.cwd,
             env=launch.environment,
             stdout=output,
@@ -528,7 +529,8 @@ def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
     seconds = monotonic() - started
     if stepped.stopped is not None:
         return stepped
-    _ = stdout.write(f"{row(stepped.steps[-1])} | {seconds:.0f}s\n")
+    *_, last = stepped.steps
+    _ = stdout.write(f"{row(last)} | {seconds:.0f}s\n")
     _ = stdout.flush()
     timed = replace(stepped, longest=max(replay.longest, seconds))
     if seconds > context.commit_limit:
@@ -574,13 +576,14 @@ def replay_history(project: Path, *, chosen_options: Options) -> Replay:
             scratch=scratch,
             cwd=project,
         ).split()
+        first, *_ = commits
         _ = _git(
             "worktree",
             "add",
             "-q",
             "--detach",
             str(scratch.tree),
-            commits[0],
+            first,
             scratch=scratch,
             cwd=project,
         )

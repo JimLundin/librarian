@@ -71,11 +71,19 @@ class Dump:
         )
 
 
+def _setting(name: str) -> Path:
+    match environ.get(name):
+        case str(value):
+            return Path(value)
+        case _:
+            raise KeyError(name)
+
+
 def pytest_configure(config: pytest.Config) -> None:
-    path = Path(environ[RECORDER_ENV])
+    path = _setting(RECORDER_ENV)
     match getattr(_module(path), RECORDER, None):
         case recorder if callable(recorder):
-            plugin = recorder(Dump(into=Path(environ[DUMP_ENV])))
+            plugin = recorder(Dump(into=_setting(DUMP_ENV)))
             _ = config.pluginmanager.register(plugin, NAME)
         case _:
             raise NotARecorderError(path)
