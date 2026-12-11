@@ -21,10 +21,10 @@ from librarian.core.scip import (
     index_meta,
     scip_edges,
 )
-from librarian.core.views import claim_view
 from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian, record_run
 from librarian.shell.infrastructure.index import unwrapped
+from librarian.shell.interfaces.mcp import claim_view
 from tests.fakes import (
     EMPTY_INDEX,
     FakeGraph,

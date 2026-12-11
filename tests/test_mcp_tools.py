@@ -11,8 +11,6 @@ from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.holds import AgentName, Aspect, HoldId, Intent
 from librarian.core.notices import Notice
-from librarian.core.symbols import read_symbol_id
-from librarian.core.views import impact_view
 from librarian.shell.interfaces.mcp import (
     CLAIM,
     DEPENDENCIES,
@@ -30,12 +28,14 @@ from librarian.shell.interfaces.mcp import (
     Tools,
     WriteItem,
     build_server,
+    impact_view,
 )
 from tests.fakes import FakeApplication, call
+from tests.support import symbol
 
-TOTAL: Final = read_symbol_id("billing.py::total")
-REPORT: Final = read_symbol_id("caller.py::report")
-AMOUNT: Final = read_symbol_id("billing.py::Invoice.amount")
+TOTAL: Final = symbol("billing.py::total")
+REPORT: Final = symbol("caller.py::report")
+AMOUNT: Final = symbol("billing.py::Invoice.amount")
 A: Final = AgentName("a")
 B: Final = AgentName("b")
 DESCRIPTIONS: Final = FrozenOrderedDict({

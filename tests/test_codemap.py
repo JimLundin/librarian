@@ -1,6 +1,7 @@
+from json import dumps
 from typing import Final
 
-from pydantic import TypeAdapter
+from pydantic import JsonValue, TypeAdapter
 from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import (
@@ -23,7 +24,7 @@ from librarian.core.graph import Impact
 from librarian.core.views import Hop, edge_views
 from tests.support import function_named, repo_path, symbol
 
-MAP_DATA: Final = TypeAdapter(MapData)
+JSON: Final = TypeAdapter(JsonValue)
 SOURCE: Final = repo_path("a/b.py")
 TOTAL: Final = function_named("a/b.py::total")
 TEST: Final = function_named("tests/t.py::test_total")
@@ -119,9 +120,9 @@ def test_embedded_data_cannot_close_its_script() -> None:
         impact=PLAIN.impact,
     )
     found = embedded(map_data(hostile))
-    assert ("<" in found, MAP_DATA.validate_json(found)) == (
+    assert ("<" in found, JSON.validate_json(found)) == (
         False,
-        map_data(hostile),
+        JSON.validate_json(dumps(map_data(hostile))),
     )
 
 

@@ -2,10 +2,9 @@ from enum import StrEnum, auto
 from fnmatch import fnmatchcase
 from itertools import islice
 from pathlib import PurePosixPath
-from typing import Annotated, Final, NewType, final, override
+from typing import Final, NewType, final, override
 lazy from collections.abc import Sequence
 
-from pydantic import BeforeValidator, InstanceOf, PlainSerializer
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -204,11 +203,6 @@ def parse_path(text: str) -> RepoPath | InvalidPath:
                     found for found in parsed if isinstance(found, str)
                 )
             )
-
-
-type WirePath = Annotated[
-    InstanceOf[RepoPath], BeforeValidator(parse_path), PlainSerializer(str)
-]
 
 
 def parse_paths(texts: Sequence[str]) -> FrozenList[RepoPath] | InvalidPath:

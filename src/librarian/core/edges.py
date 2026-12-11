@@ -13,10 +13,9 @@ from librarian.core.symbols import (
     File,
     Function,
     TopLevel,
-    WireId,
 )
-from librarian.core.tree import WirePath
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.symbols import Symbol, SymbolId
+lazy from librarian.core.tree import RepoPath
 
 
 class EdgeKind(StrEnum):
@@ -36,10 +35,10 @@ class Evidence(StrEnum):
 @final
 @record
 class Edge:
-    src: WireId
-    dst: WireId
+    src: SymbolId
+    dst: SymbolId
     kind: EdgeKind
-    path: WirePath
+    path: RepoPath
     evidence: Evidence = Evidence.SCIP
 
 

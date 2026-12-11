@@ -2,10 +2,9 @@ from enum import StrEnum, auto
 from functools import total_ordering
 from hashlib import sha256
 from itertools import chain, pairwise
-from typing import Annotated, Final, NewType, assert_never, final, override
+from typing import Final, NewType, assert_never, final, override
 lazy from collections.abc import Callable, Sequence
 
-from pydantic import PlainSerializer, PlainValidator
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -16,7 +15,7 @@ from tree_sitter import Node
 
 from librarian.core.digests import Digest
 from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
-from librarian.core.tree import InvalidPath, RepoPath, WirePath, parse_path
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
 
 Name = NewType("Name", str)
 
@@ -125,12 +124,6 @@ class InvalidSymbolId:
 
 
 @final
-class InvalidSymbolIdError(ValueError):
-    def __init__(self, invalid: InvalidSymbolId) -> None:
-        super().__init__(str(invalid))
-
-
-@final
 @total_ordering
 @record
 class Position:
@@ -151,8 +144,8 @@ class Span:
 @final
 @record
 class Function:
-    id: WireId
-    parent: WireId | None
+    id: SymbolId
+    parent: SymbolId | None
     span: Span
     name_at: Position
     signature: Digest
@@ -162,8 +155,8 @@ class Function:
 @final
 @record
 class Class:
-    id: WireId
-    parent: WireId | None
+    id: SymbolId
+    parent: SymbolId | None
     span: Span
     name_at: Position
     signature: Digest
@@ -173,8 +166,8 @@ class Class:
 @final
 @record
 class Contract:
-    id: WireId
-    parent: WireId | None
+    id: SymbolId
+    parent: SymbolId | None
     span: Span
     name_at: Position
     signature: Digest
@@ -183,7 +176,7 @@ class Contract:
 @final
 @record
 class Constant:
-    id: WireId
+    id: SymbolId
     span: Span
     name_at: Position
     signature: Digest
@@ -193,7 +186,7 @@ class Constant:
 @final
 @record
 class Alias:
-    id: WireId
+    id: SymbolId
     span: Span
     name_at: Position
     signature: Digest
@@ -202,7 +195,7 @@ class Alias:
 @final
 @record
 class TopLevel:
-    path: WirePath
+    path: RepoPath
     span: Span
     body: Digest
 
@@ -214,7 +207,7 @@ class TopLevel:
 @final
 @record
 class File:
-    path: WirePath
+    path: RepoPath
     content: Digest
 
     @property
@@ -312,19 +305,6 @@ def parse_symbol_id(text: str) -> SymbolId | InvalidSymbolId:
             return _qualified(
                 text, path=found, qualname=parse_qualname(qualname)
             )
-
-
-def read_symbol_id(text: str) -> SymbolId:
-    match parse_symbol_id(text):
-        case SymbolId() as found:
-            return found
-        case invalid:
-            raise InvalidSymbolIdError(invalid)
-
-
-type WireId = Annotated[
-    SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
-]
 
 
 def _declared_kind(declaration: Declaration) -> SymbolKind:

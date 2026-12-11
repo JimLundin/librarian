@@ -8,7 +8,7 @@ from pygit2 import Repository, discover_repository
 from standards_runtime.collections import FrozenList
 from standards_runtime.records import record
 
-from librarian.core.wire import Listed
+from librarian.shell.wire import Listed
 
 DATA: Final = Path(__file__).resolve().parent.parent / "tests" / "data"
 REPOS: Final = DATA / "repos"

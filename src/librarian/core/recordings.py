@@ -24,11 +24,10 @@ from librarian.core.symbols import (
     Constant,
     Declaration,
     SymbolId,
-    WireId,
     declarations,
     scope_of,
 )
-from librarian.core.tree import File, RepoPath, WirePath
+from librarian.core.tree import File, RepoPath
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
@@ -54,11 +53,11 @@ type Start = ModuleStart | CodeStart
 @final
 @record
 class Recording:
-    test: WirePath
+    test: RepoPath
     content: Digest
     commit: Commit
-    symbols: FrozenOrderedSet[WireId]
-    opened: FrozenOrderedSet[WirePath]
+    symbols: FrozenOrderedSet[SymbolId]
+    opened: FrozenOrderedSet[RepoPath]
 
 
 def _holds(declaration: Declaration, *, line: int) -> bool:

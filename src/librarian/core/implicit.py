@@ -15,7 +15,6 @@ from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
 from librarian.core.names import callee
 from librarian.core.symbols import Position, Span, end_of, start_of
 lazy from librarian.core.tree import RepoPath
-lazy from librarian.core.wire import Listed
 
 SPREAD_ARGUMENTS: Final = FrozenOrderedSet((
     "keyword_argument",
@@ -162,15 +161,15 @@ class TypeRef:
 @record
 class Elements:
     form: TypeRef
-    arguments: Listed[DeclaredType]
+    arguments: FrozenList[DeclaredType]
 
 
 @final
 @record
 class DeclaredType:
-    members: Listed[TypeRef]
-    elements: Listed[Elements]
-    sources: Listed[Typed]
+    members: FrozenList[TypeRef]
+    elements: FrozenList[Elements]
+    sources: FrozenList[Typed]
 
 
 @final
@@ -185,7 +184,7 @@ class Declared:
 class TypeAlias:
     alias: TypeRef
     aliased: DeclaredType
-    parameters: Listed[str]
+    parameters: FrozenList[str]
 
 
 @final
@@ -205,11 +204,11 @@ class Access:
 @final
 @record
 class Dispatch:
-    declared: Listed[Declared]
-    returns: Listed[Declared]
-    aliases: Listed[TypeAlias]
-    iterations: Listed[Iteration]
-    accesses: Listed[Access]
+    declared: FrozenList[Declared]
+    returns: FrozenList[Declared]
+    aliases: FrozenList[TypeAlias]
+    iterations: FrozenList[Iteration]
+    accesses: FrozenList[Access]
 
 
 def span_of(node: Node) -> Span:

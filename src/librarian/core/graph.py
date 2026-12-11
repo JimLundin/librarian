@@ -18,9 +18,9 @@ from librarian.core.edges import (
     of_kinds,
 )
 from librarian.core.selection import FileImport
-from librarian.core.symbols import Function, SymbolId, WireId
-from librarian.core.tree import WirePath
+from librarian.core.symbols import Function, SymbolId
 lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.tree import RepoPath
 
 NO_INDEX: Final = "none"
 TEST_PATH: Final = re.compile(
@@ -33,8 +33,8 @@ TEST_MODULES: Final = FrozenOrderedSet(("tests", "test"))
 @final
 @record
 class NameUse:
-    src: WireId
-    path: WirePath
+    src: SymbolId
+    path: RepoPath
 
 
 @final
@@ -47,8 +47,8 @@ class NameLink:
 @final
 @record
 class SymbolImport:
-    path: WirePath
-    target: WireId
+    path: RepoPath
+    target: SymbolId
 
 
 @final

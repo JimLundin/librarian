@@ -22,7 +22,6 @@ from standards_runtime.collections import (
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.tree import ROOT, File, InvalidPath, RepoPath, Segment
-from librarian.core.wire import Listed
 from librarian.shell.application import (
     DB_ENV,
     Librarian,
@@ -30,6 +29,7 @@ from librarian.shell.application import (
     record_run,
 )
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.wire import Listed
 from tools.replay_recorder import DUMP_ENV, RECORDER_ENV
 from tools.replay_report import (
     HEADER,

@@ -13,10 +13,10 @@ from librarian.core.symbols import (
     Name,
     QualName,
     SymbolId,
-    WireId,
     parse_symbol_id,
 )
 from librarian.core.tree import InvalidPath, RepoPath, Segment
+from librarian.shell.wire import WireId
 from tests.support import repo_path, symbol
 
 SURROGATES: Final = ("Cs",)

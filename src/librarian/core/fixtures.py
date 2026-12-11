@@ -16,7 +16,6 @@ from librarian.core.symbols import (
     Function,
     Position,
     SymbolId,
-    WireId,
     extract,
     start_of,
 )
@@ -36,14 +35,14 @@ NAMED_PARAMETERS: Final = FrozenOrderedSet((
 @final
 @record
 class Fixture:
-    id: WireId
+    id: SymbolId
     name: str
 
 
 @final
 @record
 class FixtureRequest:
-    requester: WireId
+    requester: SymbolId
     name: str
 
 

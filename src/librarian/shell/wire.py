@@ -1,0 +1,294 @@
+from types import GenericAlias
+from typing import Annotated, Final, Literal, assert_never, final, get_args
+
+from pydantic import (
+    BeforeValidator,
+    Field,
+    GetCoreSchemaHandler,
+    GetPydanticSchema,
+    InstanceOf,
+    PlainSerializer,
+    PlainValidator,
+)
+from pydantic_core import core_schema
+from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
+
+from librarian.core.digests import Digest
+from librarian.core.symbols import (
+    Alias,
+    Class,
+    Constant,
+    Contract,
+    File,
+    Function,
+    InvalidSymbolId,
+    Position,
+    Span,
+    SymbolId,
+    SymbolKind,
+    TopLevel,
+    parse_symbol_id,
+)
+from librarian.core.tree import RepoPath, parse_path
+lazy from librarian.core.symbols import Declaration, Symbol
+
+NOT_LISTED: Final = "Listed takes exactly one item type"
+
+
+@final
+class InvalidSymbolIdError(ValueError):
+    def __init__(self, invalid: InvalidSymbolId) -> None:
+        super().__init__(str(invalid))
+
+
+def read_symbol_id(text: str) -> SymbolId:
+    match parse_symbol_id(text):
+        case SymbolId() as found:
+            return found
+        case invalid:
+            raise InvalidSymbolIdError(invalid)
+
+
+type WireId = Annotated[
+    SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
+]
+type WirePath = Annotated[
+    InstanceOf[RepoPath], BeforeValidator(parse_path), PlainSerializer(str)
+]
+
+
+def _item(listed: object) -> object:
+    match get_args(listed):
+        case (object() as item,):
+            return item
+        case _:
+            raise TypeError(NOT_LISTED)
+
+
+@final
+@record
+class ListedSchema:
+    def __call__(
+        self, listed: object, handler: GetCoreSchemaHandler
+    ) -> core_schema.CoreSchema:
+        return core_schema.no_info_after_validator_function(
+            FrozenList,
+            handler.generate_schema(GenericAlias(tuple, (_item(listed), ...))),
+        )
+
+
+type Listed[T] = Annotated[FrozenList[T], GetPydanticSchema(ListedSchema())]
+
+
+@final
+@record
+class WireFunction:
+    kind: Literal[SymbolKind.FUNCTION]
+    id: WireId
+    parent: WireId | None
+    span: Span
+    name_at: Position
+    signature: Digest
+    body: Digest
+
+    @property
+    def symbol(self) -> Function:
+        return Function(
+            id=self.id,
+            parent=self.parent,
+            span=self.span,
+            name_at=self.name_at,
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class WireClass:
+    kind: Literal[SymbolKind.CLASS]
+    id: WireId
+    parent: WireId | None
+    span: Span
+    name_at: Position
+    signature: Digest
+    body: Digest
+
+    @property
+    def symbol(self) -> Class:
+        return Class(
+            id=self.id,
+            parent=self.parent,
+            span=self.span,
+            name_at=self.name_at,
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class WireContract:
+    kind: Literal[SymbolKind.CONTRACT]
+    id: WireId
+    parent: WireId | None
+    span: Span
+    name_at: Position
+    signature: Digest
+
+    @property
+    def symbol(self) -> Contract:
+        return Contract(
+            id=self.id,
+            parent=self.parent,
+            span=self.span,
+            name_at=self.name_at,
+            signature=self.signature,
+        )
+
+
+@final
+@record
+class WireConstant:
+    kind: Literal[SymbolKind.CONSTANT]
+    id: WireId
+    span: Span
+    name_at: Position
+    signature: Digest
+    body: Digest
+
+    @property
+    def symbol(self) -> Constant:
+        return Constant(
+            id=self.id,
+            span=self.span,
+            name_at=self.name_at,
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class WireAlias:
+    kind: Literal[SymbolKind.ALIAS]
+    id: WireId
+    span: Span
+    name_at: Position
+    signature: Digest
+
+    @property
+    def symbol(self) -> Alias:
+        return Alias(
+            id=self.id,
+            span=self.span,
+            name_at=self.name_at,
+            signature=self.signature,
+        )
+
+
+@final
+@record
+class WireTopLevel:
+    kind: Literal[SymbolKind.TOPLEVEL]
+    path: WirePath
+    span: Span
+    body: Digest
+
+    @property
+    def symbol(self) -> TopLevel:
+        return TopLevel(path=self.path, span=self.span, body=self.body)
+
+
+@final
+@record
+class WireFile:
+    kind: Literal[SymbolKind.FILE]
+    path: WirePath
+    content: Digest
+
+    @property
+    def symbol(self) -> File:
+        return File(path=self.path, content=self.content)
+
+
+type WireSymbol = Annotated[
+    WireFunction
+    | WireClass
+    | WireContract
+    | WireConstant
+    | WireAlias
+    | WireTopLevel
+    | WireFile,
+    Field(discriminator="kind"),
+]
+
+
+def _wire_declaration(declaration: Declaration) -> WireSymbol:
+    match declaration:
+        case Function():
+            return WireFunction(
+                kind=SymbolKind.FUNCTION,
+                id=declaration.id,
+                parent=declaration.parent,
+                span=declaration.span,
+                name_at=declaration.name_at,
+                signature=declaration.signature,
+                body=declaration.body,
+            )
+        case Class():
+            return WireClass(
+                kind=SymbolKind.CLASS,
+                id=declaration.id,
+                parent=declaration.parent,
+                span=declaration.span,
+                name_at=declaration.name_at,
+                signature=declaration.signature,
+                body=declaration.body,
+            )
+        case Contract():
+            return WireContract(
+                kind=SymbolKind.CONTRACT,
+                id=declaration.id,
+                parent=declaration.parent,
+                span=declaration.span,
+                name_at=declaration.name_at,
+                signature=declaration.signature,
+            )
+        case Constant():
+            return WireConstant(
+                kind=SymbolKind.CONSTANT,
+                id=declaration.id,
+                span=declaration.span,
+                name_at=declaration.name_at,
+                signature=declaration.signature,
+                body=declaration.body,
+            )
+        case Alias():
+            return WireAlias(
+                kind=SymbolKind.ALIAS,
+                id=declaration.id,
+                span=declaration.span,
+                name_at=declaration.name_at,
+                signature=declaration.signature,
+            )
+        case _:
+            assert_never(declaration)
+
+
+def wire_symbol(symbol: Symbol) -> WireSymbol:
+    match symbol:
+        case TopLevel():
+            return WireTopLevel(
+                kind=SymbolKind.TOPLEVEL,
+                path=symbol.path,
+                span=symbol.span,
+                body=symbol.body,
+            )
+        case File():
+            return WireFile(
+                kind=SymbolKind.FILE, path=symbol.path, content=symbol.content
+            )
+        case _:
+            return _wire_declaration(symbol)

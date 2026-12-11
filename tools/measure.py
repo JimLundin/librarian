@@ -36,8 +36,8 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
-from librarian.core.wire import Listed
 from librarian.shell.application import DB_ENV, Librarian
+from librarian.shell.wire import Listed
 
 OPTION: Final = "--measure-into"
 PLUGIN: Final = "tools.measure"

@@ -47,6 +47,7 @@ from librarian.core.scip import (
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId
+from librarian.shell.infrastructure.index import WireDispatch, wire_dispatch
 from tests.support import class_named, function_named, repo_path, symbols
 
 
@@ -1052,5 +1053,6 @@ def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
 
 def test_a_dispatch_reads_back_as_it_was_written() -> None:
     found = dispatch_of(CONTAINERS)
-    adapter = TypeAdapter(Dispatch)
-    assert adapter.validate_json(adapter.dump_json(found)) == found
+    adapter = TypeAdapter(WireDispatch)
+    written = adapter.dump_json(wire_dispatch(found))
+    assert adapter.validate_json(written).dispatch == found

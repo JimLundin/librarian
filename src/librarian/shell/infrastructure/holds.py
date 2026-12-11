@@ -6,7 +6,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from pydantic import TypeAdapter
+from pydantic import Json, TypeAdapter
 from standards_runtime.collections import FrozenList
 from standards_runtime.records import record
 
@@ -14,19 +14,24 @@ from librarian.core.claims import (
     DEFAULT_MAX_PER_AGENT,
     DEFAULT_TTL,
     ClaimResult,
+    Edit,
     Held,
+    Module,
     Terms,
 )
+from librarian.core.holds import Aspect, Intent
 from librarian.core.notices import Notice
-from librarian.core.wire import Listed
 from librarian.shell.infrastructure.shared.database import (
+    Parameters,
     connect,
     fetch,
     first,
     transaction,
 )
-lazy from librarian.core.claims import ClaimPlan
-lazy from librarian.core.holds import AgentName, Commit
+from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
+lazy from librarian.core.claims import ClaimPlan, Target
+lazy from librarian.core.holds import AgentName, Commit, HoldId
+lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
 SCHEMA_VERSION: Final = "3"
@@ -60,11 +65,96 @@ DROP TABLE IF EXISTS holds;
 DROP TABLE IF EXISTS notices;
 """
 
-type HeldRows = Listed[Held]
+
+@final
+@record
+class WireModule:
+    path: WirePath
+
+
+type WireTarget = WireSymbol | WireModule
+
+
+def _target(target: WireTarget) -> Target:
+    match target:
+        case WireModule(path=path):
+            return Module(path=path)
+        case symbol:
+            return symbol.symbol
+
+
+def _wire_target(target: Target) -> WireTarget:
+    match target:
+        case Module(path=path):
+            return WireModule(path=path)
+        case symbol:
+            return wire_symbol(symbol)
+
+
+@final
+@record
+class WireEdit:
+    target: WireTarget
+    aspect: Aspect
+
+
+@final
+@record
+class WireTerms:
+    edits: Listed[WireEdit]
+    reads: Listed[WireTarget]
+    intent: Intent
+
+    @property
+    def terms(self) -> Terms:
+        return Terms(
+            edits=FrozenList(
+                Edit(target=_target(edit.target), aspect=edit.aspect)
+                for edit in self.edits
+            ),
+            reads=FrozenList(map(_target, self.reads)),
+            intent=self.intent,
+        )
+
+
+def _wire_terms(terms: Terms) -> WireTerms:
+    return WireTerms(
+        edits=FrozenList(
+            WireEdit(target=_wire_target(edit.target), aspect=edit.aspect)
+            for edit in terms.edits
+        ),
+        reads=FrozenList(map(_wire_target, terms.reads)),
+        intent=terms.intent,
+    )
+
+
+@final
+@record
+class HeldRow:
+    id: HoldId
+    agent: AgentName
+    terms: Json[WireTerms]
+    fingerprint: Key
+    base: Commit | None
+    expires_at: float
+
+    @property
+    def held(self) -> Held:
+        return Held(
+            id=self.id,
+            agent=self.agent,
+            terms=self.terms.terms,
+            fingerprint=self.fingerprint,
+            base=self.base,
+            expires_at=self.expires_at,
+        )
+
+
+type HeldRows = Listed[HeldRow]
 HOLDS: Final = TypeAdapter[HeldRows](HeldRows)
 type NoticeRows = Listed[Notice]
 NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
-TERMS: Final = TypeAdapter(Terms)
+TERMS: Final = TypeAdapter(WireTerms)
 
 
 @final
@@ -75,6 +165,15 @@ class MetaValue:
 
 type MetaRows = Listed[MetaValue]
 META: Final = TypeAdapter[MetaRows](MetaRows)
+
+
+def _holds(
+    db: Connection, *, sql: str, parameters: Parameters = ()
+) -> FrozenList[Held]:
+    return FrozenList(
+        row.held
+        for row in fetch(db, adapter=HOLDS, sql=sql, parameters=parameters)
+    )
 
 
 def _version(db: Connection) -> str | None:
@@ -94,7 +193,7 @@ def _purge(db: Connection, *, now: float) -> None:
 
 
 def _terms(terms: Terms) -> str:
-    return TERMS.dump_json(terms).decode()
+    return TERMS.dump_json(_wire_terms(terms)).decode()
 
 
 def _revise(db: Connection, *, old: Held, new: Held | None) -> int:
@@ -139,9 +238,8 @@ class HoldStore:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
-            live = fetch(
+            live = _holds(
                 db,
-                adapter=HOLDS,
                 sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
             )
             planned = plan(live, self.max_per_agent)
@@ -153,9 +251,8 @@ class HoldStore:
                         error=planned.error,
                     )
                 case grant:
-                    granted = fetch(
+                    granted = _holds(
                         db,
-                        adapter=HOLDS,
                         sql="INSERT INTO holds(agent, terms, fingerprint, base, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, expires_at",
                         parameters=(
                             agent,
@@ -184,9 +281,8 @@ class HoldStore:
     ) -> int:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
-            mine = fetch(
+            mine = _holds(
                 db,
-                adapter=HOLDS,
                 sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ?",
                 parameters=(agent,),
             )
@@ -195,9 +291,8 @@ class HoldStore:
     def holds_for(self, agent: AgentName) -> FrozenList[Held]:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
-            return fetch(
+            return _holds(
                 db,
-                adapter=HOLDS,
                 sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ? ORDER BY id",
                 parameters=(agent,),
             )
@@ -205,9 +300,8 @@ class HoldStore:
     def active(self) -> FrozenList[Held]:
         with transaction(self.path) as db:
             _purge(db, now=self.clock())
-            return fetch(
+            return _holds(
                 db,
-                adapter=HOLDS,
                 sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds ORDER BY agent, id",
             )
 
@@ -216,9 +310,8 @@ class HoldStore:
         with transaction(self.path) as db:
             _purge(db, now=now)
             found = plan(
-                fetch(
+                _holds(
                     db,
-                    adapter=HOLDS,
                     sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
                 )
             )

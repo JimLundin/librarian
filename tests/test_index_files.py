@@ -1,10 +1,10 @@
 from dataclasses import replace
 from fcntl import LOCK_EX, flock
+from pathlib import Path
 from shlex import join, split
 from sys import executable
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
-from pathlib import Path
 
 import pytest
 from standards_runtime.collections import (
@@ -15,15 +15,7 @@ from standards_runtime.collections import (
 from standards_runtime.records import record
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import (
-    PYTHON_ENVIRONMENT,
-    IndexPlan,
-    Package,
-    PyrightConfig,
-    PythonEnvironment,
-    Tool,
-    plan,
-)
+from librarian.core.indexers import PYTHON_ENVIRONMENT, IndexPlan, Tool, plan
 from librarian.core.scip import NO_CONTENTS, IndexMeta
 from librarian.shell.infrastructure.index import (
     CONFIG,
@@ -32,8 +24,11 @@ from librarian.shell.infrastructure.index import (
     REBUILD,
     Detached,
     IndexFiles,
+    Package,
     Process,
     ProcessIndexer,
+    PyrightFile,
+    PythonEnvironment,
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, entry
@@ -321,7 +316,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     assert (work / "checkout").resolve() == root.resolve()
     assert CONFIG.validate_json(
         (work / "pyrightconfig.json").read_bytes()
-    ) == PyrightConfig(
+    ) == PyrightFile(
         python_version="3.12",
         include=FrozenList(("checkout",)),
         extra_paths=FrozenList(("checkout", "checkout/src")),

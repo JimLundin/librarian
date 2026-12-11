@@ -21,7 +21,8 @@ from sys import executable
 from typing import Final, Protocol, assert_never, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ConfigDict, TypeAdapter, ValidationError, with_config
+from pydantic.alias_generators import to_camel
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -31,14 +32,22 @@ from standards_runtime.records import record
 from standards_runtime.results import Err, Ok
 
 from librarian.core.graph import NO_INDEX
+from librarian.core.implicit import (
+    Access,
+    Declared,
+    DeclaredType,
+    Dispatch,
+    Elements,
+    ImplicitCall,
+    Iteration,
+    TypeAlias,
+    Typed,
+    TypeRef,
+)
 from librarian.core.indexers import (
     CHECKOUT_LINK,
     ENVIRONMENT_FILE,
-    NO_ENVIRONMENT,
     PYRIGHT_CONFIG,
-    Packages,
-    PyrightConfig,
-    PythonEnvironment,
     Tool,
     pyright_config,
 )
@@ -47,21 +56,229 @@ from librarian.core.scip import (
     Decoded,
     IndexContents,
     IndexMeta,
+    Snapshot,
     decode_index,
     index_meta,
     indexable,
     scip_edges,
 )
+from librarian.core.symbols import Span
 from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
 )
+from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
 lazy from librarian.core.indexers import IndexPlan
 
-META: Final = TypeAdapter(IndexMeta)
-CONFIG: Final = TypeAdapter(PyrightConfig)
+
+@final
+@record
+class WireElements:
+    form: TypeRef
+    arguments: Listed[WireDeclaredType]
+
+    @property
+    def elements(self) -> Elements:
+        return Elements(
+            form=self.form,
+            arguments=FrozenList(
+                argument.declared_type for argument in self.arguments
+            ),
+        )
+
+
+@final
+@record
+class WireDeclaredType:
+    members: Listed[TypeRef]
+    elements: Listed[WireElements]
+    sources: Listed[Typed]
+
+    @property
+    def declared_type(self) -> DeclaredType:
+        return DeclaredType(
+            members=self.members,
+            elements=FrozenList(each.elements for each in self.elements),
+            sources=self.sources,
+        )
+
+
+def _wire_declared_type(declared: DeclaredType) -> WireDeclaredType:
+    return WireDeclaredType(
+        members=declared.members,
+        elements=FrozenList(
+            WireElements(
+                form=each.form,
+                arguments=FrozenList(map(_wire_declared_type, each.arguments)),
+            )
+            for each in declared.elements
+        ),
+        sources=declared.sources,
+    )
+
+
+@final
+@record
+class WireDeclared:
+    name: Span
+    declared: WireDeclaredType
+
+    @property
+    def found(self) -> Declared:
+        return Declared(name=self.name, declared=self.declared.declared_type)
+
+
+def _wire_declared(declared: Declared) -> WireDeclared:
+    return WireDeclared(
+        name=declared.name, declared=_wire_declared_type(declared.declared)
+    )
+
+
+@final
+@record
+class WireTypeAlias:
+    alias: TypeRef
+    aliased: WireDeclaredType
+    parameters: Listed[str]
+
+    @property
+    def type_alias(self) -> TypeAlias:
+        return TypeAlias(
+            alias=self.alias,
+            aliased=self.aliased.declared_type,
+            parameters=self.parameters,
+        )
+
+
+@final
+@record
+class WireDispatch:
+    declared: Listed[WireDeclared]
+    returns: Listed[WireDeclared]
+    aliases: Listed[WireTypeAlias]
+    iterations: Listed[Iteration]
+    accesses: Listed[Access]
+
+    @property
+    def dispatch(self) -> Dispatch:
+        return Dispatch(
+            declared=FrozenList(each.found for each in self.declared),
+            returns=FrozenList(each.found for each in self.returns),
+            aliases=FrozenList(each.type_alias for each in self.aliases),
+            iterations=self.iterations,
+            accesses=self.accesses,
+        )
+
+
+def wire_dispatch(dispatch: Dispatch) -> WireDispatch:
+    return WireDispatch(
+        declared=FrozenList(map(_wire_declared, dispatch.declared)),
+        returns=FrozenList(map(_wire_declared, dispatch.returns)),
+        aliases=FrozenList(
+            WireTypeAlias(
+                alias=each.alias,
+                aliased=_wire_declared_type(each.aliased),
+                parameters=each.parameters,
+            )
+            for each in dispatch.aliases
+        ),
+        iterations=dispatch.iterations,
+        accesses=dispatch.accesses,
+    )
+
+
+@final
+@record
+class WireSnapshot:
+    path: WirePath
+    hash: str
+    symbols: Listed[WireSymbol]
+    imports: Listed[int]
+    module_names: Listed[TypeRef]
+    implicit: Listed[ImplicitCall]
+    dispatch: WireDispatch
+
+    @property
+    def snapshot(self) -> Snapshot:
+        return Snapshot(
+            path=self.path,
+            hash=self.hash,
+            symbols=FrozenList(each.symbol for each in self.symbols),
+            imports=self.imports,
+            module_names=self.module_names,
+            implicit=self.implicit,
+            dispatch=self.dispatch.dispatch,
+        )
+
+
+def _wire_snapshot(snapshot: Snapshot) -> WireSnapshot:
+    return WireSnapshot(
+        path=snapshot.path,
+        hash=snapshot.hash,
+        symbols=FrozenList(map(wire_symbol, snapshot.symbols)),
+        imports=snapshot.imports,
+        module_names=snapshot.module_names,
+        implicit=snapshot.implicit,
+        dispatch=wire_dispatch(snapshot.dispatch),
+    )
+
+
+@final
+@record
+class WireIndexMeta:
+    commit: str | None
+    files: Listed[WireSnapshot]
+    commands: Listed[str]
+
+    @property
+    def meta(self) -> IndexMeta:
+        return IndexMeta(
+            commit=self.commit,
+            files=FrozenList(each.snapshot for each in self.files),
+            commands=self.commands,
+        )
+
+
+def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
+    return WireIndexMeta(
+        commit=meta.commit,
+        files=FrozenList(map(_wire_snapshot, meta.files)),
+        commands=meta.commands,
+    )
+
+
+@final
+@record
+class Package:
+    name: str
+    version: str
+    files: Listed[str]
+
+
+@final
+@record
+class PythonEnvironment:
+    paths: Listed[str]
+    packages: Listed[Package]
+
+
+@final
+@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
+@record
+class PyrightFile:
+    python_version: str
+    include: Listed[str]
+    extra_paths: Listed[str]
+
+
+type Packages = Listed[Package]
+NO_ENVIRONMENT: Final = PythonEnvironment(
+    paths=FrozenList(), packages=FrozenList()
+)
+META: Final = TypeAdapter(WireIndexMeta)
+CONFIG: Final = TypeAdapter(PyrightFile)
 ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
-PACKAGES: Final = TypeAdapter(Packages)
+PACKAGES: Final = TypeAdapter[Packages](Packages)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
@@ -123,7 +340,7 @@ def _decoded(data: bytes | None) -> IndexMeta | None:
     if data is None:
         return None
     try:
-        return META.validate_json(data)
+        return META.validate_json(data).meta
     except ValidationError:
         return None
 
@@ -228,7 +445,13 @@ class ProcessIndexer:
             PurePosixPath(checkout), search_paths=environment.paths
         )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
-            CONFIG.dump_json(config)
+            CONFIG.dump_json(
+                PyrightFile(
+                    python_version=config.python_version,
+                    include=config.include,
+                    extra_paths=config.extra_paths,
+                )
+            )
         )
         _ = (self.workdir / ENVIRONMENT_FILE).write_bytes(
             PACKAGES.dump_json(environment.packages)
@@ -340,7 +563,7 @@ class IndexFiles:
         sources: Mapping[str, bytes],
     ) -> IndexMeta:
         meta = index_meta(commit, commands=commands, sources=sources)
-        _ = self.meta_path.write_bytes(META.dump_json(meta))
+        _ = self.meta_path.write_bytes(META.dump_json(wire_index_meta(meta)))
         return meta
 
     def build(

@@ -1,5 +1,5 @@
 [[exception]]
-path = "src/librarian/core/views.py"
+path = "src/librarian/shell/interfaces/mcp.py"
 rule = "unused"
 names = ["Renewed.renewed", "ImpactView.affected"]
 reason = "external-caller: MCP clients read these keys from the tool results"

@@ -3,14 +3,11 @@ from pathlib import PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Sequence
 
-from pydantic import ConfigDict, with_config
-from pydantic.alias_generators import to_camel
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
 
 lazy from librarian.core.scip import IndexMeta
-lazy from librarian.core.wire import Listed
 
 SEPARATOR: Final = ";;"
 INFER_TSCONFIG: Final = " --infer-tsconfig"
@@ -68,34 +65,10 @@ class IndexPlan:
 
 @final
 @record
-class Package:
-    name: str
-    version: str
-    files: Listed[str]
-
-
-type Packages = Listed[Package]
-
-
-@final
-@record
-class PythonEnvironment:
-    paths: Listed[str]
-    packages: Packages
-
-
-NO_ENVIRONMENT: Final = PythonEnvironment(
-    paths=FrozenList(), packages=FrozenList()
-)
-
-
-@final
-@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
-@record
 class PyrightConfig:
     python_version: str
-    include: Listed[str]
-    extra_paths: Listed[str]
+    include: FrozenList[str]
+    extra_paths: FrozenList[str]
 
 
 INDEXERS: Final = FrozenList((

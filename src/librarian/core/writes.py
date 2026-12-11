@@ -3,7 +3,6 @@ from pathlib import PurePath
 from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
 
-from pydantic import JsonValue
 from standards_runtime.collections import FrozenOrderedSet
 from standards_runtime.records import record
 
@@ -14,13 +13,13 @@ ALLOWED: Final = 0
 BLOCKED: Final = 2
 
 
-class EditInput(TypedDict, extra_items=JsonValue):
+class EditInput(TypedDict, extra_items=object):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
 
 
-class ToolInput(TypedDict, extra_items=JsonValue):
+class ToolInput(TypedDict, extra_items=object):
     old_string: NotRequired[str]
     new_string: NotRequired[str]
     replace_all: NotRequired[bool]
@@ -29,7 +28,7 @@ class ToolInput(TypedDict, extra_items=JsonValue):
     edits: NotRequired[Sequence[EditInput]]
 
 
-class Payload(TypedDict, extra_items=JsonValue):
+class Payload(TypedDict, extra_items=object):
     tool_name: NotRequired[str]
     tool_input: NotRequired[ToolInput]
     cwd: NotRequired[str]

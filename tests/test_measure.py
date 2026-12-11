@@ -7,13 +7,8 @@ from standards_runtime.collections import (
 )
 
 from librarian.core.digests import Digest
-from librarian.core.symbols import (
-    Function,
-    Position,
-    Span,
-    SymbolId,
-    read_symbol_id,
-)
+from librarian.core.symbols import Function, Position, Span, SymbolId
+from tests.support import symbol
 from tools.measure import (
     Miss,
     Report,
@@ -32,7 +27,7 @@ NO_DIGEST: Final = Digest("")
 
 def _function(text: str, start: int, name: int, end: int) -> Function:
     return Function(
-        id=read_symbol_id(text),
+        id=symbol(text),
         parent=None,
         span=Span(
             start=Position(line=start, column=0),
@@ -47,10 +42,10 @@ def _function(text: str, start: int, name: int, end: int) -> Function:
 OUTER: Final = _function("src/a.py::outer", 3, 4, 12)
 INNER: Final = _function("src/a.py::outer.inner", 6, 6, 8)
 FUNCTIONS: Final = FrozenList((OUTER, INNER))
-A: Final = read_symbol_id("src/a.py::a")
-B: Final = read_symbol_id("src/a.py::b")
-C: Final = read_symbol_id("src/a.py::c")
-TEST: Final = read_symbol_id("tests/test_a.py::test_a")
+A: Final = symbol("src/a.py::a")
+B: Final = symbol("src/a.py::b")
+C: Final = symbol("src/a.py::c")
+TEST: Final = symbol("tests/test_a.py::test_a")
 
 
 def _ids(*symbols: SymbolId) -> FrozenOrderedSet[SymbolId]:
@@ -74,7 +69,7 @@ def test_a_first_line_from_decorator_to_name_finds_the_definition() -> None:
 
 
 def test_a_node_id_names_its_test_without_parameters() -> None:
-    assert node_symbol("tests/test_a.py::Case::test_a[1-2]") == read_symbol_id(
+    assert node_symbol("tests/test_a.py::Case::test_a[1-2]") == symbol(
         "tests/test_a.py::Case.test_a"
     )
 
@@ -95,7 +90,7 @@ def test_the_tally_counts_never_run_and_traces_misses() -> None:
 
 
 def test_a_file_row_unions_its_tests_and_leaves_them_out() -> None:
-    other = read_symbol_id("tests/test_a.py::test_b")
+    other = symbol("tests/test_a.py::test_b")
     runs = FrozenList((
         Run(
             test=TEST,

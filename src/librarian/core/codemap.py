@@ -16,7 +16,6 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.graph import Impact
 lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.wire import Listed
 
 CYTOSCAPE: Final = (
     "https://cdn.jsdelivr.net/npm/cytoscape@3.35.0/dist/cytoscape.min.js"
@@ -151,12 +150,12 @@ class MapChange(TypedDict, closed=True):
 
 class MapData(TypedDict, closed=True):
     base: str | None
-    groups: Listed[MapGroup]
-    symbols: Listed[MapSymbol]
-    edges: Listed[EdgeView]
-    changes: Listed[MapChange]
-    dependents: Listed[Hop]
-    tests: Listed[str]
+    groups: FrozenList[MapGroup]
+    symbols: FrozenList[MapSymbol]
+    edges: FrozenList[EdgeView]
+    changes: FrozenList[MapChange]
+    dependents: FrozenList[Hop]
+    tests: FrozenList[str]
 
 
 def _parent(path: PurePosixPath) -> str | None:

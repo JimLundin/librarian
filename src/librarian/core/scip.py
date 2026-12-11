@@ -47,7 +47,6 @@ from librarian.core.symbols import (
     Span,
     SymbolId,
     TopLevel,
-    WireId,
     body_of,
     declarations,
     extract,
@@ -55,9 +54,8 @@ from librarian.core.symbols import (
     innermost,
     signature_of,
 )
-from librarian.core.tree import RepoPath, WirePath, parse_path
+from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.wire import Listed, WireSymbol
 
 DEFINITION: Final = 0x1
 IMPORT_ROLE: Final = 0x2
@@ -196,12 +194,12 @@ class Document:
 @final
 @record
 class Snapshot:
-    path: WirePath
+    path: RepoPath
     hash: str
-    symbols: Listed[WireSymbol]
-    imports: Listed[int]
-    module_names: Listed[TypeRef]
-    implicit: Listed[ImplicitCall]
+    symbols: FrozenList[Symbol]
+    imports: FrozenList[int]
+    module_names: FrozenList[TypeRef]
+    implicit: FrozenList[ImplicitCall]
     dispatch: Dispatch
 
 
@@ -209,8 +207,8 @@ class Snapshot:
 @record
 class IndexMeta:
     commit: str | None
-    files: Listed[Snapshot]
-    commands: Listed[str]
+    files: FrozenList[Snapshot]
+    commands: FrozenList[str]
 
     def snapshots(self) -> FrozenOrderedDict[str, Snapshot]:
         return FrozenOrderedDict((str(snap.path), snap) for snap in self.files)
@@ -219,7 +217,7 @@ class IndexMeta:
 @final
 @record
 class SymbolHashes:
-    id: WireId
+    id: SymbolId
     signature: Digest
     body: Digest
 

@@ -2,7 +2,6 @@ from dataclasses import field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
-from pydantic import Json
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -40,8 +39,7 @@ from librarian.core.symbols import (
     kind_of,
     module_id,
 )
-from librarian.core.tree import WirePath, classify
-from librarian.core.wire import Listed, WireSymbol
+from librarian.core.tree import classify
 lazy from librarian.core.holds import (
     Claim,
     Commit,
@@ -64,10 +62,10 @@ DEFAULT_MAX_PER_AGENT: Final = 200
 @final
 @record
 class Module:
-    path: WirePath
+    path: RepoPath
 
 
-type Target = WireSymbol | Module
+type Target = Symbol | Module
 
 
 @final
@@ -80,8 +78,8 @@ class Edit:
 @final
 @record
 class Terms:
-    edits: Listed[Edit]
-    reads: Listed[Target]
+    edits: FrozenList[Edit]
+    reads: FrozenList[Target]
     intent: Intent
 
     @property
@@ -94,7 +92,7 @@ class Terms:
 class Held:
     id: HoldId
     agent: AgentName
-    terms: Json[Terms]
+    terms: Terms
     fingerprint: Key
     base: Commit | None
     expires_at: float

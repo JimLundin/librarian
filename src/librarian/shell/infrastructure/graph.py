@@ -5,7 +5,7 @@ from typing import Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from pydantic import TypeAdapter
+from pydantic import Json, TypeAdapter
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -51,7 +51,6 @@ from librarian.core.symbols import (
     SymbolId,
     SymbolKind,
     TopLevel,
-    WireId,
     body_of,
     kind_of,
     signature_of,
@@ -68,19 +67,19 @@ from librarian.core.sync import (
 from librarian.core.tree import (
     InvalidPath,
     RepoPath,
-    WirePath,
     file_tree,
     parse_path,
     parse_paths,
 )
-from librarian.core.wire import Listed
 from librarian.shell.infrastructure.shared.database import (
+    Parameters,
     connect,
     fetch,
     first,
     one,
     transaction,
 )
+from librarian.shell.wire import Listed, WireId, WirePath
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
@@ -433,6 +432,96 @@ class NamePair:
 
 @final
 @record
+class EdgeRow:
+    src: WireId
+    dst: WireId
+    kind: EdgeKind
+    path: WirePath
+    evidence: Evidence = Evidence.SCIP
+
+    @property
+    def edge(self) -> Edge:
+        return Edge(
+            src=self.src,
+            dst=self.dst,
+            kind=self.kind,
+            path=self.path,
+            evidence=self.evidence,
+        )
+
+
+@final
+@record
+class NameUseRow:
+    src: WireId
+    path: WirePath
+
+    @property
+    def use(self) -> NameUse:
+        return NameUse(src=self.src, path=self.path)
+
+
+@final
+@record
+class SymbolImportRow:
+    path: WirePath
+    target: WireId
+
+    @property
+    def symbol_import(self) -> SymbolImport:
+        return SymbolImport(path=self.path, target=self.target)
+
+
+@final
+@record
+class FixtureRow:
+    id: WireId
+    name: str
+
+    @property
+    def fixture(self) -> Fixture:
+        return Fixture(id=self.id, name=self.name)
+
+
+@final
+@record
+class FixtureRequestRow:
+    requester: WireId
+    name: str
+
+    @property
+    def request(self) -> FixtureRequest:
+        return FixtureRequest(requester=self.requester, name=self.name)
+
+
+@final
+@record
+class SymbolHashesRow:
+    id: WireId
+    signature: Digest
+    body: Digest
+
+    @property
+    def hashes(self) -> SymbolHashes:
+        return SymbolHashes(
+            id=self.id, signature=self.signature, body=self.body
+        )
+
+
+@final
+@record
+class RecordedTestRow:
+    test: WirePath
+    content: Digest
+    ran: Json[Listed[WireId]]
+
+    @property
+    def recorded(self) -> RecordedTest:
+        return RecordedTest(test=self.test, content=self.content, ran=self.ran)
+
+
+@final
+@record
 class Placement:
     parent: SymbolId | None
     span: Span | None
@@ -487,27 +576,27 @@ type SymbolRows = Listed[SymbolRow]
 SYMBOL_ROWS: Final = TypeAdapter[SymbolRows](SymbolRows)
 type NamePairRows = Listed[NamePair]
 NAME_PAIRS: Final = TypeAdapter[NamePairRows](NamePairRows)
-type EdgeRows = Listed[Edge]
+type EdgeRows = Listed[EdgeRow]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
-type SymbolImportRows = Listed[SymbolImport]
+type SymbolImportRows = Listed[SymbolImportRow]
 SYMBOL_IMPORTS: Final = TypeAdapter[SymbolImportRows](SymbolImportRows)
 type ImportedPathRows = Listed[ImportedPath]
 IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
-type FixtureRows = Listed[Fixture]
+type FixtureRows = Listed[FixtureRow]
 FIXTURES: Final = TypeAdapter[FixtureRows](FixtureRows)
-type FixtureRequestRows = Listed[FixtureRequest]
+type FixtureRequestRows = Listed[FixtureRequestRow]
 FIXTURE_REQUESTS: Final = TypeAdapter[FixtureRequestRows](FixtureRequestRows)
-type NameUseRows = Listed[NameUse]
+type NameUseRows = Listed[NameUseRow]
 NAME_USES: Final = TypeAdapter[NameUseRows](NameUseRows)
 type StoredFileRows = Listed[StoredFile]
 STORED: Final = TypeAdapter[StoredFileRows](StoredFileRows)
-type SymbolHashesRows = Listed[SymbolHashes]
+type SymbolHashesRows = Listed[SymbolHashesRow]
 HASHES: Final = TypeAdapter[SymbolHashesRows](SymbolHashesRows)
 type MetaValueRows = Listed[MetaValue]
 META_VALUES: Final = TypeAdapter[MetaValueRows](MetaValueRows)
 type RecordingRows = Listed[RecordingRow]
 RECORDINGS: Final = TypeAdapter[RecordingRows](RecordingRows)
-type RecordedTestRows = Listed[RecordedTest]
+type RecordedTestRows = Listed[RecordedTestRow]
 RECORDED_TESTS: Final = TypeAdapter[RecordedTestRows](RecordedTestRows)
 type RanRows = Listed[RanRow]
 RAN: Final = TypeAdapter[RanRows](RanRows)
@@ -523,6 +612,24 @@ def _paths(paths: Iterable[str]) -> str:
 
 def _ids(symbol_ids: Iterable[SymbolId]) -> str:
     return _paths(str(symbol_id) for symbol_id in symbol_ids)
+
+
+def _edges(
+    db: Connection, *, sql: str, parameters: Parameters = ()
+) -> FrozenList[Edge]:
+    return FrozenList(
+        row.edge
+        for row in fetch(db, adapter=EDGES, sql=sql, parameters=parameters)
+    )
+
+
+def _hashes(
+    db: Connection, *, sql: str, parameters: Parameters = ()
+) -> FrozenList[SymbolHashes]:
+    return FrozenList(
+        row.hashes
+        for row in fetch(db, adapter=HASHES, sql=sql, parameters=parameters)
+    )
 
 
 def _symbols(
@@ -611,9 +718,8 @@ def _forget(db: Connection, *, paths: Sequence[str]) -> None:
 
 def _mark_exact(db: Connection, *, symbols: Sequence[SymbolHashes]) -> None:
     ids = _ids(symbol.id for symbol in symbols)
-    indexed = fetch(
+    indexed = _hashes(
         db,
-        adapter=HASHES,
         sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_indexed WHERE id IN (SELECT value FROM json_each(?))",
         parameters=(ids,),
     )
@@ -709,17 +815,17 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
         case InvalidPath():
             return FrozenList()
         case paths:
+            requests = fetch(
+                db,
+                adapter=FIXTURE_REQUESTS,
+                sql="SELECT requester, name FROM graph_requests",
+            )
+            fixtures = fetch(
+                db, adapter=FIXTURES, sql="SELECT id, name FROM graph_fixtures"
+            )
             return fixture_edges(
-                fetch(
-                    db,
-                    adapter=FIXTURE_REQUESTS,
-                    sql="SELECT requester, name FROM graph_requests",
-                ),
-                fixtures=fetch(
-                    db,
-                    adapter=FIXTURES,
-                    sql="SELECT id, name FROM graph_fixtures",
-                ),
+                FrozenList(row.request for row in requests),
+                fixtures=FrozenList(row.fixture for row in fixtures),
                 tree=file_tree(paths),
             )
 
@@ -785,9 +891,8 @@ class GraphStore:
             )
             _mark_exact(
                 db,
-                symbols=fetch(
+                symbols=_hashes(
                     db,
-                    adapter=HASHES,
                     sql="SELECT id, header_hash AS signature, body_hash AS body FROM graph_symbols",
                 ),
             )
@@ -845,9 +950,8 @@ class GraphStore:
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            scip = fetch(
+            scip = _edges(
                 db,
-                adapter=EDGES,
                 sql="SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE e.dst = ? AND s.exact = 1",
                 parameters=(str(symbol_id),),
             )
@@ -863,7 +967,7 @@ class GraphStore:
                 *scip,
                 *self._fixture_uses(FIXTURE_USES_TO, symbol_id=symbol_id),
             ),
-            names=names,
+            names=FrozenList(row.use for row in names),
             target=self.symbol(symbol_id),
             kinds=kinds,
         )
@@ -872,9 +976,8 @@ class GraphStore:
         self, sql: str, *, symbol_id: SymbolId
     ) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            return fetch(
+            return _edges(
                 db,
-                adapter=EDGES,
                 sql=sql,
                 parameters=(
                     EdgeKind.CALL.value,
@@ -885,9 +988,8 @@ class GraphStore:
 
     def _scip_from(self, symbol_id: SymbolId) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            return fetch(
+            return _edges(
                 db,
-                adapter=EDGES,
                 sql="SELECT src, dst, kind, path FROM graph_edges WHERE src = ?",
                 parameters=(str(symbol_id),),
             )
@@ -927,9 +1029,8 @@ class GraphStore:
 
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            scip = fetch(
+            scip = _edges(
                 db,
-                adapter=EDGES,
                 sql="SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1",
             )
             pairs = fetch(
@@ -941,9 +1042,8 @@ class GraphStore:
             targets = _by_id(
                 db, symbol_ids=FrozenList(pair.target for pair in pairs)
             )
-            fixtures = fetch(
+            fixtures = _edges(
                 db,
-                adapter=EDGES,
                 sql=FIXTURE_USES,
                 parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value),
             )
@@ -968,7 +1068,10 @@ class GraphStore:
                 sql="SELECT path, target, rooted FROM graph_imports",
             )
             files = FrozenList(_stored(db))
-        return file_imports(names, reach=importable(imported, files=files))
+        return file_imports(
+            FrozenList(row.symbol_import for row in names),
+            reach=importable(imported, files=files),
+        )
 
     def record(self, run: str, *, recordings: Sequence[Recording]) -> None:
         with transaction(self.path) as db:
@@ -1040,12 +1143,13 @@ class GraphStore:
         self, symbol_ids: Iterable[SymbolId]
     ) -> FrozenList[RecordedTest]:
         with connect(self.path) as db:
-            return fetch(
+            found = fetch(
                 db,
                 adapter=RECORDED_TESTS,
                 sql="SELECT r.test, r.content, (SELECT json_group_array(g.symbol) FROM graph_ran g WHERE g.test = r.test AND g.symbol IN (SELECT value FROM json_each(?))) AS ran FROM graph_recordings r ORDER BY r.test",
                 parameters=(_ids(symbol_ids),),
             )
+        return FrozenList(row.recorded for row in found)
 
     def impact(
         self,

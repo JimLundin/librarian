@@ -2,7 +2,6 @@ from fnmatch import fnmatchcase
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from pydantic import Json
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -16,9 +15,7 @@ from librarian.core.digests import Digest
 from librarian.core.holds import written
 from librarian.core.recordings import reads_for_test
 from librarian.core.selection import select, symbols_of
-from librarian.core.symbols import WireId
-from librarian.core.tree import File, Language, WirePath
-from librarian.core.wire import Listed
+from librarian.core.tree import File, Language
 lazy from librarian.core.claims import Held
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.symbols import SymbolId
@@ -30,9 +27,9 @@ PYTEST_NAMES: Final = FrozenList(("test_*.py", "*_test.py"))
 @final
 @record
 class RecordedTest:
-    test: WirePath
+    test: RepoPath
     content: Digest
-    ran: Json[Listed[WireId]]
+    ran: FrozenList[SymbolId]
 
 
 def granted_writes(
