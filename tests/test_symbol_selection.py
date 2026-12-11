@@ -15,6 +15,7 @@ from librarian.core.selection import (
     Defines,
     Exactly,
     Graph,
+    Node,
     One,
     Selection,
     Under,
@@ -85,7 +86,7 @@ GRAPH: Final = Graph.of(
 EVERYTHING: Final = Defines(of=Under(directory=TREE.root))
 
 
-def _selected(selection: Selection) -> FrozenList[File | Symbol]:
+def _selected(selection: Selection) -> FrozenList[Node]:
     return FrozenList(select(selection, tree=TREE, graph=GRAPH))
 
 
@@ -179,15 +180,15 @@ RANDOM_GRAPHS: Final = strategies.lists(
 )
 
 
-def _of_symbols(symbols: OrderedSet[File | Symbol]) -> Selection:
+def _of_symbols(symbols: OrderedSet[Node]) -> Selection:
     return Union(
         parts=FrozenList(One(symbol=found) for found in symbols_of(symbols))
     )
 
 
 def _repeated(
-    reached: OrderedSet[File | Symbol], step: type[SymbolStep], graph: Graph
-) -> FrozenOrderedSet[File | Symbol]:
+    reached: OrderedSet[Node], step: type[SymbolStep], graph: Graph
+) -> FrozenOrderedSet[Node]:
     grown = select(
         Union(
             parts=FrozenList((
@@ -249,7 +250,7 @@ def test_defined_in_defines_gives_back_the_files(
     ) == select(files, tree=TREE, graph=DEFINED)
 
 
-def _ids(nodes: OrderedSet[File | Symbol]) -> FrozenList[SymbolId]:
+def _ids(nodes: OrderedSet[Node]) -> FrozenList[SymbolId]:
     return FrozenList(found.id for found in symbols_of(nodes))
 
 

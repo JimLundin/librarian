@@ -20,6 +20,7 @@ from librarian.core.selection import (
     Uses,
     files_of,
     select,
+    settings_of,
     symbols_of,
 )
 from librarian.core.symbols import (
@@ -273,11 +274,24 @@ class _CheckDocument:
 
 @final
 @record
+class _SettingDocument:
+    file: str
+    path: str
+    digest: Digest
+
+
+@final
+@record
 class _Document:
     holder: _AgentDocument | _CheckDocument
     symbols: FrozenList[FrozenList[str]]
     files: FrozenList[tuple[str, FileDigest]]
     present: FrozenList[str]
+    settings: FrozenList[_SettingDocument]
+
+
+def _setting_order(document: _SettingDocument) -> tuple[str, str]:
+    return document.file, document.path
 
 
 def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
@@ -363,6 +377,14 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
         if aspect is Aspect.PRESENCE
         for file in files_of(nodes)
     )
+    settings = FrozenOrderedSet(
+        _SettingDocument(
+            file=str(setting.file.path), path=str(setting.path), digest=digest
+        )
+        for _, nodes in found
+        for setting in settings_of(nodes)
+        if (digest := graph.digest_of(setting)) is not None
+    )
     document = _Document(
         holder=_holder(claim.holder),
         symbols=FrozenList(sorted(symbols)),
@@ -372,6 +394,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
             if (digest := files.get(path)) is not None
         ),
         present=FrozenList(sorted(present)),
+        settings=FrozenList(sorted(settings, key=_setting_order)),
     )
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())

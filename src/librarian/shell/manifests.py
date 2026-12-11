@@ -19,6 +19,7 @@ from librarian.core.packages import (
     Requirement,
     Workspace,
 )
+from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.tree import RepoPath
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
@@ -335,3 +336,21 @@ def read_manifest(path: RepoPath, *, text: str) -> Manifest | None:
         case _:
             decoded = decode_json(text, schema=PackageJson)
             return _converted(decoded, convert=partial(_npm, path=path))
+
+
+def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
+    match decoded:
+        case Ok(value=value):
+            return value
+        case _:
+            return None
+
+
+def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
+    match config_format(path):
+        case ConfigFormat.TOML:
+            return _value(decode_toml(text, schema=Mapping[str, TomlValue]))
+        case ConfigFormat.JSON:
+            return _value(decode_json(text, schema=Mapping[str, JsonValue]))
+        case None:
+            return None

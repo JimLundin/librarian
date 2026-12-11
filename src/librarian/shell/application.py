@@ -48,6 +48,12 @@ from librarian.core.packages import (
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
 from librarian.core.resync import Since, resynced
 from librarian.core.selection import Graph, import_graph, tree_files
+from librarian.core.settings import (
+    NO_SETTINGS,
+    config_paths,
+    config_settings,
+    unchanged,
+)
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
@@ -67,7 +73,7 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
-from librarian.shell.manifests import read_manifest
+from librarian.shell.manifests import read_config, read_manifest
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
@@ -80,6 +86,7 @@ lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import FileImport
+lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
 lazy from librarian.core.tree import FileTree
 
@@ -97,6 +104,14 @@ def _proposed(path: str, *, old: bytes | None, new: bytes | None) -> Proposed:
             return proposed(found, old=old, new=new)
         case _:
             return Proposed(changes=FrozenList(), edits=FrozenList())
+
+
+def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
+    return (
+        read_config(path, text=data.decode(errors="replace"))
+        if data is not None
+        else None
+    )
 
 
 def _diff(
@@ -525,6 +540,7 @@ class Librarian:
         )
 
     def _keyed(self, tree: FileTree, *, packages: PackageGraph) -> KeySession:
+        digests = self.checkout.digests(tree)
         return KeySession(
             tree=tree,
             graph=Graph.of(
@@ -532,8 +548,11 @@ class Librarian:
                 symbols=self.graph.stored_symbols(),
                 edges=self.graph.symbol_edges(),
                 packages=packages,
+                settings=self._settings(
+                    tree, digests=digests, kept=NO_SETTINGS
+                ),
             ),
-            digests=self.checkout.digests(tree),
+            digests=digests,
         )
 
     def keys(
@@ -557,10 +576,22 @@ class Librarian:
             case packages:
                 rows = self.graph.changed_rows(changed, packages=packages)
                 graph = resynced(session.graph, rows=rows, tree=tree)
+                digests = self.checkout.digests(tree)
+                kept = unchanged(
+                    session.graph.settings,
+                    before=session.digests,
+                    after=digests,
+                )
                 return KeySession(
                     tree=tree,
-                    graph=replace(graph, packages=packages),
-                    digests=self.checkout.digests(tree),
+                    graph=replace(
+                        graph,
+                        packages=packages,
+                        settings=self._settings(
+                            tree, digests=digests, kept=kept
+                        ),
+                    ),
+                    digests=digests,
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
@@ -593,6 +624,31 @@ class Librarian:
                 )
             )
             is not None
+        )
+
+    def _settings(
+        self,
+        tree: FileTree,
+        *,
+        digests: Mapping[RepoPath, FileDigest],
+        kept: Mapping[RepoPath, SettingDigests],
+    ) -> FrozenOrderedDict[RepoPath, SettingDigests]:
+        paths = config_paths(tree)
+        found = self.checkout.contents(
+            FrozenList(str(path) for path in paths if path not in kept)
+        )
+        return FrozenOrderedDict(
+            (
+                path,
+                settings
+                if (settings := kept.get(path)) is not None
+                else config_settings(
+                    _config(path, data=found.get(str(path))),
+                    content=digest.content,
+                ),
+            )
+            for path in paths
+            if (digest := digests.get(path)) is not None
         )
 
     def _check(self, agent: AgentName, *, change: Proposed) -> Decision:

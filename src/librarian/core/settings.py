@@ -1,0 +1,258 @@
+import re
+from datetime import date, time
+from enum import StrEnum, auto
+from functools import reduce
+from hashlib import sha256
+from json import dumps
+from pathlib import PurePosixPath
+from typing import Final, NewType, final, override
+lazy from collections.abc import Mapping, Sequence
+lazy from re import Match
+
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
+from std.schema import JsonValue, TomlValue
+
+from librarian.core.digests import Digest
+from librarian.core.grouping import group
+from librarian.core.tree import File, RepoPath
+lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.tree import FileTree
+
+ConfigKey = NewType("ConfigKey", str)
+
+BARE: Final = re.compile(r"[A-Za-z0-9_-]+")
+KEY: Final = r'(?:[A-Za-z0-9_-]+|"[^"]*")'
+ITEM: Final = r"\[[^\]]+\]"
+PATH: Final = re.compile(rf"(?:(?:{KEY}|{ITEM})(?:\.{KEY}|{ITEM})*)?")
+PARTS: Final = re.compile(
+    r'(?P<bare>[A-Za-z0-9_-]+)|"(?P<quoted>[^"]*)"|\[(?P<item>[^\]]+)\]'
+)
+
+
+class ConfigFormat(StrEnum):
+    TOML = auto()
+    JSON = auto()
+
+
+FORMATS: Final = FrozenOrderedDict[str, ConfigFormat]((
+    (".toml", ConfigFormat.TOML),
+    (".json", ConfigFormat.JSON),
+))
+LOCKFILES: Final = FrozenOrderedDict[str, ConfigFormat]((
+    ("uv.lock", ConfigFormat.TOML),
+    ("Cargo.lock", ConfigFormat.TOML),
+    ("poetry.lock", ConfigFormat.TOML),
+))
+
+type ConfigValue = TomlValue | JsonValue
+
+
+@final
+@record
+class Named:
+    name: ConfigKey
+
+    @override
+    def __str__(self) -> str:
+        return self.name if BARE.fullmatch(self.name) else f'"{self.name}"'
+
+
+@final
+@record
+class Item:
+    name: ConfigKey
+
+    @override
+    def __str__(self) -> str:
+        return f"[{self.name}]"
+
+
+type KeyPart = Named | Item
+
+
+def _joined(text: str, part: KeyPart) -> str:
+    match part:
+        case Named() if text:
+            return f"{text}.{part}"
+        case _:
+            return f"{text}{part}"
+
+
+@final
+@record
+class KeyPath:
+    parts: FrozenList[KeyPart]
+
+    @override
+    def __str__(self) -> str:
+        return reduce(_joined, self.parts, "")
+
+    def child(self, part: KeyPart) -> KeyPath:
+        return KeyPath(parts=FrozenList((*self.parts, part)))
+
+    def overlaps(self, other: KeyPath) -> bool:
+        shorter = min(len(self.parts), len(other.parts))
+        return self.parts[:shorter] == other.parts[:shorter]
+
+
+ROOT_KEY: Final = KeyPath(parts=FrozenList())
+
+
+@final
+@record
+class InvalidKeyPath:
+    text: str
+
+
+@final
+@record
+class Setting:
+    file: File
+    path: KeyPath
+
+
+type SettingDigests = FrozenOrderedDict[KeyPath, Digest]
+
+NO_SETTINGS: Final = FrozenOrderedDict[RepoPath, SettingDigests]()
+
+
+def _part(found: Match[str]) -> KeyPart:
+    match found.lastgroup:
+        case "item":
+            return Item(name=ConfigKey(found.group("item")))
+        case "quoted":
+            return Named(name=ConfigKey(found.group("quoted")))
+        case _:
+            return Named(name=ConfigKey(found.group("bare")))
+
+
+def key_path(text: str) -> KeyPath | InvalidKeyPath:
+    if PATH.fullmatch(text) is None:
+        return InvalidKeyPath(text=text)
+    return KeyPath(
+        parts=FrozenList(_part(found) for found in PARTS.finditer(text))
+    )
+
+
+def config_format(path: RepoPath) -> ConfigFormat | None:
+    found = PurePosixPath(*path.parts)
+    return LOCKFILES.get(found.name) or FORMATS.get(found.suffix)
+
+
+def config_paths(tree: FileTree) -> FrozenList[RepoPath]:
+    return FrozenList(
+        node.path
+        for node in tree.nodes.values()
+        if isinstance(node, File) and config_format(node.path) is not None
+    )
+
+
+def _isoformat(value: date | time) -> str:
+    return value.isoformat()
+
+
+def _digest(value: ConfigValue | Sequence[ConfigValue]) -> Digest:
+    canonical = dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=_isoformat,
+    )
+    return Digest(sha256(canonical.encode()).hexdigest())
+
+
+def _entry_name(entry: ConfigValue) -> ConfigKey | None:
+    match entry:
+        case {"name": str() as name}:
+            return ConfigKey(name)
+        case _:
+            return None
+
+
+def _items(
+    values: Sequence[ConfigValue],
+) -> FrozenOrderedDict[ConfigKey, FrozenList[ConfigValue]] | None:
+    named = FrozenList(
+        (name, entry)
+        for entry in values
+        if (name := _entry_name(entry)) is not None
+    )
+    if not values or len(named) != len(values):
+        return None
+    positions = group(
+        FrozenList((name, index) for index, (name, _) in enumerate(named))
+    )
+    entries = FrozenOrderedDict(enumerate(values))
+    return FrozenOrderedDict(
+        (
+            name,
+            FrozenList(
+                entry
+                for index in indices
+                if (entry := entries.get(index)) is not None
+            ),
+        )
+        for name, indices in positions.items()
+    )
+
+
+def _entries(
+    path: KeyPath, *, entries: Sequence[ConfigValue]
+) -> FrozenList[tuple[KeyPath, Digest]]:
+    match entries:
+        case [only]:
+            return _below(path, value=only)
+        case _:
+            return FrozenList(((path, _digest(entries)),))
+
+
+def _below(
+    path: KeyPath, *, value: ConfigValue
+) -> FrozenList[tuple[KeyPath, Digest]]:
+    match value:
+        case Mapping() if value:
+            return FrozenList(
+                found
+                for key, child in value.items()
+                for found in _below(
+                    path.child(Named(name=ConfigKey(key))), value=child
+                )
+            )
+        case str():
+            return FrozenList(((path, _digest(value)),))
+        case Sequence() if (items := _items(value)) is not None:
+            return FrozenList(
+                found
+                for name, entries in items.items()
+                for found in _entries(
+                    path.child(Item(name=name)), entries=entries
+                )
+            )
+        case _:
+            return FrozenList(((path, _digest(value)),))
+
+
+def config_settings(
+    value: ConfigValue | None, *, content: Digest
+) -> SettingDigests:
+    match value:
+        case None:
+            return FrozenOrderedDict(((ROOT_KEY, content),))
+        case _:
+            return FrozenOrderedDict(_below(ROOT_KEY, value=value))
+
+
+def unchanged(
+    settings: Mapping[RepoPath, SettingDigests],
+    *,
+    before: Mapping[RepoPath, FileDigest],
+    after: Mapping[RepoPath, FileDigest],
+) -> FrozenOrderedDict[RepoPath, SettingDigests]:
+    return FrozenOrderedDict(
+        (path, found)
+        for path, found in settings.items()
+        if (digest := after.get(path)) is not None
+        and before.get(path) == digest
+    )

@@ -7,7 +7,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import globs
+from librarian.core import globs, settings
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -41,6 +41,7 @@ class Application(Protocol):
 
 
 parse_glob: Final = globs.parse_glob
+key_path: Final = settings.key_path
 
 
 class Opener(Protocol):
