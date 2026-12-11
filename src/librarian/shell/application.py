@@ -34,7 +34,7 @@ from librarian.core.claims import (
 )
 from librarian.core.codemap import CodeMap
 from librarian.core.graph import Impact, affected_tests
-from librarian.core.holds import AgentName, Commit
+from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import by_others, since_base
@@ -157,6 +157,7 @@ class Holds(Protocol):
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
+        worktree: WorktreeRoot,
     ) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
@@ -301,10 +302,11 @@ class Librarian:
             case None:
                 return None
             case checkout:
-                path = checkout.database(environment.get(DB_ENV))
+                override = environment.get(DB_ENV)
+                path = checkout.graph_database(override)
                 return cls(
                     checkout=checkout,
-                    holds=HoldStore(path=path),
+                    holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
                     index=IndexFiles.beside(
                         path, override=environment.get(INDEX_ENV)
@@ -365,6 +367,9 @@ class Librarian:
             case head:
                 return Commit(head)
 
+    def _worktree(self) -> WorktreeRoot:
+        return WorktreeRoot(str(self.checkout.root))
+
     def _session(self) -> KeySession | InvalidPath:
         _ = self.refresh()
         return self.keys()
@@ -387,6 +392,7 @@ class Librarian:
                 agent, terms=terms, session=session, live=live, cap=cap
             ),
             base=self._base(),
+            worktree=self._worktree(),
         )
 
     def _tested(
@@ -471,6 +477,7 @@ class Librarian:
                         agent=agent,
                         session=session,
                         head=self._base(),
+                        worktree=self._worktree(),
                     )
                 )
         return self.holds.notices(agent, mark_seen=mark_seen)
@@ -583,6 +590,7 @@ class Librarian:
                         changes=changes,
                         session=session,
                         base=self._base(),
+                        worktree=self._worktree(),
                     )
                 )
 

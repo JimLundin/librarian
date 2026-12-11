@@ -8,7 +8,7 @@ from librarian.core.claims import hold_of
 from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind
 from librarian.core.holds import drifted, fingerprint
 lazy from librarian.core.claims import Held
-lazy from librarian.core.holds import AgentName, Commit, HoldId
+lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key, KeySession
 
 
@@ -109,10 +109,15 @@ def by_others(
     changes: Sequence[Change],
     session: KeySession,
     base: Commit | None,
+    worktree: WorktreeRoot,
 ) -> Drift:
     return drift(
         committed(author, changes=changes),
-        considered=FrozenList(held for held in live if held.agent != author),
+        considered=FrozenList(
+            held
+            for held in live
+            if held.agent != author and held.worktree == worktree
+        ),
         session=session,
         base=base,
     )
@@ -124,11 +129,16 @@ def since_base(
     agent: AgentName,
     session: KeySession,
     head: Commit | None,
+    worktree: WorktreeRoot,
 ) -> Drift:
     return drift(
         moved(head),
         considered=FrozenList(
-            held for held in live if held.agent == agent and held.base != head
+            held
+            for held in live
+            if held.agent == agent
+            and held.worktree == worktree
+            and held.base != head
         ),
         session=session,
         base=head,

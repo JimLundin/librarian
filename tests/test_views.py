@@ -23,6 +23,7 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Intent,
+    WorktreeRoot,
 )
 from librarian.core.keys import Key
 from librarian.core.symbols import Function, Position, Span, TopLevel
@@ -112,6 +113,7 @@ HELD: Final = Held(
     ),
     fingerprint=Key("k"),
     base=Commit("abc"),
+    worktree=WorktreeRoot("repo"),
     expires_at=5.0,
 )
 BOB: Final = Hold(

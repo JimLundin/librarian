@@ -30,11 +30,11 @@ from librarian.shell.infrastructure.shared.database import (
 )
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
 lazy from librarian.core.claims import ClaimPlan, Target
-lazy from librarian.core.holds import AgentName, Commit, HoldId
+lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "3"
+SCHEMA_VERSION: Final = "4"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -46,6 +46,7 @@ CREATE TABLE IF NOT EXISTS holds (
     terms       TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     base        TEXT,
+    worktree    TEXT NOT NULL,
     created_at  REAL NOT NULL,
     expires_at  REAL NOT NULL
 );
@@ -136,6 +137,7 @@ class HeldRow:
     terms: Json[WireTerms]
     fingerprint: Key
     base: Commit | None
+    worktree: WorktreeRoot
     expires_at: float
 
     @property
@@ -146,6 +148,7 @@ class HeldRow:
             terms=self.terms.terms,
             fingerprint=self.fingerprint,
             base=self.base,
+            worktree=self.worktree,
             expires_at=self.expires_at,
         )
 
@@ -234,13 +237,14 @@ class HoldStore:
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
+        worktree: WorktreeRoot,
     ) -> ClaimResult:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
             live = _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds",
             )
             planned = plan(live, self.max_per_agent)
             match planned.grant:
@@ -253,12 +257,13 @@ class HoldStore:
                 case grant:
                     granted = _holds(
                         db,
-                        sql="INSERT INTO holds(agent, terms, fingerprint, base, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, expires_at",
+                        sql="INSERT INTO holds(agent, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, worktree, expires_at",
                         parameters=(
                             agent,
                             _terms(grant.terms),
                             grant.fingerprint,
                             base,
+                            worktree,
                             now,
                             now + self.ttl,
                         ),
@@ -283,7 +288,7 @@ class HoldStore:
             _purge(db, now=self.clock())
             mine = _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ?",
+                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
                 parameters=(agent,),
             )
             return sum(_revise(db, old=held, new=revise(held)) for held in mine)
@@ -293,7 +298,7 @@ class HoldStore:
             _purge(db, now=self.clock())
             return _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ? ORDER BY id",
+                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ? ORDER BY id",
                 parameters=(agent,),
             )
 
@@ -302,7 +307,7 @@ class HoldStore:
             _purge(db, now=self.clock())
             return _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds ORDER BY agent, id",
+                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds ORDER BY agent, id",
             )
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
@@ -312,7 +317,7 @@ class HoldStore:
             found = plan(
                 _holds(
                     db,
-                    sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+                    sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds",
                 )
             )
             _ = db.executemany(
