@@ -7,20 +7,19 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
+import librarian.core.tree
 from librarian.core import edges, holds, keys, selection, settings, symbols
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import reads_for_test
 from librarian.core.resync import Since, resync_paths
-from librarian.core.tree import FileTree, InvalidPath, Untracked
+from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Synced
-lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import Refresh
-lazy from librarian.core.tree import File, RepoPath
+lazy from librarian.core.tree import RepoPath
 
 
 class Recordings(Protocol):
@@ -48,12 +47,17 @@ EdgeKind: Final = edges.EdgeKind
 CheckRun: Final = holds.CheckRun
 Scope: Final = keys.Scope
 Part: Final = keys.Part
-
-TYPED: Final = FrozenOrderedSet(EdgeKind)
 Settings: Final = selection.Settings
 ByPath: Final = selection.ByPath
 Locked: Final = selection.Locked
 key_path: Final = settings.key_path
+KeyPath: Final = settings.KeyPath
+InvalidKeyPath: Final = settings.InvalidKeyPath
+Symbol: Final = symbols.Symbol
+Untracked: Final = librarian.core.tree.Untracked
+File: Final = librarian.core.tree.File
+Key: Final = keys.Key
+Exactly: Final = selection.Exactly
 
 
 class Opener(Protocol):
@@ -110,23 +114,23 @@ class Keys:
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def symbols_in(self, file: File) -> FrozenList[Symbol]:
-        found = self.session.graph.defines.get(file.path)
-        if found is not None:
-            return FrozenList(found)
-        content = self.session.content(file.path)
-        if content is None:
-            return FrozenList()
-        return FrozenList((symbols.File(path=file.path, content=content),))
+    @property
+    def all_symbols(self) -> selection.Defines:
+        return selection.all_symbols(self.tree)
 
-    def owner(self, file: File, *, line: int) -> Symbol | Untracked:
-        match symbols.owner_of(self.symbols_in(file), line=line):
-            case None:
-                return Untracked(path=file.path)
-            case found:
-                return found
+    def symbols_in(
+        self, file: librarian.core.tree.File
+    ) -> FrozenList[symbols.Symbol] | librarian.core.tree.Untracked:
+        return self.session.symbols_in(file)
 
-    def test_key(self, run: holds.CheckRun, *, test: File) -> Key:
+    def owner(
+        self, file: librarian.core.tree.File, *, line: int
+    ) -> symbols.Symbol | librarian.core.tree.Untracked:
+        return self.session.owner(file, line=line)
+
+    def test_key(
+        self, run: holds.CheckRun, *, test: librarian.core.tree.File
+    ) -> keys.Key:
         recording = self.librarian.graph.recording(test.path)
         return self.key(
             run,
@@ -135,7 +139,9 @@ class Keys:
             ),
         )
 
-    def key(self, run: holds.CheckRun, *, reads: Sequence[holds.Read]) -> Key:
+    def key(
+        self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
+    ) -> keys.Key:
         claim = Claim(
             holder=run,
             writes=FrozenList(),

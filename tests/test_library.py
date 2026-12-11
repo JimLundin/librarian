@@ -29,6 +29,7 @@ from librarian.core.selection import (
     Union,
     import_graph,
 )
+from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import (
     InvalidPath,
@@ -37,11 +38,15 @@ from librarian.core.tree import (
     file_tree,
     parse_paths,
 )
+from librarian.shell.interfaces import library
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import entry, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
+lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.tree import File
 
 ROOT: Final = Path("/repo")
 CHECK: Final = CheckName("lint")
@@ -242,7 +247,7 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
 SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
 
 
-def _defined() -> Keys:
+def _defined() -> KeySession:
     session = _session()
     found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
     graph = replace(
@@ -251,40 +256,134 @@ def _defined() -> Keys:
             (repo_path("a.py"), FrozenOrderedSet(found)),
         )),
     )
-    return _opened(FakeApplication(session=replace(session, graph=graph)))
+    return replace(session, graph=graph)
+
+
+def _subjects(session: KeySession, file: File) -> FrozenList[Symbol]:
+    found = session.symbols_in(file)
+    assert not isinstance(found, Untracked)
+    return found
 
 
 def test_the_symbols_in_a_file_include_its_module_body() -> None:
-    keys = _defined()
+    session = _defined()
     assert FrozenList(
         str(found.id)
-        for found in keys.symbols_in(tracked_file(keys.tree, "a.py"))
+        for found in _subjects(session, tracked_file(session.tree, "a.py"))
     ) == FrozenList(("a.py::f", "a.py::<toplevel>"))
 
 
 def test_a_file_without_symbols_is_one_whole_file_subject() -> None:
-    keys = _defined()
-    assert keys.symbols_in(tracked_file(keys.tree, "b.py")) == FrozenList((
+    session = _defined()
+    assert session.symbols_in(tracked_file(session.tree, "b.py")) == FrozenList((
         symbols.File(path=repo_path("b.py"), content=Digest("2b")),
     ))
 
 
 def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
-    keys = _defined()
-    file = tracked_file(keys.tree, "a.py")
+    session = _defined()
+    file = tracked_file(session.tree, "a.py")
     subjects = FrozenOrderedDict(
-        (found.id, found) for found in keys.symbols_in(file)
+        (found.id, found) for found in _subjects(session, file)
     )
-    assert keys.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
-    assert keys.owner(file, line=1) == entry(
+    assert session.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
+    assert session.owner(file, line=1) == entry(
         subjects, symbol("a.py::<toplevel>")
     )
 
 
-def test_a_file_the_session_has_no_content_for_has_no_owner() -> None:
-    keys = _defined()
-    file = tracked_file(keys.tree, "b.py")
-    gone = replace(
-        keys, session=replace(keys.session, digests=FrozenOrderedDict())
-    )
+def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
+    session = _defined()
+    file = tracked_file(session.tree, "b.py")
+    gone = replace(session, digests=FrozenOrderedDict())
+    assert gone.symbols_in(file) == Untracked(path=file.path)
     assert gone.owner(file, line=1) == Untracked(path=file.path)
+
+
+def _configured(ignored: str) -> Keys:
+    texts = FrozenOrderedDict((
+        (
+            "pyproject.toml",
+            f'[tool.ruff.lint.per-file-ignores]\n"a.py" = ["{ignored}"]\n',
+        ),
+        ("uv.lock", '[[package]]\nname = "b"\nversion = "1"\n'),
+    ))
+    tree = file_tree(FrozenList(map(repo_path, (*texts, "a.py", "b.py"))))
+    session = _defined()
+    graph = Graph.of(
+        import_graph((), tree=tree),
+        symbols=FrozenList(session.graph.symbols),
+        edges=(),
+        settings=FrozenOrderedDict(
+            (
+                repo_path(path),
+                config_settings(
+                    read_config(repo_path(path), text=text),
+                    content=Digest(text),
+                ),
+            )
+            for path, text in texts.items()
+        ),
+    )
+    digests = FrozenOrderedDict((
+        *session.digests.items(),
+        *((repo_path(path), regular(text)) for path, text in texts.items()),
+    ))
+    return _opened(
+        FakeApplication(
+            session=KeySession(tree=tree, graph=graph, digests=digests)
+        )
+    )
+
+
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, library.Key]:
+    file = tracked_file(keys.tree, "a.py")
+    subject = keys.owner(file, line=5)
+    assert not isinstance(subject, library.Untracked)
+    own = library.One(symbol=subject)
+    ruff_path = library.key_path("tool.ruff")
+    ignores_path = library.key_path("tool.ruff.lint.per-file-ignores")
+    assert isinstance(ruff_path, library.KeyPath)
+    assert isinstance(ignores_path, library.KeyPath)
+    pyproject = library.Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
+    ruff = library.Settings(of=pyproject, under=ruff_path)
+    ignores = library.Settings(of=pyproject, under=ignores_path)
+    reads = FrozenOrderedDict((
+        ("body", library.Read(selection=own, aspect=library.Aspect.BODY)),
+        (
+            "signatures",
+            library.Read(
+                selection=library.Uses(of=own, within=keys.all_symbols),
+                aspect=library.Aspect.SIGNATURE,
+            ),
+        ),
+        ("settings", library.Read(selection=ruff, aspect=library.Aspect.BODY)),
+        (
+            "by path",
+            library.Read(
+                selection=library.ByPath(
+                    of=ignores, files=library.Exactly(file=file)
+                ),
+                aspect=library.Aspect.BODY,
+            ),
+        ),
+        (
+            "locked",
+            library.Read(
+                selection=library.Locked(of=own), aspect=library.Aspect.BODY
+            ),
+        ),
+    ))
+    return FrozenOrderedDict(
+        (name, keys.key(RUN, reads=(read,))) for name, read in reads.items()
+    )
+
+
+def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
+    before = _claim_keys(_configured("F401"))
+    after = _claim_keys(_configured("E501"))
+    assert FrozenOrderedSet(
+        name
+        for (name, was), now in zip(before.items(), after.values(), strict=True)
+        if was != now
+    ) == FrozenOrderedSet(("settings", "by path"))

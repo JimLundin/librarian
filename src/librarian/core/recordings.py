@@ -14,9 +14,9 @@ from librarian.core.selection import (
     Defines,
     Exactly,
     One,
-    Under,
     UsedBy,
     Uses,
+    all_symbols,
 )
 from librarian.core.symbols import (
     TOPLEVEL,
@@ -137,7 +137,7 @@ def _subclasses(owner: Class, *, tree: FileTree) -> Closure:
     return Closure(
         step=UsedBy(
             of=One(symbol=owner),
-            within=Defines(of=Under(directory=tree.root)),
+            within=all_symbols(tree),
             kinds=FrozenOrderedSet((EdgeKind.IMPLEMENTS,)),
         )
     )
@@ -188,11 +188,7 @@ def _recorded(
 
 
 def _static(test: File, *, tree: FileTree) -> FrozenList[Read]:
-    uses = Uses(
-        of=Defines(of=Exactly(file=test)),
-        within=Defines(of=Under(directory=tree.root)),
-        kinds=FrozenOrderedSet(EdgeKind),
-    )
+    uses = Uses(of=Defines(of=Exactly(file=test)), within=all_symbols(tree))
     return FrozenList((
         Read(selection=Exactly(file=test), aspect=Aspect.BODY),
         Read(selection=Closure(step=uses), aspect=Aspect.BODY),

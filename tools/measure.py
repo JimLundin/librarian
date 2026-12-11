@@ -23,11 +23,10 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.selection import Closure, Defines, One, Under, Uses, select
+from librarian.core.selection import Closure, One, Uses, all_symbols, select
 from librarian.core.symbols import (
     ID_SEPARATOR,
     QUALIFIER,
@@ -48,7 +47,6 @@ SOURCES: Final = FrozenList(("src", "tests"))
 PARAMETERS: Final = "["
 WIDTH: Final = 10
 TOOL: Final = monitoring.PROFILER_ID
-ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
 NO_IDS: Final = FrozenOrderedSet[SymbolId]()
 NO_CALLERS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
 CONTEXT: Final = ContextVar[str]("measure_context", default="")
@@ -522,11 +520,7 @@ def _reached(
     seed: Symbol, *, session: KeySession
 ) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
-        step=Uses(
-            of=One(symbol=seed),
-            within=Defines(of=Under(directory=session.tree.root)),
-            kinds=ALL_KINDS,
-        )
+        step=Uses(of=One(symbol=seed), within=all_symbols(session.tree))
     )
     return FrozenOrderedSet(
         found.id

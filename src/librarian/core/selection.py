@@ -12,6 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.edges import ALL_KINDS
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
 from librarian.core.lockfiles import NO_THIRD_PARTY, locked_keys
@@ -99,6 +100,10 @@ class Defines:
     of: Selection
 
 
+def all_symbols(tree: FileTree) -> Defines:
+    return Defines(of=Under(directory=tree.root))
+
+
 @final
 @record
 class DefinedIn:
@@ -110,7 +115,7 @@ class DefinedIn:
 class Uses:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind]
+    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
 
 
 @final
@@ -118,7 +123,7 @@ class Uses:
 class UsedBy:
     of: Selection
     within: Selection
-    kinds: FrozenOrderedSet[EdgeKind]
+    kinds: FrozenOrderedSet[EdgeKind] = ALL_KINDS
 
 
 @final

@@ -10,14 +10,12 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest, FileDigest
-from librarian.core.edges import EdgeKind
 from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
-    Defines,
     One,
-    Under,
     Union,
     Uses,
+    all_symbols,
     files_of,
     select,
     settings_of,
@@ -155,11 +153,7 @@ def agent_claim(
     agent: Agent, *, writes: Sequence[Write], intent: Intent, tree: FileTree
 ) -> Claim:
     written = Union(parts=FrozenList(write.selection for write in writes))
-    uses = Uses(
-        of=written,
-        within=Defines(of=Under(directory=tree.root)),
-        kinds=FrozenOrderedSet(EdgeKind),
-    )
+    uses = Uses(of=written, within=all_symbols(tree))
     reads = FrozenList((Read(selection=uses, aspect=Aspect.SIGNATURE),))
     return Claim(
         holder=agent, writes=FrozenList(writes), reads=reads, intent=intent

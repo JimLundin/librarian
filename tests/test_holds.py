@@ -32,13 +32,12 @@ from librarian.core.holds import (
 from librarian.core.keys import Key, KeySession
 from librarian.core.selection import (
     Closure,
-    Defines,
     Exactly,
     Graph,
     One,
-    Under,
     Union,
     Uses,
+    all_symbols,
     import_graph,
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
@@ -102,9 +101,7 @@ def _session(
 
 SESSION: Final = _session()
 USES_OF_RUN: Final = Uses(
-    of=Union(parts=FrozenList((One(symbol=RUN),))),
-    within=Defines(of=Under(directory=TREE.root)),
-    kinds=FrozenOrderedSet(EdgeKind),
+    of=Union(parts=FrozenList((One(symbol=RUN),))), within=all_symbols(TREE)
 )
 GRAPH: Final = SESSION.graph
 

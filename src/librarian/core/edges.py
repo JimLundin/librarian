@@ -1,5 +1,5 @@
 from enum import StrEnum, auto
-from typing import assert_never, final
+from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -24,6 +24,9 @@ class EdgeKind(StrEnum):
     MEMBER = auto()
     IMPLEMENTS = auto()
     REF = auto()
+
+
+ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
 
 
 class Evidence(StrEnum):
