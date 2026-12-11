@@ -14,7 +14,7 @@ def group[K, V](
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[V]]:
     keys = FrozenOrderedSet(key for key, _ in pairs)
     rank = FrozenOrderedDict((key, index) for index, key in enumerate(keys))
-    ordered = sorted(pairs, key=lambda pair: rank.get(_key(pair), len(rank)))
+    ordered = sorted(pairs, key=lambda pair: rank[_key(pair)])
     return FrozenOrderedDict(
         (key, FrozenOrderedSet(value for _, value in run))
         for key, run in groupby(ordered, key=_key)
