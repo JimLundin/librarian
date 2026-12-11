@@ -12,7 +12,6 @@ from librarian.core.packages import (
     NO_PACKAGES,
     PackageGraph,
     PackageName,
-    dependents,
     owners,
 )
 from librarian.core.tree import (
@@ -534,7 +533,13 @@ def _package_links(
         case Dependencies():
             links = packages.depends
         case _:
-            links = dependents(packages)
+            links = group(
+                FrozenList(
+                    (target, name)
+                    for name, targets in packages.depends.items()
+                    for target in targets
+                )
+            )
     return lambda name: links.get(name, NO_NAMES)
 
 

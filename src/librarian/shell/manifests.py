@@ -1,83 +1,49 @@
-from collections.abc import Mapping, Sequence
-from typing import Final, TypedDict
+import re
+from collections.abc import Callable, Mapping, Sequence
+from functools import partial
+from typing import Final, Never, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.decode import decode_json, decode_toml
-from std.result import Ok
-from std.schema import JsonValue, TomlValue
+from std.result import Ok, Result
+from std.schema import JsonValue, Malformed, TomlValue
 
 from librarian.core.packages import (
-    CARGO,
-    PYPROJECT,
-    CargoDependency,
-    CargoManifest,
+    ByName,
+    ByPath,
+    Inherited,
     Manifest,
-    NpmManifest,
     PackageName,
-    UvManifest,
-    UvSource,
+    Requirement,
+    Workspace,
 )
 from librarian.core.tree import RepoPath
 
+SEPARATORS: Final = re.compile(r"[-_.]+")
+REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
+EMPTY: Final = FrozenOrderedDict[str, Never]()
 
-class CargoDetail(TypedDict, total=False, extra_items=TomlValue):
+
+class Source(TypedDict, total=False, extra_items=TomlValue):
     path: str
     workspace: bool
 
 
-type CargoTable = Mapping[str, str | CargoDetail]
+type Declared = str | Source | Sequence[Source]
+type Table = Mapping[str, Declared]
 
 CargoTables: Final = TypedDict(
     "CargoTables",
     {
-        "dependencies": CargoTable,
-        "dev-dependencies": CargoTable,
-        "build-dependencies": CargoTable,
+        "dependencies": Table,
+        "dev-dependencies": Table,
+        "build-dependencies": Table,
     },
     total=False,
     extra_items=TomlValue,
 )
-
-
-class CargoPackage(TypedDict, total=False, extra_items=TomlValue):
-    name: str
-
-
-class CargoWorkspace(TypedDict, total=False, extra_items=TomlValue):
-    dependencies: CargoTable
-
-
-CargoToml: Final = TypedDict(
-    "CargoToml",
-    {
-        "package": CargoPackage,
-        "workspace": CargoWorkspace,
-        "dependencies": CargoTable,
-        "dev-dependencies": CargoTable,
-        "build-dependencies": CargoTable,
-        "target": Mapping[str, CargoTables],
-    },
-    total=False,
-    extra_items=TomlValue,
-)
-
-
-class UvSourceEntry(TypedDict, total=False, extra_items=TomlValue):
-    path: str
-    workspace: bool
-
-
-class UvTool(TypedDict, total=False, extra_items=TomlValue):
-    sources: Mapping[str, UvSourceEntry | Sequence[UvSourceEntry]]
-    workspace: Mapping[str, TomlValue]
-
-
-class PythonTools(TypedDict, total=False, extra_items=TomlValue):
-    uv: UvTool
-
-
-Project: Final = TypedDict(
-    "Project",
+Named: Final = TypedDict(
+    "Named",
     {
         "name": str,
         "dependencies": Sequence[str],
@@ -86,10 +52,42 @@ Project: Final = TypedDict(
     total=False,
     extra_items=TomlValue,
 )
+
+
+class Members(TypedDict, total=False, extra_items=TomlValue):
+    members: Sequence[str]
+    exclude: Sequence[str]
+    dependencies: Table
+
+
+CargoToml: Final = TypedDict(
+    "CargoToml",
+    {
+        "package": Named,
+        "workspace": Members,
+        "target": Mapping[str, CargoTables],
+        "dependencies": Table,
+        "dev-dependencies": Table,
+        "build-dependencies": Table,
+    },
+    total=False,
+    extra_items=TomlValue,
+)
+
+
+class UvTool(TypedDict, total=False, extra_items=TomlValue):
+    sources: Table
+    workspace: Members
+
+
+class PythonTools(TypedDict, total=False, extra_items=TomlValue):
+    uv: UvTool
+
+
 Pyproject: Final = TypedDict(
     "Pyproject",
     {
-        "project": Project,
+        "project": Named,
         "dependency-groups": Mapping[str, Sequence[str | Mapping[str, str]]],
         "tool": PythonTools,
     },
@@ -100,6 +98,7 @@ PackageJson: Final = TypedDict(
     "PackageJson",
     {
         "name": str,
+        "workspaces": Sequence[str] | Mapping[str, Sequence[str]],
         "dependencies": Mapping[str, str],
         "devDependencies": Mapping[str, str],
         "peerDependencies": Mapping[str, str],
@@ -110,151 +109,179 @@ PackageJson: Final = TypedDict(
 )
 
 
-NO_CARGO_TABLE: Final = FrozenOrderedDict[str, str | CargoDetail]()
-NO_TARGETS: Final = FrozenOrderedDict[str, CargoTables]()
-NO_GROUPS: Final = FrozenOrderedDict[str, Sequence[str | Mapping[str, str]]]()
-NO_EXTRAS: Final = FrozenOrderedDict[str, Sequence[str]]()
-NO_SOURCES: Final = FrozenOrderedDict[
-    str, UvSourceEntry | Sequence[UvSourceEntry]
-]()
-NO_NPM_TABLE: Final = FrozenOrderedDict[str, str]()
-
-
-def _name(text: str | None) -> PackageName | None:
-    return PackageName(text) if text is not None else None
-
-
-def _cargo_dependency(
-    key: str, *, declared: str | CargoDetail
-) -> CargoDependency:
+def _requirement(name: str, *, declared: Declared | None) -> Requirement | None:
     match declared:
-        case str():
-            return CargoDependency(key=key, path=None, workspace=False)
-        case detail:
-            return CargoDependency(
-                key=key,
-                path=detail.get("path"),
-                workspace=detail.get("workspace", False),
+        case {"path": str() as path}:
+            return ByPath(path=path)
+        case {"workspace": True}:
+            return Inherited(name=name)
+        case _:
+            return None
+
+
+def _provides(table: Table) -> FrozenOrderedDict[str, Requirement]:
+    return FrozenOrderedDict(
+        (name, found)
+        for name, declared in table.items()
+        if (found := _requirement(name, declared=declared)) is not None
+    )
+
+
+def _workspace(
+    declared: Members | None, *, provides: Mapping[str, Requirement]
+) -> Workspace | None:
+    match declared:
+        case None:
+            return None
+        case members:
+            return Workspace(
+                members=FrozenList(members.get("members", ())),
+                exclude=FrozenList(members.get("exclude", ())),
+                provides=FrozenOrderedDict(provides),
             )
 
 
-def _cargo_table(table: CargoTable) -> FrozenList[CargoDependency]:
+def _cargo_requires(tables: CargoToml | CargoTables) -> FrozenList[Requirement]:
+    declared = (
+        tables.get("dependencies", EMPTY),
+        tables.get("dev-dependencies", EMPTY),
+        tables.get("build-dependencies", EMPTY),
+    )
     return FrozenList(
-        _cargo_dependency(key, declared=declared)
-        for key, declared in table.items()
+        found for table in declared for found in _provides(table).values()
     )
 
 
-def _cargo_tables(
-    tables: CargoToml | CargoTables,
-) -> FrozenList[CargoDependency]:
-    return FrozenList(
-        dependency
-        for table in (
-            tables.get("dependencies", NO_CARGO_TABLE),
-            tables.get("dev-dependencies", NO_CARGO_TABLE),
-            tables.get("build-dependencies", NO_CARGO_TABLE),
-        )
-        for dependency in _cargo_table(table)
-    )
-
-
-def _cargo_package(toml: CargoToml) -> CargoPackage:
-    return toml.get("package", CargoPackage())
-
-
-def _cargo(path: RepoPath, *, toml: CargoToml) -> CargoManifest:
-    targets = toml.get("target", NO_TARGETS).values()
+def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
     workspace = toml.get("workspace")
-    return CargoManifest(
+    package = toml.get("package", Named())
+    targets = toml.get("target", EMPTY).values()
+    return Manifest(
         path=path,
-        name=_name(_cargo_package(toml).get("name")),
-        dependencies=FrozenList(
-            dependency
+        name=PackageName(package["name"]) if "name" in package else None,
+        requires=FrozenList(
+            found
             for tables in (toml, *targets)
-            for dependency in _cargo_tables(tables)
+            for found in _cargo_requires(tables)
         ),
-        workspace=_cargo_table(workspace.get("dependencies", NO_CARGO_TABLE))
-        if workspace is not None
-        else None,
+        workspace=_workspace(
+            workspace,
+            provides=_provides(workspace.get("dependencies", EMPTY))
+            if workspace is not None
+            else EMPTY,
+        ),
     )
 
 
-def _uv_entries(
-    declared: UvSourceEntry | Sequence[UvSourceEntry],
-) -> Sequence[UvSourceEntry]:
-    match declared:
-        case Mapping():
-            return (declared,)
-        case _:
-            return declared
+def _distribution(text: str | None) -> PackageName | None:
+    found = REQUIREMENT.match(text) if text is not None else None
+    return (
+        PackageName(SEPARATORS.sub("-", found.group(1)).lower())
+        if found
+        else None
+    )
+
+
+def _uv_requirement(
+    name: PackageName, *, sources: Mapping[PackageName, Declared]
+) -> Requirement | None:
+    match sources.get(name):
+        case None:
+            return Inherited(name=name)
+        case {"workspace": True}:
+            return ByName(name=name)
+        case declared:
+            return _requirement(name, declared=declared)
 
 
 def _uv_tool(tools: PythonTools) -> UvTool:
     return tools.get("uv", UvTool())
 
 
-def _uv(path: RepoPath, *, toml: Pyproject) -> UvManifest:
-    project = toml.get("project", Project())
-    uv = _uv_tool(toml.get("tool", PythonTools()))
-    groups = toml.get("dependency-groups", NO_GROUPS).values()
-    optional = project.get("optional-dependencies", NO_EXTRAS).values()
-    return UvManifest(
+def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
+    project = toml.get("project", Named())
+    tool = _uv_tool(toml.get("tool", PythonTools()))
+    sources = FrozenOrderedDict(
+        (name, declared)
+        for text, declared in tool.get("sources", EMPTY).items()
+        if (name := _distribution(text)) is not None
+    )
+    listed = (
+        project.get("dependencies", ()),
+        *project.get("optional-dependencies", EMPTY).values(),
+        *toml.get("dependency-groups", EMPTY).values(),
+    )
+    names = FrozenList(
+        _distribution(text)
+        for entries in listed
+        for text in entries
+        if isinstance(text, str)
+    )
+    return Manifest(
         path=path,
-        name=_name(project.get("name")),
+        name=_distribution(project.get("name")),
         requires=FrozenList(
-            text
-            for listed in (project.get("dependencies", ()), *optional, *groups)
-            for text in listed
-            if isinstance(text, str)
+            found
+            for name in names
+            if name is not None
+            and (found := _uv_requirement(name, sources=sources)) is not None
         ),
-        sources=FrozenList(
-            UvSource(
-                name=name,
-                path=entry.get("path"),
-                workspace=entry.get("workspace", False),
-            )
-            for name, declared in uv.get("sources", NO_SOURCES).items()
-            for entry in _uv_entries(declared)
+        workspace=_workspace(
+            tool.get("workspace"),
+            provides=FrozenOrderedDict(
+                (name, found)
+                for name in sources
+                if (found := _uv_requirement(name, sources=sources)) is not None
+            ),
         ),
-        workspace="workspace" in uv,
     )
 
 
-def _npm(path: RepoPath, *, json: PackageJson) -> NpmManifest:
-    return NpmManifest(
-        path=path,
-        name=_name(json.get("name")),
-        requires=FrozenList(
-            name
-            for table in (
-                json.get("dependencies", NO_NPM_TABLE),
-                json.get("devDependencies", NO_NPM_TABLE),
-                json.get("peerDependencies", NO_NPM_TABLE),
-                json.get("optionalDependencies", NO_NPM_TABLE),
-            )
-            for name in table
-        ),
+def _npm_members(json: PackageJson) -> Members | None:
+    match json.get("workspaces"):
+        case None:
+            return None
+        case Mapping() as declared:
+            return Members(members=declared.get("packages", ()))
+        case declared:
+            return Members(members=declared)
+
+
+def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
+    tables = (
+        json.get("dependencies", EMPTY),
+        json.get("devDependencies", EMPTY),
+        json.get("peerDependencies", EMPTY),
+        json.get("optionalDependencies", EMPTY),
     )
+    return Manifest(
+        path=path,
+        name=PackageName(json["name"]) if "name" in json else None,
+        requires=FrozenList(
+            ByName(name=PackageName(name)) for table in tables for name in table
+        ),
+        workspace=_workspace(_npm_members(json), provides=EMPTY),
+    )
+
+
+def _converted[T](
+    decoded: Result[T, Malformed], *, convert: Callable[[T], Manifest]
+) -> Manifest | None:
+    match decoded:
+        case Ok(value=value):
+            return convert(value)
+        case _:
+            return None
 
 
 def read_manifest(path: RepoPath, *, text: str) -> Manifest | None:
-    match path.parts:
-        case [*_, name] if name == CARGO:
-            match decode_toml(text, schema=CargoToml):
-                case Ok(value=toml):
-                    return _cargo(path, toml=toml)
-                case _:
-                    return None
-        case [*_, name] if name == PYPROJECT:
-            match decode_toml(text, schema=Pyproject):
-                case Ok(value=toml):
-                    return _uv(path, toml=toml)
-                case _:
-                    return None
+    match path.parts[-1]:
+        case "Cargo.toml":
+            decoded = decode_toml(text, schema=CargoToml)
+            return _converted(decoded, convert=partial(_cargo, path=path))
+        case "pyproject.toml":
+            decoded = decode_toml(text, schema=Pyproject)
+            return _converted(decoded, convert=partial(_uv, path=path))
         case _:
-            match decode_json(text, schema=PackageJson):
-                case Ok(value=json):
-                    return _npm(path, json=json)
-                case _:
-                    return None
+            decoded = decode_json(text, schema=PackageJson)
+            return _converted(decoded, convert=partial(_npm, path=path))
