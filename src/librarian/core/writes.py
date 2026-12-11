@@ -1,3 +1,4 @@
+from functools import reduce
 from pathlib import PurePath
 from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
@@ -71,7 +72,7 @@ def write_request(
             return None
 
 
-def _apply(text: str | None, *, edit: EditInput) -> str | None:
+def _apply(text: str | None, edit: EditInput) -> str | None:
     match text, edit:
         case str(), {"old_string": old, "new_string": new} if old in text:
             return text.replace(old, new, -1 if edit.get("replace_all") else 1)
@@ -114,9 +115,8 @@ def new_content(
         return _written(tool_input)
     if current is None:
         return None
-    text: str | None = current.decode(errors="surrogateescape")
-    for edit in _edits(tool, tool_input=tool_input):
-        text = _apply(text, edit=edit)
+    original: str | None = current.decode(errors="surrogateescape")
+    text = reduce(_apply, _edits(tool, tool_input=tool_input), original)
     return text.encode(errors="surrogateescape") if text is not None else None
 
 

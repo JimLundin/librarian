@@ -1,11 +1,12 @@
-import html
-import json
+from html import escape
+from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 from standards_runtime.records import record
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.diff import ChangeKind
 from librarian.core.graph import affected_tests, nearest_first
@@ -199,17 +200,17 @@ def _symbols(symbols: Sequence[Symbol]) -> FrozenList[MapSymbol]:
     )
 
 
+def _drawn(edge: Edge, *, present: OrderedSet[SymbolId]) -> bool:
+    return edge.src != edge.dst and edge.src in present and edge.dst in present
+
+
 def drawn_edges(
     symbols: Sequence[Symbol], *, edges: Sequence[Edge]
 ) -> FrozenList[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
     return FrozenList(
         FrozenOrderedSet(
-            edge
-            for edge in edges
-            if edge.src != edge.dst
-            and edge.src in present
-            and edge.dst in present
+            edge for edge in edges if _drawn(edge, present=present)
         )
     )
 
@@ -244,7 +245,7 @@ def map_data(codemap: CodeMap) -> MapData:
 
 
 def embedded(data: MapData) -> str:
-    return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    return dumps(data, separators=(",", ":")).replace("<", "\\u003c")
 
 
 def _title(base: str | None) -> str:
@@ -256,7 +257,7 @@ def _title(base: str | None) -> str:
 
 
 def page(codemap: CodeMap) -> str:
-    title = html.escape(_title(codemap.base))
+    title = escape(_title(codemap.base))
     return "".join((
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n',
         f"<title>{title}</title>\n<style>{STYLE}</style>\n",
