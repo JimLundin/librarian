@@ -1,7 +1,7 @@
-from itertools import chain
+from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
-from typing import Final, assert_never, final
+from typing import Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
@@ -237,92 +237,191 @@ class Exactness:
     exact: bool
 
 
-@final
-class SymbolRowError(ValueError):
-    def __init__(self, symbol_id: SymbolId) -> None:
-        super().__init__(f"{symbol_id} has a stored row its kind can't have")
+class Spanned(Protocol):
+    @property
+    def start_line(self) -> int: ...
+
+    @property
+    def start_column(self) -> int: ...
+
+    @property
+    def end_line(self) -> int: ...
+
+    @property
+    def end_column(self) -> int: ...
+
+
+def _span(row: Spanned) -> Span:
+    return Span(
+        start=Position(line=row.start_line, column=row.start_column),
+        end=Position(line=row.end_line, column=row.end_column),
+    )
 
 
 @final
 @record
-class SymbolRow:
+class FileRow:
+    kind: Literal[SymbolKind.FILE]
     id: WireId
-    kind: SymbolKind
+    body: Digest
+
+    @property
+    def symbol(self) -> File:
+        return File(path=self.id.path, content=self.body)
+
+
+@final
+@record
+class TopLevelRow:
+    kind: Literal[SymbolKind.TOPLEVEL]
+    id: WireId
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    body: Digest
+
+    @property
+    def symbol(self) -> TopLevel:
+        return TopLevel(path=self.id.path, span=_span(self), body=self.body)
+
+
+@final
+@record
+class FunctionRow:
+    kind: Literal[SymbolKind.FUNCTION]
+    id: WireId
     parent: WireId | None
-    start_line: int | None
-    start_column: int | None
-    end_line: int | None
-    end_column: int | None
-    name_line: int | None
-    name_column: int | None
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    name_line: int
+    name_column: int
     signature: Digest
     body: Digest
 
     @property
-    def name_at(self) -> Position | None:
-        match (self.name_line, self.name_column):
-            case (int() as line, int() as column):
-                return Position(line, column)
-            case _:
-                return None
+    def symbol(self) -> Function:
+        return Function(
+            id=self.id,
+            parent=self.parent,
+            span=_span(self),
+            name_at=Position(line=self.name_line, column=self.name_column),
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class ClassRow:
+    kind: Literal[SymbolKind.CLASS]
+    id: WireId
+    parent: WireId | None
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    name_line: int
+    name_column: int
+    signature: Digest
+    body: Digest
 
     @property
-    def span(self) -> Span | None:
-        match (
-            self.start_line,
-            self.start_column,
-            self.end_line,
-            self.end_column,
-        ):
-            case (int() as line, int() as column, int() as end, int() as last):
-                return Span(Position(line, column), Position(end, last))
-            case _:
-                return None
+    def symbol(self) -> Class:
+        return Class(
+            id=self.id,
+            parent=self.parent,
+            span=_span(self),
+            name_at=Position(line=self.name_line, column=self.name_column),
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class ContractRow:
+    kind: Literal[SymbolKind.CONTRACT]
+    id: WireId
+    parent: WireId | None
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    name_line: int
+    name_column: int
+    signature: Digest
 
     @property
-    def symbol(self) -> Symbol:
-        match self.kind, self.span, self.name_at:
-            case SymbolKind.TOPLEVEL, Span() as span, _:
-                return TopLevel(self.id.path, span, self.body)
-            case SymbolKind.FILE, _, _:
-                return File(self.id.path, self.body)
-            case _, Span() as span, Position() as name_at:
-                return self._declaration(span, name_at)
-            case _:
-                raise SymbolRowError(self.id)
+    def symbol(self) -> Contract:
+        return Contract(
+            id=self.id,
+            parent=self.parent,
+            span=_span(self),
+            name_at=Position(line=self.name_line, column=self.name_column),
+            signature=self.signature,
+        )
 
-    def _declaration(self, span: Span, name_at: Position) -> Symbol:
-        match self.kind:
-            case SymbolKind.FUNCTION:
-                return Function(
-                    self.id,
-                    self.parent,
-                    span,
-                    name_at,
-                    self.signature,
-                    self.body,
-                )
-            case SymbolKind.CLASS:
-                return Class(
-                    self.id,
-                    self.parent,
-                    span,
-                    name_at,
-                    self.signature,
-                    self.body,
-                )
-            case SymbolKind.CONTRACT:
-                return Contract(
-                    self.id, self.parent, span, name_at, self.signature
-                )
-            case SymbolKind.CONSTANT:
-                return Constant(
-                    self.id, span, name_at, self.signature, self.body
-                )
-            case SymbolKind.ALIAS:
-                return Alias(self.id, span, name_at, self.signature)
-            case _:
-                raise SymbolRowError(self.id)
+
+@final
+@record
+class ConstantRow:
+    kind: Literal[SymbolKind.CONSTANT]
+    id: WireId
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    name_line: int
+    name_column: int
+    signature: Digest
+    body: Digest
+
+    @property
+    def symbol(self) -> Constant:
+        return Constant(
+            id=self.id,
+            span=_span(self),
+            name_at=Position(line=self.name_line, column=self.name_column),
+            signature=self.signature,
+            body=self.body,
+        )
+
+
+@final
+@record
+class AliasRow:
+    kind: Literal[SymbolKind.ALIAS]
+    id: WireId
+    start_line: int
+    start_column: int
+    end_line: int
+    end_column: int
+    name_line: int
+    name_column: int
+    signature: Digest
+
+    @property
+    def symbol(self) -> Alias:
+        return Alias(
+            id=self.id,
+            span=_span(self),
+            name_at=Position(line=self.name_line, column=self.name_column),
+            signature=self.signature,
+        )
+
+
+type SymbolRow = (
+    FileRow
+    | TopLevelRow
+    | FunctionRow
+    | ClassRow
+    | ContractRow
+    | ConstantRow
+    | AliasRow
+)
 
 
 @final
@@ -950,14 +1049,16 @@ class GraphStore:
         depth: int | None = None,
         kinds: Sequence[EdgeKind] | None = None,
     ) -> FrozenOrderedDict[SymbolId, int]:
-        walk = start_walk(symbol_ids, depth=depth)
-        while walk.frontier:
-            walk = step(
+        walks = accumulate(
+            repeat(None),
+            lambda walk, _: step(
                 walk,
                 uses=FrozenOrderedDict(
                     (sid, self.edges_to(sid, kinds=kinds))
                     for sid in walk.frontier
                 ),
                 depth=depth,
-            )
-        return walk.reached
+            ),
+            initial=start_walk(symbol_ids, depth=depth),
+        )
+        return next(walk for walk in walks if not walk.frontier).reached
