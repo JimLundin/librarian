@@ -6,7 +6,7 @@ from pygit2 import Commit, Repository, Signature, init_repository
 from std.collections import FrozenList
 from std.record import record
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.symbols import (
     Class,
     Function,
@@ -161,3 +161,7 @@ def tracked_directory(tree: FileTree, text: str) -> Directory:
 
 
 IMPLICIT_MODULE: Final = "src/pkg/implicit.py"
+
+
+def regular(text: str) -> FileDigest:
+    return FileDigest(content=Digest(text), mode=Mode.REGULAR)

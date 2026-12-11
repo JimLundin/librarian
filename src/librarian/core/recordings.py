@@ -203,7 +203,7 @@ def reads_for_test(
     test: File, *, recording: Recording | None, session: KeySession
 ) -> FrozenList[Read]:
     match recording:
-        case Recording(content=content) if content == session.digests.get(
+        case Recording(content=content) if content == session.content(
             test.path
         ):
             return _recorded(test, recording=recording, session=session)

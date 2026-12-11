@@ -18,7 +18,7 @@ from librarian.core.claims import (
     UnknownSymbol,
 )
 from librarian.core.codemap import CodeMap
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, start_walk, step
 from librarian.core.holds import HoldId
 from librarian.core.imports import imported_paths
@@ -325,9 +325,11 @@ class FakeWorktree:
             case paths:
                 return file_tree(paths)
 
-    def digests(self, tree: FileTree) -> FrozenOrderedDict[RepoPath, Digest]:
+    def digests(
+        self, tree: FileTree
+    ) -> FrozenOrderedDict[RepoPath, FileDigest]:
         return FrozenOrderedDict(
-            (node.path, digest)
+            (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
             if isinstance(node, File)
             and (digest := self.digest(str(node.path))) is not None

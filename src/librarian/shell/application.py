@@ -62,7 +62,7 @@ from librarian.shell.infrastructure.index import (
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
-lazy from librarian.core.digests import Digest
+lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.notices import Drift, Notice
@@ -135,7 +135,7 @@ class Worktree(Protocol):
 
     def digests(
         self, tree: FileTree
-    ) -> FrozenOrderedDict[RepoPath, Digest]: ...
+    ) -> FrozenOrderedDict[RepoPath, FileDigest]: ...
 
     def digest(self, path: str) -> Digest | None: ...
 

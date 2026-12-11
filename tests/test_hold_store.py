@@ -19,14 +19,13 @@ from librarian.core.claims import (
     resolve,
     touching,
 )
-from librarian.core.digests import Digest
 from librarian.core.holds import AgentName, Aspect, Intent, WorktreeRoot
 from librarian.core.keys import KeySession
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
-from tests.support import BILLING, FakeClock, repo_path, symbol
+from tests.support import BILLING, FakeClock, regular, repo_path, symbol
 lazy from librarian.core.claims import Held
 lazy from librarian.core.symbols import SymbolId
 
@@ -44,7 +43,7 @@ def _session() -> KeySession:
     return KeySession(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),
-        digests=FrozenOrderedDict(((BILLING_PY, Digest("billing")),)),
+        digests=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
     )
 
 

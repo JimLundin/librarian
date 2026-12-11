@@ -14,3 +14,10 @@ def stat_optional(path: Path) -> stat_result | None:
         return path.stat()
     except OSError:
         return None
+
+
+def lstat_optional(path: Path) -> stat_result | None:
+    try:
+        return path.lstat()
+    except OSError:
+        return None

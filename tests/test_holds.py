@@ -5,7 +5,7 @@ lazy from collections.abc import Mapping, Sequence
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import (
     Agent,
@@ -43,7 +43,7 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
-from tests.support import repo_path, symbol, tracked_file
+from tests.support import regular, repo_path, symbol, tracked_file
 lazy from librarian.core.selection import Selection
 
 PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
@@ -82,8 +82,8 @@ EDGES: Final = FrozenList((
     Edge(src=RUN.id, dst=HELPER.id, kind=EdgeKind.CALL, path=RUN.id.path),
     Edge(src=HELPER.id, dst=LEAF.id, kind=EdgeKind.CALL, path=HELPER.id.path),
 ))
-DIGESTS: Final = FrozenOrderedDict[RepoPath, Digest](
-    (path, Digest("content")) for path in PATHS
+DIGESTS: Final = FrozenOrderedDict[RepoPath, FileDigest](
+    (path, regular("content")) for path in PATHS
 )
 
 
@@ -93,7 +93,7 @@ def _graph(symbols: Sequence[Symbol]) -> Graph:
 
 def _session(
     symbols: Sequence[Symbol] = SYMBOLS,
-    digests: Mapping[RepoPath, Digest] = DIGESTS,
+    digests: Mapping[RepoPath, FileDigest] = DIGESTS,
 ) -> KeySession:
     return KeySession(
         tree=TREE, graph=_graph(symbols), digests=FrozenOrderedDict(digests)
@@ -317,9 +317,9 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
             _claim(ALICE, RUN, Aspect.BODY), wider=_read(Exactly(file=file))
         )
     )
-    edited = FrozenOrderedDict[RepoPath, Digest]((
+    edited = FrozenOrderedDict[RepoPath, FileDigest]((
         *DIGESTS.items(),
-        (file.path, Digest("edited")),
+        (file.path, regular("edited")),
     ))
     assert not drifted(hold, session=SESSION)
     assert drifted(hold, session=_session(digests=edited))

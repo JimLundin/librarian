@@ -9,7 +9,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest
 from librarian.core.edges import EdgeKind
 from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
@@ -273,7 +273,7 @@ class _CheckDocument:
 class _Document:
     holder: _AgentDocument | _CheckDocument
     symbols: FrozenList[FrozenList[str]]
-    files: FrozenList[tuple[str, Digest]]
+    files: FrozenList[tuple[str, FileDigest]]
 
 
 def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
@@ -344,7 +344,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
         for aspect, nodes in found
         for symbol in symbols_of(nodes)
     )
-    files = FrozenOrderedSet(
+    files = FrozenOrderedDict(
         (str(file.path), digest)
         for _, nodes in found
         for file in files_of(nodes)
@@ -353,7 +353,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     document = _Document(
         holder=_holder(claim.holder),
         symbols=FrozenList(sorted(symbols)),
-        files=FrozenList(sorted(files)),
+        files=FrozenList((path, files[path]) for path in sorted(files)),
     )
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())

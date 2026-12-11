@@ -85,7 +85,7 @@ def hold_tests(
     current = FrozenOrderedDict(
         (each.test, each)
         for each in recorded
-        if session.digests.get(each.test) == each.content
+        if session.content(each.test) == each.content
     )
     ran = (each.test for each in current.values() if each.ran)
     static = (
