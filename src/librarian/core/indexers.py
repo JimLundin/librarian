@@ -1,8 +1,10 @@
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
-from typing import Final, TypedDict, final
+from typing import Final, final
 lazy from collections.abc import Sequence
 
+from pydantic import ConfigDict, with_config
+from pydantic.alias_generators import to_camel
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
@@ -87,10 +89,13 @@ NO_ENVIRONMENT: Final = PythonEnvironment(
 )
 
 
-class PyrightConfig(TypedDict, closed=True):
-    pythonVersion: str
+@final
+@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
+@record
+class PyrightConfig:
+    python_version: str
     include: Listed[str]
-    extraPaths: Listed[str]
+    extra_paths: Listed[str]
 
 
 INDEXERS: Final = FrozenList((
@@ -179,9 +184,9 @@ def pyright_config(
         ),
     ))
     return PyrightConfig(
-        pythonVersion=TYPED_PYTHON,
+        python_version=TYPED_PYTHON,
         include=FrozenList((CHECKOUT_LINK,)),
-        extraPaths=FrozenList(linked),
+        extra_paths=FrozenList(linked),
     )
 
 

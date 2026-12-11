@@ -283,9 +283,9 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     assert CONFIG.validate_json(
         (work / "pyrightconfig.json").read_bytes()
     ) == PyrightConfig(
-        pythonVersion="3.12",
+        python_version="3.12",
         include=FrozenList(("checkout",)),
-        extraPaths=FrozenList(("checkout", "checkout/src")),
+        extra_paths=FrozenList(("checkout", "checkout/src")),
     )
     assert (
         PACKAGES.validate_json((work / "environment.json").read_bytes())

@@ -191,9 +191,9 @@ def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
             "/repository/src",
         ),
     ) == PyrightConfig(
-        pythonVersion="3.12",
+        python_version="3.12",
         include=FrozenList(("checkout",)),
-        extraPaths=FrozenList(("checkout", "checkout/packages/a/src")),
+        extra_paths=FrozenList(("checkout", "checkout/packages/a/src")),
     )
 
 
