@@ -1,9 +1,13 @@
-from dataclasses import dataclass
 from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.scip import (
     IndexContents,
@@ -49,9 +53,11 @@ def recorded_contents(name: str, sources: Mapping[str, bytes]) -> IndexContents:
 def present(
     sources: Mapping[str, bytes], mtime_ns: int = 0
 ) -> FrozenOrderedDict[str, FileStat]:
+    kept = FrozenOrderedSet(graphed(FrozenList(sources)))
     return FrozenOrderedDict(
-        (path, FileStat(mtime_ns=mtime_ns, size=len(sources[path])))
-        for path in graphed(FrozenList(sources))
+        (path, FileStat(mtime_ns=mtime_ns, size=len(data)))
+        for path, data in sources.items()
+        if path in kept
     )
 
 
@@ -65,7 +71,7 @@ def stored(
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class RecordedRepo:
     graph: GraphStore
     tree: FileTree
@@ -92,8 +98,8 @@ def recorded_repo(name: str, db: Path, *, indexed: bool = True) -> RecordedRepo:
         )
     _ = stored(graph, sources)
     return RecordedRepo(
-        graph,
-        file_tree(
+        graph=graph,
+        tree=file_tree(
             FrozenList(
                 path
                 for text in sources

@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from hashlib import sha256
 from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -9,6 +9,7 @@ from standards_runtime.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from standards_runtime.records import record
 
 from librarian.core.affects import RecordedTest
 from librarian.core.check import Decision
@@ -84,14 +85,14 @@ UNTRACKED: Final = InvalidPath(
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Call:
     method: str
     arguments: FrozenList[object]
 
 
 def call(method: str, *arguments: object) -> Call:
-    return Call(method, FrozenList(arguments))
+    return Call(method=method, arguments=FrozenList(arguments))
 
 
 @final
@@ -110,7 +111,7 @@ class CallLog:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeRecordings:
     log: CallLog
     found: Recording | None
@@ -121,7 +122,7 @@ class FakeRecordings:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
@@ -147,7 +148,7 @@ class FakeApplication:
 
     @property
     def graph(self) -> FakeRecordings:
-        return FakeRecordings(self.log, self.recorded)
+        return FakeRecordings(log=self.log, found=self.recorded)
 
     def refresh(self) -> Refresh:
         self._called("refresh")
@@ -235,7 +236,7 @@ class FakeApplication:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeOpener:
     application: FakeApplication | None
     log: CallLog = field(default_factory=CallLog)
@@ -278,9 +279,8 @@ class FakeWorktree:
         self._commits = FrozenList((*self._commits, self._staged))
 
     def _revision(self, revision: str) -> FrozenOrderedDict[str, bytes]:
-        if revision == HEAD:
-            return self._commits[-1]
-        return self._commits[int(revision)]
+        found, *_ = self._commits[-1 if revision == HEAD else int(revision) :]
+        return found
 
     def relative(self, path: PurePath) -> str | None:
         return (
@@ -299,7 +299,7 @@ class FakeWorktree:
         return self._staged.get(path)
 
     def staged_paths(self) -> FrozenList[str]:
-        head = self._commits[-1]
+        head = self._revision(HEAD)
         return FrozenList(
             path
             for path, data in self._staged.items()
@@ -352,7 +352,7 @@ class FakeWorktree:
 
     def changed_paths(self, base: str) -> FrozenList[str]:
         old = self._revision(base)
-        new = self._commits[-1]
+        new = self._revision(HEAD)
         return FrozenList(
             path
             for path in FrozenOrderedSet((*old, *new))
@@ -494,7 +494,7 @@ class FakeGraph:
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
             (path, file)
-            for path, file in {**self._files, **fresh}.items()
+            for path, file in (self._files | fresh).items()
             if path in present
         )
         return SyncReport(files=len(present), parsed=len(fresh), removed=0)
@@ -585,7 +585,7 @@ class FakeGraph:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class RecordedIndex:
     data: bytes
 
@@ -595,11 +595,11 @@ class RecordedIndex:
         _ = output.write_bytes(self.data)
 
 
-EMPTY_INDEX: Final = RecordedIndex(b"")
+EMPTY_INDEX: Final = RecordedIndex(data=b"")
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeIndex:
     stored: IndexContents
     present: bool = True

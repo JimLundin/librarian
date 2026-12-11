@@ -1,10 +1,10 @@
-from dataclasses import dataclass
 from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from pygit2 import Repository, Signature, init_repository
 from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
 from librarian.core.digests import Digest
 from librarian.core.symbols import (
@@ -49,7 +49,7 @@ def write_file(root: Path, path: str, text: str) -> None:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeClock:
     now: float = 1_000_000.0
 
@@ -63,7 +63,10 @@ def init(root: Path) -> None:
 
 def stage(root: Path, *paths: str) -> None:
     index = Repository(root).index
-    index.add_all(list(paths))
+    for path in paths:
+        index.add(path)
+    if not paths:
+        index.add_all()
     index.write()
 
 

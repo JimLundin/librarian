@@ -18,10 +18,8 @@ from librarian.shell.interfaces import hook
 from tests.fakes import FakeApplication, FakeOpener, call
 
 AS_A: Final = FrozenOrderedDict({"LIBRARIAN_AGENT": "a"})
-FSUM: Final = FrozenOrderedDict({
-    "old_string": "sum(i.price",
-    "new_string": "math.fsum(i.price",
-})
+OLD: Final = "sum(i.price"
+NEW: Final = "math.fsum(i.price"
 REFUSED: Final = Decision(
     allowed=False,
     changes=FrozenList(),
@@ -32,12 +30,19 @@ REFUSED: Final = Decision(
 
 def _payload(repo: Path) -> StringIO:
     return StringIO(
-        dumps({
-            "session_id": "s",
-            "cwd": str(repo),
-            "tool_name": EDIT,
-            "tool_input": {"file_path": str(repo / "billing.py"), **FSUM},
-        })
+        dumps(
+            FrozenOrderedDict({
+                "session_id": "s",
+                "cwd": str(repo),
+                "tool_name": EDIT,
+                "tool_input": FrozenOrderedDict({
+                    "file_path": str(repo / "billing.py"),
+                    "old_string": OLD,
+                    "new_string": NEW,
+                }),
+            }),
+            default=dict,
+        )
     )
 
 
@@ -47,7 +52,7 @@ def _nowhere() -> Path:
 
 def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
     application = FakeApplication()
-    opener = FakeOpener(application)
+    opener = FakeOpener(application=application)
     err = StringIO()
     assert (
         hook.run(
@@ -70,8 +75,8 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                 agent="a",
                 tool_input=ToolInput(
                     file_path=str(tmp_path / "billing.py"),
-                    old_string=FSUM["old_string"],
-                    new_string=FSUM["new_string"],
+                    old_string=OLD,
+                    new_string=NEW,
                 ),
             ),
         ),
@@ -80,7 +85,7 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
 
 
 def test_hook_blocks_with_the_refusal(tmp_path: Path) -> None:
-    opener = FakeOpener(FakeApplication(checked=REFUSED))
+    opener = FakeOpener(application=FakeApplication(checked=REFUSED))
     err = StringIO()
     assert (
         hook.run(
@@ -98,7 +103,7 @@ def test_hook_blocks_with_the_refusal(tmp_path: Path) -> None:
 def test_hook_allows_what_the_application_does_not_judge(
     tmp_path: Path,
 ) -> None:
-    opener = FakeOpener(FakeApplication(checked=None))
+    opener = FakeOpener(application=FakeApplication(checked=None))
     err = StringIO()
     assert (
         hook.run(
@@ -114,15 +119,21 @@ def test_hook_allows_what_the_application_does_not_judge(
 
 
 def test_hook_ignores_other_tools() -> None:
-    opener = FakeOpener(FakeApplication())
+    opener = FakeOpener(application=FakeApplication())
     payload = StringIO(
-        dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
+        dumps(
+            FrozenOrderedDict({
+                "tool_name": "Bash",
+                "tool_input": FrozenOrderedDict({"command": "ls"}),
+            }),
+            default=dict,
+        )
     )
     assert (
         hook.run(
             stdin=payload,
             stderr=StringIO(),
-            env={},
+            env=FrozenOrderedDict(),
             cwd=_nowhere,
             open_application=opener,
         )
@@ -132,12 +143,12 @@ def test_hook_ignores_other_tools() -> None:
 
 
 def test_hook_ignores_malformed_payloads() -> None:
-    opener = FakeOpener(FakeApplication())
+    opener = FakeOpener(application=FakeApplication())
     assert (
         hook.run(
             stdin=StringIO("not json"),
             stderr=StringIO(),
-            env={},
+            env=FrozenOrderedDict(),
             cwd=_nowhere,
             open_application=opener,
         )
@@ -150,12 +161,18 @@ def test_hook_judges_relative_paths_from_the_working_directory(
     tmp_path: Path,
 ) -> None:
     application = FakeApplication()
-    opener = FakeOpener(application)
+    opener = FakeOpener(application=application)
     payload = StringIO(
-        dumps({
-            "tool_name": WRITE,
-            "tool_input": {"file_path": "billing.py", "content": "x = 1\n"},
-        })
+        dumps(
+            FrozenOrderedDict({
+                "tool_name": WRITE,
+                "tool_input": FrozenOrderedDict({
+                    "file_path": "billing.py",
+                    "content": "x = 1\n",
+                }),
+            }),
+            default=dict,
+        )
     )
 
     def here() -> Path:
@@ -186,7 +203,7 @@ def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
             stderr=err,
             env=AS_A,
             cwd=_nowhere,
-            open_application=FakeOpener(None),
+            open_application=FakeOpener(application=None),
         )
         == ALLOWED
     )

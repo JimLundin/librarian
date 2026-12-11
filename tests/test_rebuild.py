@@ -16,7 +16,7 @@ def test_rebuild_builds_the_named_repository(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     application = FakeApplication()
-    opener = FakeOpener(application)
+    opener = FakeOpener(application=application)
     assert (
         main(
             ["rebuild", str(tmp_path)],
@@ -39,7 +39,7 @@ def test_rebuild_names_each_missing_indexer(
         missing=INDEXERS,
         environment=None,
     )
-    opener = FakeOpener(FakeApplication(plan=plan))
+    opener = FakeOpener(application=FakeApplication(plan=plan))
     assert (
         main(
             ["rebuild", str(tmp_path)],
@@ -51,9 +51,12 @@ def test_rebuild_names_each_missing_indexer(
     assert capsys.readouterr().err == "".join(map(missing_message, INDEXERS))
 
 
-@pytest.mark.parametrize("arguments", [["rebuild"], ["rebuild", "a", "b"]])
+@pytest.mark.parametrize(
+    "arguments",
+    FrozenList((FrozenList(("rebuild",)), FrozenList(("rebuild", "a", "b")))),
+)
 def test_rebuild_needs_one_repository(arguments: Sequence[str]) -> None:
-    opener = FakeOpener(FakeApplication())
+    opener = FakeOpener(application=FakeApplication())
     with pytest.raises(SystemExit) as stopped:
         _ = main(arguments, environment=ENVIRONMENT, open_application=opener)
     assert stopped.value.code == USAGE
@@ -63,8 +66,8 @@ def test_rebuild_needs_one_repository(arguments: Sequence[str]) -> None:
 def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            ["rebuild", str(tmp_path)],
+            FrozenList(("rebuild", str(tmp_path))),
             environment=ENVIRONMENT,
-            open_application=FakeOpener(None),
+            open_application=FakeOpener(application=None),
         )
     assert stopped.value.code == NOT_A_REPOSITORY

@@ -44,12 +44,16 @@ def test_body_change_is_not_a_signature_change() -> None:
         "return sum(i.price for i in items)",
         "return math.fsum(i.price for i in items)",
     )
-    assert kinds(new) == {symbol("billing.py::total"): ChangeKind.BODY}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::total"): ChangeKind.BODY
+    })
 
 
 def test_signature_change() -> None:
     new = BILLING.replace("def total(items):", "def total(items, discount=0):")
-    assert kinds(new) == {symbol("billing.py::total"): ChangeKind.SIGNATURE}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::total"): ChangeKind.SIGNATURE
+    })
 
 
 def test_rewrapping_a_signature_is_not_a_change() -> None:
@@ -59,36 +63,46 @@ def test_rewrapping_a_signature_is_not_a_change() -> None:
 
 def test_decorator_change_is_a_signature_change() -> None:
     new = BILLING.replace("    @property\n    def vat", "    def vat")
-    assert kinds(new) == {
+    assert kinds(new) == FrozenOrderedDict({
         symbol("billing.py::Invoice.vat"): ChangeKind.SIGNATURE
-    }
+    })
 
 
 def test_method_edit_does_not_touch_its_class() -> None:
     new = BILLING.replace(
         "return total(self.items)", "return total(self.items) or 0"
     )
-    assert kinds(new) == {symbol("billing.py::Invoice.amount"): ChangeKind.BODY}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::Invoice.amount"): ChangeKind.BODY
+    })
 
 
 def test_class_attribute_is_class_body() -> None:
     new = BILLING.replace('currency = "SEK"', 'currency = "EUR"')
-    assert kinds(new) == {symbol("billing.py::Invoice"): ChangeKind.BODY}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::Invoice"): ChangeKind.BODY
+    })
 
 
 def test_a_module_constant_value_is_its_body() -> None:
     new = BILLING.replace("RATE = 0.25", "RATE = 0.12")
-    assert kinds(new) == {symbol("billing.py::RATE"): ChangeKind.BODY}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::RATE"): ChangeKind.BODY
+    })
 
 
 def test_a_module_constant_type_is_its_signature() -> None:
     new = BILLING.replace("RATE = 0.25", "RATE: float = 0.25")
-    assert kinds(new) == {symbol("billing.py::RATE"): ChangeKind.SIGNATURE}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::RATE"): ChangeKind.SIGNATURE
+    })
 
 
 def test_an_import_is_toplevel_body() -> None:
     new = BILLING.replace("import math", "import cmath")
-    assert kinds(new) == {symbol("billing.py::<toplevel>"): ChangeKind.BODY}
+    assert kinds(new) == FrozenOrderedDict({
+        symbol("billing.py::<toplevel>"): ChangeKind.BODY
+    })
 
 
 def test_added_and_removed() -> None:
@@ -98,16 +112,19 @@ def test_added_and_removed() -> None:
         "    @property\n    def vat(self):\n        return self.amount() * RATE\n",
         "",
     )
-    changes = {
-        c.symbol_id: c for c in proposed(P, old=SRC, new=new.encode()).changes
-    }
+    changes = FrozenOrderedDict(
+        (c.symbol_id, c) for c in proposed(P, old=SRC, new=new.encode()).changes
+    )
     added = entry(changes, symbol("billing.py::refund"))
     assert (added.kind, added.parent) == (
         ChangeKind.ADDED,
         symbol("billing.py::"),
     )
     removed = entry(changes, symbol("billing.py::Invoice.vat"))
-    assert removed.kind is ChangeKind.REMOVED
+    assert (removed.kind, removed.parent) == (
+        ChangeKind.REMOVED,
+        symbol("billing.py::Invoice"),
+    )
 
 
 def test_unknown_language_is_whole_file() -> None:
@@ -123,6 +140,6 @@ def test_new_file() -> None:
     changes = proposed(
         repo_path("new.py"), old=None, new=b"def f():\n    pass\n"
     ).changes
-    assert symbol("new.py::f") in FrozenOrderedSet(
-        c.symbol_id for c in changes if c.kind is ChangeKind.ADDED
+    assert (symbol("new.py::f"), ChangeKind.ADDED) in FrozenOrderedSet(
+        (c.symbol_id, c.kind) for c in changes
     )

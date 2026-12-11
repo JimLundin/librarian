@@ -67,7 +67,7 @@ def _session() -> KeySession:
 
 
 def _opened(application: FakeApplication) -> Keys:
-    found = Keys.at(ROOT, open_application=FakeOpener(application))
+    found = Keys.at(ROOT, open_application=FakeOpener(application=application))
     assert isinstance(found, Keys)
     return found
 
@@ -112,12 +112,14 @@ def _key(keys: Keys, selection: Selection) -> Key:
 
 
 def test_keys_outside_a_repository_is_none() -> None:
-    assert Keys.at(ROOT, open_application=FakeOpener(None)) is None
+    assert Keys.at(ROOT, open_application=FakeOpener(application=None)) is None
 
 
 def test_keys_on_an_untracked_tree_are_refused() -> None:
     assert (
-        Keys.at(ROOT, open_application=FakeOpener(FakeApplication()))
+        Keys.at(
+            ROOT, open_application=FakeOpener(application=FakeApplication())
+        )
         == UNTRACKED
     )
 
@@ -138,11 +140,11 @@ def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
 
 def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     application = FakeApplication(session=_session())
-    opener = FakeOpener(application)
+    opener = FakeOpener(application=application)
     _ = Keys.at(ROOT, open_application=opener)
-    assert FrozenList(each.arguments[0] for each in opener.opened) == (
-        FrozenList((ROOT,))
-    )
+    (opened,) = opener.opened
+    start, _ = opened.arguments
+    assert start == ROOT
     assert application.log.calls == FrozenList((call("refresh"), call("keys")))
 
 

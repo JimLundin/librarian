@@ -1,7 +1,7 @@
 from typing import Final
 lazy from collections.abc import Mapping
 
-from standards_runtime.collections import FrozenList
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.scip import decode_index, index_meta, scip_edges
@@ -22,8 +22,9 @@ DEFINITION: Final = 1
 IMPORT: Final = 2
 
 
-def occurrence(symbol: str, at: tuple[int, int, int], roles: int = 0) -> bytes:
-    line, start, end = at
+def occurrence(
+    symbol: str, line: int, start: int, end: int, roles: int = 0
+) -> bytes:
     return (
         field_bytes(
             8, field_int(1, line) + field_int(2, start) + field_int(3, end)
@@ -59,26 +60,26 @@ def test_references_become_typed_edges_from_their_innermost_owner() -> None:
     data = index(
         document(
             "a.py",
-            occurrence(F, (3, 4, 5), DEFINITION),
-            occurrence(FF, (7, 4, 6), DEFINITION),
-            occurrence(CLS, (11, 6, 7), DEFINITION),
-            occurrence(METHOD, (12, 8, 9), DEFINITION),
-            occurrence(PARAMETER, (7, 7, 8), DEFINITION),
-            occurrence(MODULE_NAME, (0, 7, 9), DEFINITION),
-            occurrence(FF, (4, 11, 13)),
-            occurrence(FF, (4, 11, 13)),
-            occurrence(PARAMETER, (4, 14, 15)),
-            occurrence(F, (13, 15, 16)),
-            occurrence(F, (4, 4, 5)),
-            occurrence(CLS, (12, 4, 5)),
-            occurrence(METHOD, (11, 0, 1)),
-            occurrence(MODULE_NAME, (13, 8, 14)),
-            occurrence(CLS, (0, 0, 1)),
-            occurrence(FF, (13, 8, 10), IMPORT),
-            occurrence(CLS, (20, 0, 1)),
+            occurrence(F, 3, 4, 5, DEFINITION),
+            occurrence(FF, 7, 4, 6, DEFINITION),
+            occurrence(CLS, 11, 6, 7, DEFINITION),
+            occurrence(METHOD, 12, 8, 9, DEFINITION),
+            occurrence(PARAMETER, 7, 7, 8, DEFINITION),
+            occurrence(MODULE_NAME, 0, 7, 9, DEFINITION),
+            occurrence(FF, 4, 11, 13),
+            occurrence(FF, 4, 11, 13),
+            occurrence(PARAMETER, 4, 14, 15),
+            occurrence(F, 13, 15, 16),
+            occurrence(F, 4, 4, 5),
+            occurrence(CLS, 12, 4, 5),
+            occurrence(METHOD, 11, 0, 1),
+            occurrence(MODULE_NAME, 13, 8, 14),
+            occurrence(CLS, 0, 0, 1),
+            occurrence(FF, 13, 8, 10, IMPORT),
+            occurrence(CLS, 20, 0, 1),
         )
     )
-    assert edges(data, {"a.py": SOURCE}) == FrozenList((
+    assert edges(data, FrozenOrderedDict({"a.py": SOURCE})) == FrozenList((
         _edge("a.py::f", "a.py::ff", EdgeKind.CALL, "a.py"),
         _edge("a.py::f", "a.py::ff", EdgeKind.MEMBER, "a.py"),
         _edge("a.py::C.m", "a.py::f", EdgeKind.CALL, "a.py"),
@@ -100,20 +101,22 @@ def test_a_use_of_an_alias_links_the_alias_and_its_value_its_uses() -> None:
     data = index(
         document(
             "b.py",
-            occurrence("py b/__init__:", (0, 0, 0), DEFINITION),
-            occurrence("py b/read().", (0, 4, 8), DEFINITION),
-            occurrence("py b/", (4, 5, 7), DEFINITION),
-            occurrence("py b/read().", (4, 25, 29)),
+            occurrence("py b/__init__:", 0, 0, 0, DEFINITION),
+            occurrence("py b/read().", 0, 4, 8, DEFINITION),
+            occurrence("py b/", 4, 5, 7, DEFINITION),
+            occurrence("py b/read().", 4, 25, 29),
         ),
         document(
             "a.py",
-            occurrence("py a/f().", (3, 4, 5), DEFINITION),
-            occurrence("py b/__init__:", (0, 5, 6)),
-            occurrence("py b/", (0, 14, 16)),
-            occurrence("py b/", (3, 9, 11)),
+            occurrence("py a/f().", 3, 4, 5, DEFINITION),
+            occurrence("py b/__init__:", 0, 5, 6),
+            occurrence("py b/", 0, 14, 16),
+            occurrence("py b/", 3, 9, 11),
         ),
     )
-    assert edges(data, {"a.py": ALIAS_USER, "b.py": ALIASED}) == FrozenList((
+    assert edges(
+        data, FrozenOrderedDict({"a.py": ALIAS_USER, "b.py": ALIASED})
+    ) == FrozenList((
         _edge("b.py::Id", "b.py::read", EdgeKind.CALL, "b.py"),
         _edge("a.py::f", "b.py::Id", EdgeKind.TYPE, "a.py"),
     ))
@@ -121,14 +124,16 @@ def test_a_use_of_an_alias_links_the_alias_and_its_value_its_uses() -> None:
 
 def test_a_reference_to_a_module_that_names_no_alias_links_nothing() -> None:
     data = index(
-        document("b.py", occurrence("py b/__init__:", (0, 0, 0), DEFINITION)),
+        document("b.py", occurrence("py b/__init__:", 0, 0, 0, DEFINITION)),
         document(
             "a.py",
-            occurrence("py b/__init__:", (4, 11, 13)),
-            occurrence("py b/", (3, 9, 11)),
+            occurrence("py b/__init__:", 4, 11, 13),
+            occurrence("py b/", 3, 9, 11),
         ),
     )
-    assert not edges(data, {"a.py": ALIAS_USER, "b.py": BASE_SOURCE})
+    assert not edges(
+        data, FrozenOrderedDict({"a.py": ALIAS_USER, "b.py": BASE_SOURCE})
+    )
 
 
 CONSTANTS: Final = b"def g():\n    return 1\n\n\nLIMIT = g()\nLOW, HIGH = g(), 2\n\n\ndef f():\n    return HIGH\n"
@@ -140,17 +145,17 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
     data = index(
         document(
             "a.py",
-            occurrence("py a/g().", (0, 4, 5), DEFINITION),
-            occurrence("py a/LIMIT.", (4, 0, 5), DEFINITION),
-            occurrence("py a/LOW.", (5, 0, 3), DEFINITION),
-            occurrence("py a/HIGH.", (5, 5, 9), DEFINITION),
-            occurrence("py a/f().", (8, 4, 5), DEFINITION),
-            occurrence("py a/g().", (4, 8, 9)),
-            occurrence("py a/g().", (5, 12, 13)),
-            occurrence("py a/HIGH.", (9, 11, 15)),
+            occurrence("py a/g().", 0, 4, 5, DEFINITION),
+            occurrence("py a/LIMIT.", 4, 0, 5, DEFINITION),
+            occurrence("py a/LOW.", 5, 0, 3, DEFINITION),
+            occurrence("py a/HIGH.", 5, 5, 9, DEFINITION),
+            occurrence("py a/f().", 8, 4, 5, DEFINITION),
+            occurrence("py a/g().", 4, 8, 9),
+            occurrence("py a/g().", 5, 12, 13),
+            occurrence("py a/HIGH.", 9, 11, 15),
         )
     )
-    assert edges(data, {"a.py": CONSTANTS}) == FrozenList((
+    assert edges(data, FrozenOrderedDict({"a.py": CONSTANTS})) == FrozenList((
         _edge("a.py::LIMIT", "a.py::g", EdgeKind.CALL, "a.py"),
         _edge("a.py::LOW", "a.py::g", EdgeKind.CALL, "a.py"),
         _edge("a.py::HIGH", "a.py::g", EdgeKind.CALL, "a.py"),
@@ -160,37 +165,39 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
 
 def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
     meta = index_meta(
-        "abc", commands=(), sources={"a.py": SOURCE, "b.py": BASE_SOURCE}
+        "abc",
+        commands=(),
+        sources=FrozenOrderedDict({"a.py": SOURCE, "b.py": BASE_SOURCE}),
     )
     assert meta.commit == "abc"
-    assert list(meta.snapshots()) == ["a.py", "b.py"]
+    assert FrozenList(meta.snapshots()) == ("a.py", "b.py")
 
 
 def test_local_and_unnamed_definitions_are_not_targets() -> None:
     data = index(
         document(
             "a.py",
-            occurrence("local 0", (3, 4, 5), DEFINITION),
-            occurrence("", (7, 4, 6), DEFINITION),
-            occurrence("local 0", (13, 15, 16)),
-            occurrence("", (13, 8, 10)),
+            occurrence("local 0", 3, 4, 5, DEFINITION),
+            occurrence("", 7, 4, 6, DEFINITION),
+            occurrence("local 0", 13, 15, 16),
+            occurrence("", 13, 8, 10),
         )
     )
-    assert not edges(data, {"a.py": SOURCE})
+    assert not edges(data, FrozenOrderedDict({"a.py": SOURCE}))
 
 
 def test_only_indexed_snapshots_in_known_languages_give_edges() -> None:
     data = index(
-        document("a.py", occurrence(F, (3, 4, 5), DEFINITION)),
-        document("b.py", occurrence(BASE, (0, 4, 8), DEFINITION)),
-        document("notes.txt", occurrence(CLS, (0, 0, 1), DEFINITION)),
-        document("c.py", occurrence(F, (0, 0, 1))),
+        document("a.py", occurrence(F, 3, 4, 5, DEFINITION)),
+        document("b.py", occurrence(BASE, 0, 4, 8, DEFINITION)),
+        document("notes.txt", occurrence(CLS, 0, 0, 1, DEFINITION)),
+        document("c.py", occurrence(F, 0, 0, 1)),
         document(
-            "a.py", occurrence(BASE, (4, 11, 13)), occurrence(CLS, (4, 11, 13))
+            "a.py", occurrence(BASE, 4, 11, 13), occurrence(CLS, 4, 11, 13)
         ),
-        document("notes.txt", occurrence(F, (0, 0, 1))),
+        document("notes.txt", occurrence(F, 0, 0, 1)),
     )
-    sources = {"a.py": SOURCE, "notes.txt": b"f\n"}
+    sources = FrozenOrderedDict({"a.py": SOURCE, "notes.txt": b"f\n"})
     assert not edges(data, sources)
 
 
@@ -204,15 +211,15 @@ def test_declared_implementations_link_defined_symbols() -> None:
         )
     )
     data = index(
-        document("b.py", occurrence(BASE, (0, 4, 8), DEFINITION)),
+        document("b.py", occurrence(BASE, 0, 4, 8, DEFINITION)),
         document(
             "c.py",
-            occurrence(CLS, (11, 6, 7), DEFINITION),
-            occurrence(METHOD, (12, 8, 9), DEFINITION),
+            occurrence(CLS, 11, 6, 7, DEFINITION),
+            occurrence(METHOD, 12, 8, 9, DEFINITION),
             infos=infos,
         ),
     )
-    sources = {"b.py": BASE_SOURCE, "c.py": SOURCE}
+    sources = FrozenOrderedDict({"b.py": BASE_SOURCE, "c.py": SOURCE})
     assert edges(data, sources) == FrozenList((
         _edge("c.py::C.m", "b.py::base", EdgeKind.IMPLEMENTS, "c.py"),
     ))
@@ -224,12 +231,12 @@ def test_an_implementation_flag_of_zero_is_no_implementation() -> None:
     data = index(
         document(
             "a.py",
-            occurrence(BASE, (3, 4, 5), DEFINITION),
-            occurrence(METHOD, (12, 8, 9), DEFINITION),
+            occurrence(BASE, 3, 4, 5, DEFINITION),
+            occurrence(METHOD, 12, 8, 9, DEFINITION),
             infos=field_bytes(3, info),
         )
     )
-    assert not edges(data, {"a.py": SOURCE})
+    assert not edges(data, FrozenOrderedDict({"a.py": SOURCE}))
 
 
 RUST: Final = b"pub trait Priced {\n    fn price(&self) -> f64;\n    fn cost(&self) -> f64;\n}\n\nimpl Priced for Item {\n    fn price(&self) -> f64 {\n        1.0\n    }\n}\n"
@@ -240,18 +247,18 @@ def test_rust_impl_methods_implement_the_same_named_trait_method() -> None:
     data = index(
         document(
             "lib.rs",
-            occurrence(CRATE + "Priced#", (0, 10, 16), DEFINITION),
-            occurrence(CRATE + "Priced#price().", (1, 7, 12), DEFINITION),
-            occurrence(CRATE + "Priced#cost().", (2, 7, 11), DEFINITION),
+            occurrence(CRATE + "Priced#", 0, 10, 16, DEFINITION),
+            occurrence(CRATE + "Priced#price().", 1, 7, 12, DEFINITION),
+            occurrence(CRATE + "Priced#cost().", 2, 7, 11, DEFINITION),
             occurrence(
-                CRATE + "impl#[Item][Priced]price().", (6, 7, 12), DEFINITION
+                CRATE + "impl#[Item][Priced]price().", 6, 7, 12, DEFINITION
             ),
             occurrence(
-                CRATE + "impl#[Item][Other]cost().", (6, 7, 12), DEFINITION
+                CRATE + "impl#[Item][Other]cost().", 6, 7, 12, DEFINITION
             ),
         )
     )
-    assert edges(data, {"lib.rs": RUST}) == FrozenList((
+    assert edges(data, FrozenOrderedDict({"lib.rs": RUST})) == FrozenList((
         _edge(
             "lib.rs::Item as Priced.price",
             "lib.rs::Priced.price",

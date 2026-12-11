@@ -2,8 +2,7 @@ from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Mapping, Sequence
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -172,7 +171,7 @@ def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     ))
 
 
-@given(st.sampled_from(SYMBOLS), st.sampled_from(SYMBOLS))
+@given(strategies.sampled_from(SYMBOLS), strategies.sampled_from(SYMBOLS))
 def test_body_writes_to_different_symbols_never_conflict(
     mine: Symbol, theirs: Symbol
 ) -> None:
@@ -188,7 +187,7 @@ def test_a_body_write_to_a_called_function_does_not_conflict() -> None:
     )
 
 
-@given(st.sampled_from(Aspect), st.sampled_from(Aspect))
+@given(strategies.sampled_from(Aspect), strategies.sampled_from(Aspect))
 def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
     mine: Aspect, theirs: Aspect
 ) -> None:
@@ -284,7 +283,7 @@ def test_a_holder_does_not_conflict_with_its_own_holds() -> None:
     )
 
 
-@given(st.text(min_size=1))
+@given(strategies.text(min_size=1))
 def test_a_hold_drifts_when_a_read_symbol_changes_signature(
     digest: str,
 ) -> None:
@@ -293,7 +292,7 @@ def test_a_hold_drifts_when_a_read_symbol_changes_signature(
     assert drifted(hold, session=_changed(HELPER, changed))
 
 
-@given(st.text(min_size=1))
+@given(strategies.text(min_size=1))
 def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
     digest: str,
 ) -> None:
@@ -302,7 +301,7 @@ def test_a_hold_does_not_drift_when_a_signature_two_steps_down_changes(
     assert not drifted(hold, session=_changed(LEAF, changed))
 
 
-@given(st.sampled_from(SYMBOLS), st.text(min_size=1))
+@given(strategies.sampled_from(SYMBOLS), strategies.text(min_size=1))
 def test_a_hold_does_not_drift_when_only_a_body_changes(
     target: Function | Class, digest: str
 ) -> None:

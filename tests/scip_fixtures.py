@@ -2,14 +2,12 @@ from typing import Final
 
 
 def varint(value: int) -> bytes:
-    remaining = value & ((1 << 64) - 1)
-    out = bytearray()
-    while True:
-        byte = remaining & 0x7F
-        remaining >>= 7
-        out.append(byte | (0x80 if remaining else 0))
-        if not remaining:
-            return bytes(out)
+    bits = value & ((1 << 64) - 1)
+    count = max(1, -(-bits.bit_length() // 7))
+    return bytes(
+        bits >> 7 * group & 0x7F | (0x80 if group < count - 1 else 0)
+        for group in range(count)
+    )
 
 
 def tag(number: int, wire: int) -> bytes:
@@ -26,12 +24,13 @@ def field_int(number: int, value: int) -> bytes:
 
 def occ(
     symbol: str,
-    at: tuple[int, int, int],
+    line: int,
+    start: int,
+    end: int,
     *,
     definition: bool = False,
     typed: bool = False,
 ) -> bytes:
-    line, start, end = at
     span = (
         field_bytes(
             8, field_int(1, line) + field_int(2, start) + field_int(3, end)
@@ -77,20 +76,22 @@ def billing_index(*, typed: bool = False) -> bytes:
     return index(
         doc(
             "billing.py",
-            occ(TOTAL, (5, 4, 9), definition=True, typed=typed),
-            occ(INVOICE, (9, 6, 13), definition=True, typed=typed),
-            occ(AMOUNT, (14, 8, 14), definition=True, typed=typed),
-            occ(TOTAL, (15, 15, 20), typed=typed),
-            occ(AMOUNT, (19, 20, 26), typed=typed),
-            occ("local 0", (6, 15, 16), typed=typed),
+            occ(TOTAL, 5, 4, 9, definition=True, typed=typed),
+            occ(INVOICE, 9, 6, 13, definition=True, typed=typed),
+            occ(AMOUNT, 14, 8, 14, definition=True, typed=typed),
+            occ(TOTAL, 15, 15, 20, typed=typed),
+            occ(AMOUNT, 19, 20, 26, typed=typed),
+            occ("local 0", 6, 15, 16, typed=typed),
         ),
         doc(
             "caller.py",
-            occ(TOTAL, (0, 21, 26), typed=typed),
-            occ(TOTAL, (4, 11, 12), typed=typed),
+            occ(TOTAL, 0, 21, 26, typed=typed),
+            occ(TOTAL, 4, 11, 12, typed=typed),
             occ(
                 "py . shop caller/total().",
-                (7, 4, 9),
+                7,
+                4,
+                9,
                 definition=True,
                 typed=typed,
             ),

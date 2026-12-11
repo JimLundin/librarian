@@ -2,8 +2,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 
 import pytest
-from hypothesis import example, given
-from hypothesis import strategies as st
+from hypothesis import example, given, strategies
 from pydantic import TypeAdapter
 from standards_runtime.collections import FrozenList
 
@@ -21,14 +20,18 @@ from librarian.core.tree import InvalidPath, RepoPath, Segment
 from tests.support import repo_path, symbol
 
 SURROGATES: Final = ("Cs",)
-SEGMENTS: Final = st.text(
-    st.characters(exclude_characters="/:", exclude_categories=SURROGATES),
+SEGMENTS: Final = strategies.text(
+    strategies.characters(
+        exclude_characters="/:", exclude_categories=SURROGATES
+    ),
     min_size=1,
 ).filter(lambda text: text not in {".", ".."})
-NAMES: Final = st.text(
-    st.one_of(
-        st.just(":"),
-        st.characters(exclude_characters=".", exclude_categories=SURROGATES),
+NAMES: Final = strategies.text(
+    strategies.one_of(
+        strategies.just(":"),
+        strategies.characters(
+            exclude_characters=".", exclude_categories=SURROGATES
+        ),
     ),
     min_size=1,
 )
@@ -44,11 +47,11 @@ def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
     )
 
 
-@given(st.lists(SEGMENTS, min_size=1), st.lists(NAMES))
-@example(["src", "billing.py"], ["Invoice", "amount"])
-@example(["lib.rs"], ["impl X for [a::B]", "len"])
-@example(["a.py"], [":b"])
-@example(["a.py"], [])
+@given(strategies.lists(SEGMENTS, min_size=1), strategies.lists(NAMES))
+@example(FrozenList(("src", "billing.py")), FrozenList(("Invoice", "amount")))
+@example(FrozenList(("lib.rs",)), FrozenList(("impl X for [a::B]", "len")))
+@example(FrozenList(("a.py",)), FrozenList((":b",)))
+@example(FrozenList(("a.py",)), FrozenList())
 def test_a_symbol_id_prints_and_parses_back(
     segments: Sequence[str], names: Sequence[str]
 ) -> None:
@@ -82,11 +85,11 @@ def test_an_id_encloses_its_members_only() -> None:
 
 @pytest.mark.parametrize(
     ("text", "fault"),
-    [
+    FrozenList((
         ("billing.py", IdFault.SEPARATOR),
         ("billing.py::Invoice..amount", IdFault.NAME),
         ("billing.py::Invoice.", IdFault.NAME),
-    ],
+    )),
 )
 def test_a_malformed_id_names_its_fault(text: str, fault: IdFault) -> None:
     assert parse_symbol_id(text) == InvalidSymbolId(text=text, fault=fault)

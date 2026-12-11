@@ -1,8 +1,7 @@
 from typing import Final
 lazy from collections.abc import Sequence
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import (
@@ -93,9 +92,13 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
 
 
 @given(
-    st.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?\.py", fullmatch=True),
-    st.lists(
-        st.text(st.characters(exclude_characters="."), min_size=1, max_size=6),
+    strategies.from_regex(r"[a-z]{1,4}(/[a-z]{1,4})?\.py", fullmatch=True),
+    strategies.lists(
+        strategies.text(
+            strategies.characters(exclude_characters="."),
+            min_size=1,
+            max_size=6,
+        ),
         min_size=2,
         max_size=3,
     ),

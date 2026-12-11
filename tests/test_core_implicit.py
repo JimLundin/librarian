@@ -81,14 +81,14 @@ def test_str_and_repr_convert_their_one_argument() -> None:
 
 @pytest.mark.parametrize(
     "source",
-    [
+    FrozenList((
         b"str(x, y)",
         b"str(*x)",
         b"str(x=1)",
         b"o.str(x)",
         b"str(o[x])",
         b"str()",
-    ],
+    )),
 )
 def test_other_calls_named_str_convert_nothing(source: bytes) -> None:
     assert conversions(source) == FrozenList()
@@ -274,7 +274,12 @@ def test_str_of_a_union_links_every_members_str() -> None:
 
 
 @pytest.mark.parametrize(
-    "types", [NO_TYPES, declared_as(), declared_as(FUNCTION, "src.pkg.Other")]
+    "types",
+    FrozenList((
+        NO_TYPES,
+        declared_as(),
+        declared_as(FUNCTION, "src.pkg.Other"),
+    )),
 )
 def test_a_receiver_without_a_declared_class_uses_nothing(types: Types) -> None:
     call = Conversion(rendering=Rendering.STR, receiver=Named(name=LOCAL))
@@ -283,13 +288,13 @@ def test_a_receiver_without_a_declared_class_uses_nothing(types: Types) -> None:
 
 @pytest.mark.parametrize(
     ("symbol", "name"),
-    [
+    FrozenList((
         (BASE, "src.pkg.Base"),
         (f"{PACKAGE}pkg/Outer#Inner#", "pkg.Outer.Inner"),
         (FUNCTION, None),
         (f"{BASE}__init__().", None),
         ("rust-analyzer cargo a 0.1.0 b/C#", None),
-    ],
+    )),
 )
 def test_a_python_class_symbol_has_its_dotted_name(
     symbol: str, name: str | None
@@ -343,7 +348,7 @@ def test_an_annotated_parameter_declares_its_annotation() -> None:
 
 
 @pytest.mark.parametrize(
-    "parameters", [b"a", b"a=C()", b"*a: C", b"**a: C", b"a: None"]
+    "parameters", FrozenList((b"a", b"a=C()", b"*a: C", b"**a: C", b"a: None"))
 )
 def test_a_parameter_without_a_declared_type_declares_nothing(
     parameters: bytes,
@@ -361,14 +366,14 @@ def test_the_first_parameter_of_a_method_is_declared_its_class() -> None:
 
 @pytest.mark.parametrize(
     "method",
-    [
+    FrozenList((
         b"    @staticmethod\n    def f(a): pass\n",
         b"    @classmethod\n    def f(cls): pass\n",
         b"    def __new__(cls): pass\n",
         b"    def __init_subclass__(cls): pass\n",
         b"    def f(*a): pass\n",
         b"    def f(): pass\n",
-    ],
+    )),
 )
 def test_a_parameter_python_binds_to_no_instance_declares_nothing(
     method: bytes,
@@ -438,7 +443,7 @@ def test_a_property_declares_its_return_annotation() -> None:
 
 @pytest.mark.parametrize(
     ("annotation", "declared"),
-    [
+    FrozenList((
         (b"A | B | None", "A | B"),
         (b"None | A", "A"),
         (b"typing.Optional[A]", "A"),
@@ -451,7 +456,7 @@ def test_a_property_declares_its_return_annotation() -> None:
         (b"Annotated[Sequence[A], F()]", "Sequence[A]"),
         (b"A | dict[B, C]", "A | dict[B]"),
         (b"list[list[A]]", "list[]"),
-    ],
+    )),
 )
 def test_an_annotation_declares_its_union_members_and_element_types(
     annotation: bytes, declared: str
@@ -462,7 +467,7 @@ def test_an_annotation_declares_its_union_members_and_element_types(
     )
 
 
-@pytest.mark.parametrize("annotation", [b"A & B", b"None"])
+@pytest.mark.parametrize("annotation", FrozenList((b"A & B", b"None")))
 def test_an_annotation_of_no_type_declares_nothing(annotation: bytes) -> None:
     source = b"x: " + annotation + b" = f()\n"
     assert dispatch_of(source).declared == FrozenList()
@@ -558,7 +563,7 @@ def test_an_access_links_a_property_where_a_member_declares_a_field() -> None:
     )
 
 
-@pytest.mark.parametrize("member", ["", "local 3", HOOK, FUNCTION])
+@pytest.mark.parametrize("member", FrozenList(("", "local 3", HOOK, FUNCTION)))
 def test_an_access_of_no_class_member_links_nothing(member: str) -> None:
     assert dispatched_ids(member, (HOOK, GATE)) == FrozenList()
 
@@ -579,7 +584,11 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
 
 @pytest.mark.parametrize(
     ("symbol", "classes"),
-    [("f().(x)", (HOOK, GATE, QUIET)), ("f().(y)", ()), ("local 0", ())],
+    FrozenList((
+        ("f().(x)", (HOOK, GATE, QUIET)),
+        ("f().(y)", ()),
+        ("local 0", ()),
+    )),
 )
 def test_a_receiver_takes_the_classes_its_declared_type_names(
     symbol: str, classes: Sequence[str]
@@ -650,13 +659,13 @@ def classes_of(parameter_roles: int, annotation: Occurrence) -> FrozenList[str]:
 
 @pytest.mark.parametrize(
     ("annotation", "classes"),
-    [
+    FrozenList((
         (occurrence_at(ANNOTATION, BASE, 0), (BASE,)),
         (occurrence_at(ANNOTATION, BASE, 1), (BASE,)),
         (occurrence_at(ANNOTATION, FUNCTION, 0), ()),
         (occurrence_at(ANNOTATION, "external/C#", 0), ()),
         (occurrence_at(LOCAL, BASE, 0), ()),
-    ],
+    )),
 )
 def test_a_declared_name_takes_the_class_scip_resolves_its_type_to(
     annotation: Occurrence, classes: Sequence[str]
@@ -776,7 +785,8 @@ SEQUENCE_OF_HOOKS: Final = holding(
 
 
 @pytest.mark.parametrize(
-    "declared", [SEQUENCE_OF_HOOKS, naming(TypeRef(name=ALIAS, text="Hooks"))]
+    "declared",
+    FrozenList((SEQUENCE_OF_HOOKS, naming(TypeRef(name=ALIAS, text="Hooks")))),
 )
 def test_a_variable_takes_the_element_type_its_iterable_declares(
     declared: DeclaredType,
@@ -809,11 +819,11 @@ def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
 
 @pytest.mark.parametrize(
     ("declared", "form"),
-    [
+    FrozenList((
         (SEQUENCE_OF_HOOKS, GATE),
         (SEQUENCE_OF_HOOKS, ""),
         (naming(TypeRef(name=ELEMENT, text="Hook")), SEQUENCE),
-    ],
+    )),
 )
 def test_a_variable_over_no_declared_element_type_is_undeclared(
     declared: DeclaredType, form: str
@@ -823,13 +833,13 @@ def test_a_variable_over_no_declared_element_type_is_undeclared(
 
 @pytest.mark.parametrize(
     ("symbol", "name"),
-    [
+    FrozenList((
         (SOURCE_MODULE, "src.pkg"),
         (f"{PACKAGE}pkg/", "pkg"),
         (f"{SOURCE_MODULE}__init__:", None),
         (BASE, None),
         ("rust-analyzer cargo a 0.1.0 b/", None),
-    ],
+    )),
 )
 def test_a_python_module_symbol_has_its_dotted_name(
     symbol: str, name: str | None
@@ -867,13 +877,13 @@ def assigned(callee: str, returned: str) -> FrozenOrderedSet[str]:
 
 @pytest.mark.parametrize(
     ("callee", "returned", "classes"),
-    [
+    FrozenList((
         (FUNCTION, HOOK, (HOOK,)),
         (GATE, HOOK, (GATE,)),
         (FUNCTION, "build().[T]", ()),
         (f"{SOURCE_MODULE}other().", HOOK, ()),
         ("", HOOK, ()),
-    ],
+    )),
 )
 def test_a_name_assigned_a_call_takes_the_type_the_callee_declares(
     callee: str, returned: str, classes: Sequence[str]

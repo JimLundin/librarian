@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
@@ -8,6 +7,7 @@ from standards_runtime.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from standards_runtime.records import record
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.diff import ChangeKind
@@ -22,7 +22,7 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.views import claim_view
-from librarian.core.writes import WRITE, WriteRequest
+from librarian.core.writes import WRITE, ToolInput, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian, record_run
 from librarian.shell.infrastructure.index import unwrapped
 from tests.fakes import (
@@ -126,7 +126,9 @@ def _librarian(
         checkout=worktree,
         holds=FakeHolds(),
         graph=FakeGraph(),
-        index=index if index is not None else FakeIndex(_billing_contents()),
+        index=index
+        if index is not None
+        else FakeIndex(stored=_billing_contents()),
         indexer=EMPTY_INDEX,
         indexers=indexers,
     )
@@ -177,7 +179,7 @@ def _edit(
             target=target,
             cwd=str(ROOT),
             agent=agent,
-            tool_input={"file_path": str(target), "content": new.decode()},
+            tool_input=ToolInput(file_path=str(target), content=new.decode()),
         )
     )
     assert decision is not None
@@ -190,7 +192,7 @@ def _staged(worktree: FakeWorktree, data: bytes) -> None:
 
 
 def _conflicts(result: ClaimResult) -> FrozenList[str]:
-    return claim_view(result)["conflicts"]
+    return claim_view(result).get("conflicts", FrozenList())
 
 
 def test_free_symbol_is_auto_claimed() -> None:
@@ -360,7 +362,7 @@ def test_edge_kinds_filter_the_graph() -> None:
         for edge in found.dependencies(REPORT, kinds=[EdgeKind.CALL])
     ] == [(REPORT, TOTAL, EdgeKind.CALL)]
     assert found.dependents(TOTAL)
-    assert not found.dependents(TOTAL, kinds=[EdgeKind.TYPE])
+    assert not found.dependents(TOTAL, kinds=FrozenList((EdgeKind.TYPE,)))
 
 
 def test_impact_honours_depth() -> None:
@@ -410,7 +412,7 @@ def test_the_map_without_a_base_has_no_changes() -> None:
 
 
 def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
-    index = FakeIndex(_billing_contents(), present=False)
+    index = FakeIndex(stored=_billing_contents(), present=False)
     found = _librarian(FakeWorktree(ROOT, FILES), index, "index")
     _ = found.impact(())
     assert index.log.calls == FrozenList((
@@ -422,7 +424,7 @@ def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
     built = IndexMeta(
         commit=None, files=FrozenList(), commands=FrozenList(("other",))
     )
-    index = FakeIndex(IndexContents(edges=FrozenList(), meta=built))
+    index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=built))
     found = _librarian(FakeWorktree(ROOT, FILES), index, "mine")
     _ = found.impact(())
     assert index.log.calls == FrozenList((
@@ -431,8 +433,8 @@ def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
 
 
 def test_rust_holds_across_agents() -> None:
-    worktree = FakeWorktree(ROOT, {"lib.rs": RS})
-    found = _librarian(worktree, FakeIndex(NO_CONTENTS))
+    worktree = FakeWorktree(ROOT, FrozenOrderedDict({"lib.rs": RS}))
+    found = _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
     body = RS.replace("total(&self.items)", "total(&self.items) * 1.0").encode()
     field = RS.replace(
         "    items: Vec<Item>,\n", "    items: Vec<Item>,\n    paid: bool,\n"
@@ -445,7 +447,7 @@ def test_rust_holds_across_agents() -> None:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeCode:
     co_filename: str
     co_name: str
@@ -454,15 +456,23 @@ class FakeCode:
 
 def _codes(path: str, *codes: tuple[str, int]) -> FrozenList[FakeCode]:
     return FrozenList(
-        FakeCode(str(ROOT / path), name, line) for name, line in codes
+        FakeCode(
+            co_filename=str(ROOT / path), co_name=name, co_firstlineno=line
+        )
+        for name, line in codes
     )
 
 
 def _calc() -> tuple[FakeWorktree, Librarian]:
     worktree = FakeWorktree(
-        ROOT, {"calc.py": CALC, "test_calc.py": TEST_CALC, "data.json": "{}"}
+        ROOT,
+        FrozenOrderedDict({
+            "calc.py": CALC,
+            "test_calc.py": TEST_CALC,
+            "data.json": "{}",
+        }),
     )
-    return worktree, _librarian(worktree, FakeIndex(NO_CONTENTS))
+    return worktree, _librarian(worktree, FakeIndex(stored=NO_CONTENTS))
 
 
 def _recorded(
@@ -472,7 +482,12 @@ def _recorded(
     opened: Mapping[Path, Sequence[Path]] | None = None,
 ) -> FrozenOrderedSet[SymbolId]:
     test = ROOT / "test_calc.py"
-    record_run(found, run=run, executed={test: codes}, opened=opened or {})
+    record_run(
+        found,
+        run=run,
+        executed=FrozenOrderedDict({test: codes}),
+        opened=opened or FrozenOrderedDict(),
+    )
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
     return recording.symbols
@@ -484,10 +499,14 @@ def test_a_run_records_what_its_test_file_ran_and_the_data_it_opened() -> None:
     ran = (
         *_codes("calc.py", (MODULE_CODE, 1), ("double", 4)),
         *_codes("test_calc.py", (MODULE_CODE, 1), ("test_double", 4)),
-        FakeCode("/elsewhere.py", "outside", 1),
+        FakeCode(
+            co_filename="/elsewhere.py", co_name="outside", co_firstlineno=1
+        ),
     )
     opened = (ROOT / "data.json", ROOT / "calc.py", ROOT / "x")
-    assert _recorded(found, "first", ran, {test: opened}) == FrozenOrderedSet(
+    assert _recorded(
+        found, "first", ran, FrozenOrderedDict({test: opened})
+    ) == FrozenOrderedSet(
         symbols(
             "calc.py::<toplevel>",
             "calc.py::RATE",

@@ -1,7 +1,7 @@
 from typing import Final
 
 import pytest
-from standards_runtime.collections import FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
 from tests.recorded import recorded_repo
@@ -23,7 +23,8 @@ def indexed(tmp_path_factory: pytest.TempPathFactory) -> GraphStore:
 
 
 @pytest.mark.parametrize(
-    ("caller", "called"), [("asserted", "C.refresh"), ("matched", "C.refresh")]
+    ("caller", "called"),
+    FrozenList((("asserted", "C.refresh"), ("matched", "C.refresh"))),
 )
 def test_a_call_on_a_typed_receiver_links_its_method(
     indexed: GraphStore, caller: str, called: str

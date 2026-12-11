@@ -35,7 +35,7 @@ def _files(tree: FileTree, language: str, *names: str) -> FrozenList[File]:
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-@pytest.mark.parametrize("indexed", [True, False])
+@pytest.mark.parametrize("indexed", FrozenList((True, False)))
 def test_imports_follow_imports_in_every_language(
     tmp_path: Path, language: str, *, indexed: bool
 ) -> None:

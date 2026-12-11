@@ -90,7 +90,7 @@ def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
 
 
 def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
-    return replace(store, clock=FakeClock(clock.now + seconds))
+    return replace(store, clock=FakeClock(now=clock.now + seconds))
 
 
 def test_a_claim_is_all_or_nothing(store: HoldStore) -> None:

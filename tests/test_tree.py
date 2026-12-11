@@ -3,8 +3,7 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import FrozenList
 
 from librarian.core.tree import (
@@ -37,7 +36,7 @@ TRACKED: Final = FrozenList((
     "packages/rust/Cargo.toml",
     "README.md",
 ))
-SEGMENTS: Final = st.text(min_size=1).filter(
+SEGMENTS: Final = strategies.text(min_size=1).filter(
     lambda text: "/" not in text and text not in {".", ".."}
 )
 
@@ -60,7 +59,7 @@ def _tree() -> FileTree:
     return file_tree(parsed)
 
 
-@given(st.lists(SEGMENTS, min_size=1))
+@given(strategies.lists(SEGMENTS, min_size=1))
 def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
     path = RepoPath(parts=FrozenList(Segment(segment) for segment in segments))
     assert parse_path(str(path)) == path
@@ -68,12 +67,12 @@ def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
 
 @pytest.mark.parametrize(
     ("text", "fault"),
-    [
+    FrozenList((
         ("", Fault.EMPTY),
         (".", Fault.CURRENT),
         ("..", Fault.PARENT),
         ("a/b", Fault.SEPARATOR),
-    ],
+    )),
 )
 def test_a_segment_rejects_what_is_not_one_name(
     text: str, fault: Fault
@@ -93,7 +92,7 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
 
 @pytest.mark.parametrize(
     ("text", "language", "role"),
-    [
+    FrozenList((
         ("src/librarian/core/tree.py", Language.PYTHON, Role.SOURCE),
         ("tools/build.py", Language.PYTHON, Role.SOURCE),
         ("tests/test_tree.py", Language.PYTHON, Role.TEST),
@@ -111,7 +110,7 @@ def test_an_invalid_path_names_its_text_and_fault() -> None:
         ("pyproject.toml", Language.TOML, Role.CONFIG),
         ("crates/core/Cargo.toml", Language.TOML, Role.CONFIG),
         (".gitignore", Language.OTHER, Role.CONFIG),
-    ],
+    )),
 )
 def test_the_classifier_assigns_each_role(
     text: str, language: Language, role: Role

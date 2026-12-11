@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from typing import final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
@@ -8,6 +8,7 @@ from standards_runtime.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from standards_runtime.records import record
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.holds import AgentName, Aspect, Intent
@@ -23,7 +24,7 @@ lazy from librarian.shell.infrastructure.index import Detached, Indexer
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class InProcessLaunch:
     indexer: Indexer
     log: CallLog = field(default_factory=CallLog)
@@ -76,8 +77,8 @@ def dependents(
 
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:
-    found = InProcessLaunch(EMPTY_INDEX).opened(
-        repo, environment={INDEXER_ENV: indexers}
+    found = InProcessLaunch(indexer=EMPTY_INDEX).opened(
+        repo, environment=FrozenOrderedDict({INDEXER_ENV: indexers})
     )
     assert found is not None
     return found

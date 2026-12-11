@@ -1,8 +1,7 @@
 from timeit import repeat
 
 import pytest
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import FrozenList
 
 from librarian.core.scip import (
@@ -31,7 +30,7 @@ from tests.scip_fixtures import (
 )
 
 
-@given(st.integers(min_value=0, max_value=(1 << 64) - 1))
+@given(strategies.integers(min_value=0, max_value=(1 << 64) - 1))
 def test_a_varint_field_reads_back_its_value(value: int) -> None:
     assert unwrapped(fields(field_int(5, value))) == FrozenList((
         Field(number=5, value=value),
@@ -62,7 +61,7 @@ def test_a_varint_cut_short_is_truncated() -> None:
         _ = unwrapped(fields(tag(1, 0) + b"\x80"))
 
 
-@pytest.mark.parametrize("wire", [3, 4, 6, 7])
+@pytest.mark.parametrize("wire", FrozenList((3, 4, 6, 7)))
 def test_an_unknown_wire_type_is_unsupported(wire: int) -> None:
     with pytest.raises(
         UnsupportedWireError, match=rf"^unsupported wire type {wire}$"
@@ -234,10 +233,10 @@ def test_the_last_typed_range_wins() -> None:
         Position(line=5, column=2),
         Position(line=5, column=9),
     )
-    found = unwrapped(
+    spanning = unwrapped(
         occurrence(multi_line(1, 1, 1, 1) + multi_line(4, 2, 6, 1))
     )
-    assert (found.start, found.end) == (
+    assert (spanning.start, spanning.end) == (
         Position(line=5, column=2),
         Position(line=7, column=1),
     )
@@ -310,7 +309,7 @@ def test_an_index_reads_only_its_documents() -> None:
 
 
 def test_indexable_keeps_documents_in_known_languages() -> None:
-    documents = tuple(
+    documents = FrozenList(
         Document(
             relative_path=path,
             occurrences=FrozenList(),
@@ -324,7 +323,7 @@ def test_indexable_keeps_documents_in_known_languages() -> None:
 def _many_documents(count: int) -> bytes:
     return index(
         *(
-            doc(f"m{number}.py", occ("py . s m/f().", (number, 0, 1)))
+            doc(f"m{number}.py", occ("py . s m/f().", number, 0, 1))
             for number in range(count)
         )
     )

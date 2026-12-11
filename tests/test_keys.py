@@ -39,6 +39,7 @@ from librarian.core.selection import (
 )
 from librarian.core.tree import ROOT, InvalidPath, Language, RepoPath, file_tree
 from librarian.shell.infrastructure.checkout import Checkout
+from tests.fakes import CallLog
 from tests.support import (
     init,
     repo_path,
@@ -160,10 +161,15 @@ def _opened(
             return FrozenList()
 
 
-def _watched(root: PurePath) -> Sequence[str]:
-    opened: list[str] = []
-    addaudithook(lambda event, args: opened.extend(_opened(root, event, args)))
-    return opened
+def _watched(root: PurePath) -> CallLog:
+    log = CallLog()
+
+    def watch(event: str, args: Sequence[object]) -> None:
+        for path in _opened(root, event, args):
+            log.add("open", path)
+
+    addaudithook(watch)
+    return log
 
 
 def test_checkout_digests_read_each_edited_file_once_and_keying_reads_none(
@@ -174,7 +180,9 @@ def test_checkout_digests_read_each_edited_file_once_and_keying_reads_none(
     write_file(tmp_path, "lib/helper.py", "edited")
     opened = _watched(tmp_path)
     _ = _key(_session(_digests(checkout)))
-    assert sorted(opened) == ["lib/helper.py", "src/app.py"]
+    assert sorted(
+        str(path) for each in opened.calls for path in each.arguments
+    ) == ["lib/helper.py", "src/app.py"]
 
 
 def test_checkout_digests_of_equal_contents_match_whatever_is_staged(

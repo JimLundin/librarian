@@ -1,5 +1,5 @@
 import pytest
-from standards_runtime.collections import FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
 from tests.recorded import recorded_repo
@@ -26,7 +26,7 @@ def _uses(found: GraphStore, qualname: str) -> FrozenOrderedSet[SymbolId]:
 
 @pytest.mark.parametrize(
     ("caller", "implicit"),
-    [
+    FrozenList((
         ("build", "Plain.__init__"),
         ("make", "Data.__post_init__"),
         ("inherited", "Plain.__init__"),
@@ -71,7 +71,7 @@ def _uses(found: GraphStore, qualname: str) -> FrozenOrderedSet[SymbolId]:
         ("site_at", "Hook.at"),
         ("site_at", "Gate.at"),
         ("Station.run", "Gate.run"),
-    ],
+    )),
 )
 def test_an_implicit_call_links_its_caller_to_the_implementation(
     indexed_package: GraphStore, caller: str, implicit: str

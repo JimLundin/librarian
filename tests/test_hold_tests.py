@@ -16,7 +16,7 @@ from librarian.core.keys import Key, KeySession
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from tests.support import repo_path, symbol
+from tests.support import entry, repo_path, symbol
 lazy from librarian.core.symbols import SymbolId
 
 CALC: Final = """def double(value):
@@ -71,12 +71,14 @@ def _digest(text: str) -> Digest:
 
 
 def _session() -> KeySession:
-    paths = FrozenList(map(repo_path, SOURCES))
-    tree = file_tree(paths)
+    parsed = FrozenOrderedDict(
+        (repo_path(text), source) for text, source in SOURCES.items()
+    )
+    tree = file_tree(FrozenList(parsed))
     found = FrozenList(
         each
-        for path in paths
-        for each in extract(path, source=SOURCES[str(path)].encode()).values()
+        for path, source in parsed.items()
+        for each in extract(path, source=source.encode()).values()
     )
     edges = FrozenList(
         Edge(
@@ -91,7 +93,7 @@ def _session() -> KeySession:
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=edges),
         digests=FrozenOrderedDict(
-            (path, _digest(SOURCES[str(path)])) for path in paths
+            (path, _digest(source)) for path, source in parsed.items()
         ),
     )
 
@@ -99,7 +101,7 @@ def _session() -> KeySession:
 def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     return RecordedTest(
         test=repo_path(test),
-        content=_digest(SOURCES[test]),
+        content=_digest(entry(SOURCES, test)),
         ran=FrozenList(ran),
     )
 

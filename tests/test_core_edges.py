@@ -68,12 +68,12 @@ def test_a_path_picks_the_language_of_its_suffix() -> None:
 
 @pytest.mark.parametrize(
     ("spec", "source", "root"),
-    [
+    FrozenList((
         (PYTHON, b"def f(): pass\n", "module"),
         (TYPESCRIPT, b"let x = <number>y;\n", "program"),
         (TSX, b"const a = <div/>;\n", "program"),
         (RUST, b"fn f() {}\n", "source_file"),
-    ],
+    )),
 )
 def test_each_language_parses_its_own_grammar(
     spec: LanguageSpec, source: bytes, root: str

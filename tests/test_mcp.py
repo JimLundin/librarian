@@ -2,25 +2,24 @@ from asyncio import run
 from collections.abc import Mapping
 from typing import Final
 
-from pydantic import JsonValue
-from standards_runtime.collections import FrozenList
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.shell.interfaces.mcp import build_server
 from tests.fakes import FakeApplication
 
 TOTAL: Final = "billing.py::total"
-CALLS: Final = FrozenList[tuple[str, Mapping[str, JsonValue]]]((
-    ("claim", {"reads": [TOTAL]}),
-    ("who_owns", {"symbol": TOTAL}),
-    ("my_holds", {}),
-    ("renew", {}),
-    ("dependents", {"symbol": TOTAL}),
-    ("dependencies", {"symbol": TOTAL}),
-    ("impact", {"symbols": [TOTAL]}),
-    ("symbols", {"path": "billing.py"}),
-    ("preview", {"path": "billing.py"}),
-    ("notices", {}),
-    ("release", {}),
+CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
+    ("claim", FrozenOrderedDict({"reads": FrozenList((TOTAL,))})),
+    ("who_owns", FrozenOrderedDict({"symbol": TOTAL})),
+    ("my_holds", FrozenOrderedDict()),
+    ("renew", FrozenOrderedDict()),
+    ("dependents", FrozenOrderedDict({"symbol": TOTAL})),
+    ("dependencies", FrozenOrderedDict({"symbol": TOTAL})),
+    ("impact", FrozenOrderedDict({"symbols": FrozenList((TOTAL,))})),
+    ("symbols", FrozenOrderedDict({"path": "billing.py"})),
+    ("preview", FrozenOrderedDict({"path": "billing.py"})),
+    ("notices", FrozenOrderedDict()),
+    ("release", FrozenOrderedDict()),
 ))
 REACHED: Final = FrozenList((
     "resolve",

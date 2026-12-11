@@ -2,8 +2,7 @@ from itertools import islice
 from typing import Final
 lazy from collections.abc import Sequence
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.selection import (
@@ -305,33 +304,49 @@ def _names() -> FrozenList[Segment]:
     )
 
 
-def _leaves() -> st.SearchStrategy[Selection]:
+def _leaves() -> strategies.SearchStrategy[Selection]:
     directories, files = _nodes(TREE)
-    return st.one_of(
-        st.builds(Under, directory=st.sampled_from(directories)),
-        st.builds(Exactly, file=st.sampled_from(files)),
+    return strategies.one_of(
+        strategies.builds(
+            Under, directory=strategies.sampled_from(directories)
+        ),
+        strategies.builds(Exactly, file=strategies.sampled_from(files)),
     )
 
 
 def _branches(
-    parts: st.SearchStrategy[Selection],
-) -> st.SearchStrategy[Selection]:
-    return st.one_of(
-        st.builds(OfLanguage, of=parts, language=st.sampled_from(Language)),
-        st.builds(OfRole, of=parts, role=st.sampled_from(Role)),
-        st.builds(Named, of=parts, name=st.sampled_from(_names())),
-        st.builds(Suffixed, of=parts, suffix=st.sampled_from(SUFFIXES)),
-        st.builds(Prefixed, of=parts, prefix=st.sampled_from(PREFIXES)),
-        st.builds(Imports, of=parts, within=parts),
-        st.builds(ImportedBy, of=parts, within=parts),
-        st.builds(Closure, step=st.builds(Imports, of=parts, within=parts)),
-        st.builds(Closure, step=st.builds(ImportedBy, of=parts, within=parts)),
-        st.builds(Union, parts=st.lists(parts, max_size=3).map(FrozenList)),
-        st.builds(Minus, base=parts, without=parts),
+    parts: strategies.SearchStrategy[Selection],
+) -> strategies.SearchStrategy[Selection]:
+    return strategies.one_of(
+        strategies.builds(
+            OfLanguage, of=parts, language=strategies.sampled_from(Language)
+        ),
+        strategies.builds(OfRole, of=parts, role=strategies.sampled_from(Role)),
+        strategies.builds(
+            Named, of=parts, name=strategies.sampled_from(_names())
+        ),
+        strategies.builds(
+            Suffixed, of=parts, suffix=strategies.sampled_from(SUFFIXES)
+        ),
+        strategies.builds(
+            Prefixed, of=parts, prefix=strategies.sampled_from(PREFIXES)
+        ),
+        strategies.builds(Imports, of=parts, within=parts),
+        strategies.builds(ImportedBy, of=parts, within=parts),
+        strategies.builds(
+            Closure, step=strategies.builds(Imports, of=parts, within=parts)
+        ),
+        strategies.builds(
+            Closure, step=strategies.builds(ImportedBy, of=parts, within=parts)
+        ),
+        strategies.builds(
+            Union, parts=strategies.lists(parts, max_size=3).map(FrozenList)
+        ),
+        strategies.builds(Minus, base=parts, without=parts),
     )
 
 
-SELECTIONS: Final = st.recursive(_leaves(), _branches, max_leaves=6)
+SELECTIONS: Final = strategies.recursive(_leaves(), _branches, max_leaves=6)
 
 
 @given(SELECTIONS)
@@ -339,7 +354,7 @@ def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
     assert _selected(Minus(base=selection, without=selection)) == FrozenList()
 
 
-@given(SELECTIONS, st.sampled_from(_names()))
+@given(SELECTIONS, strategies.sampled_from(_names()))
 def test_named_is_a_subset_of_what_it_filters(
     selection: Selection, name: Segment
 ) -> None:
@@ -358,11 +373,11 @@ def test_union_does_not_depend_on_the_order_of_its_parts(
 
 
 IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
-RANDOM_IMPORTS: Final = st.lists(
-    st.builds(
+RANDOM_IMPORTS: Final = strategies.lists(
+    strategies.builds(
         FileImport,
-        path=st.sampled_from(IMPORTABLE),
-        target=st.sampled_from(IMPORTABLE),
+        path=strategies.sampled_from(IMPORTABLE),
+        target=strategies.sampled_from(IMPORTABLE),
     )
 ).map(lambda imports: import_graph(imports, tree=TREE))
 type FileStep = Imports | ImportedBy
@@ -395,8 +410,8 @@ def _repeated(
 
 @given(
     RANDOM_IMPORTS,
-    st.lists(st.sampled_from(IMPORTABLE), min_size=1),
-    st.sampled_from(STEPS),
+    strategies.lists(strategies.sampled_from(IMPORTABLE), min_size=1),
+    strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
     graph: ImportGraph, seeds: Sequence[str], step: type[FileStep]

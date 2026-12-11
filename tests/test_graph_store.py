@@ -105,7 +105,10 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
     sources = repo_sources(REPO)
     more = (CALLER + "\n\ndef more():\n    return 1\n").encode()
     assert stored(graph, sources).parsed == 0
-    assert stored(graph, {**sources, "caller.py": more}).parsed == 1
+    assert (
+        stored(graph, FrozenOrderedDict({**sources, "caller.py": more})).parsed
+        == 1
+    )
     gone = FrozenOrderedDict(
         (path, data) for path, data in sources.items() if path != "caller.py"
     )
@@ -117,7 +120,7 @@ def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
     sources = repo_sources(REPO)
     edited = CALLER.replace("return t(inv.items)", "return 0").encode()
-    _ = stored(graph, {**sources, "caller.py": edited})
+    _ = stored(graph, FrozenOrderedDict({**sources, "caller.py": edited}))
     assert not graph.is_exact(REPORT)
     _ = stored(graph, sources)
     assert graph.is_exact(REPORT)

@@ -43,22 +43,22 @@ CHANGED_MAP: Final = CodeMap(
 
 def _help(capsys: pytest.CaptureFixture[str], *argv: str) -> str:
     with pytest.raises(SystemExit) as stopped:
-        _ = main(argv, environment=QUIET, open_application=FakeOpener(None))
+        _ = main(
+            argv,
+            environment=QUIET,
+            open_application=FakeOpener(application=None),
+        )
     assert stopped.value.code == 0
     return " ".join(capsys.readouterr().out.split())
-
-
-def _read(*argv: str) -> object:
-    return parse(argv)
 
 
 def _run(
     application: FakeApplication, environment: Mapping[str, str], *argv: str
 ) -> int:
     return main(
-        ["--repo", "r", *argv],
+        FrozenList(("--repo", "r", *argv)),
         environment=environment,
-        open_application=FakeOpener(application),
+        open_application=FakeOpener(application=application),
     )
 
 
@@ -89,29 +89,33 @@ def test_map_help_names_its_options(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_parser_reads_every_command() -> None:
-    assert _read("mcp") == McpCommand(repo=".")
-    assert _read("hook") == HookCommand(repo=".")
-    assert _read("--repo", "r", "gate") == GateCommand(
+    assert parse(("mcp",)) == McpCommand(repo=".")
+    assert parse(("hook",)) == HookCommand(repo=".")
+    assert parse(("--repo", "r", "gate")) == GateCommand(
         repo="r", agent=None, no_notify=False
     )
-    assert _read("gate", "--agent", "a", "--no-notify") == GateCommand(
+    assert parse(("gate", "--agent", "a", "--no-notify")) == GateCommand(
         repo=".", agent="a", no_notify=True
     )
-    assert _read("map") == MapCommand(repo=".", base=None, summary=False)
-    assert _read("map", "--base", "HEAD", "--summary") == MapCommand(
+    assert parse(("map",)) == MapCommand(repo=".", base=None, summary=False)
+    assert parse(("map", "--base", "HEAD", "--summary")) == MapCommand(
         repo=".", base="HEAD", summary=True
     )
 
 
 def test_a_command_is_required(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit) as stopped:
-        _ = main([], environment=QUIET, open_application=FakeOpener(None))
+        _ = main(
+            FrozenList(),
+            environment=QUIET,
+            open_application=FakeOpener(application=None),
+        )
     assert stopped.value.code == 2
     assert "required: command" in capsys.readouterr().err
 
 
 def test_the_repository_opens_with_the_environment() -> None:
-    opener = FakeOpener(FakeApplication())
+    opener = FakeOpener(application=FakeApplication())
     assert (
         main(["--repo", "r", "map"], environment=AS_A, open_application=opener)
         == OK
@@ -122,9 +126,9 @@ def test_the_repository_opens_with_the_environment() -> None:
 def test_outside_a_repository_is_refused() -> None:
     with pytest.raises(SystemExit) as stopped:
         _ = main(
-            ["--repo", "r", "map"],
+            FrozenList(("--repo", "r", "map")),
             environment=QUIET,
-            open_application=FakeOpener(None),
+            open_application=FakeOpener(application=None),
         )
     assert stopped.value.code == NOT_A_REPOSITORY
 

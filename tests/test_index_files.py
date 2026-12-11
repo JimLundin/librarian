@@ -1,4 +1,4 @@
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from fcntl import LOCK_EX, flock
 from shlex import join, split
 from sys import executable
@@ -12,6 +12,7 @@ from standards_runtime.collections import (
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from standards_runtime.records import record
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -35,38 +36,38 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
 )
 from tests.scip_fixtures import CALLER, billing_index
-from tests.support import BILLING
+from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Reply:
     stdout: str = ""
     output: bytes = b""
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeStarter:
     replies: FrozenOrderedDict[Process, Reply]
     journal: Path
 
     def __call__(self, process: Process) -> str:
-        reply = self.replies[process]
+        reply = entry(self.replies, process)
         arguments = process.arguments
         with self.journal.open("a", encoding="utf-8") as journal:
             _ = journal.write(join(arguments) + "\n")
         if OUTPUT in arguments:
-            target = Path(arguments[arguments.index(OUTPUT) + 1])
-            _ = target.write_bytes(reply.output)
+            target, *_ = arguments[arguments.index(OUTPUT) + 1 :]
+            _ = Path(target).write_bytes(reply.output)
         return reply.stdout
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FakeLauncher:
     expected: Detached
     marker: Path
@@ -83,7 +84,9 @@ def _files(tmp_path: Path) -> IndexFiles:
 def _starter(
     tmp_path: Path, replies: Mapping[Process, Reply] | None = None
 ) -> FakeStarter:
-    return FakeStarter(FrozenOrderedDict(replies or {}), tmp_path / "started")
+    return FakeStarter(
+        replies=FrozenOrderedDict(replies or ()), journal=tmp_path / "started"
+    )
 
 
 def _all_started(starter: FakeStarter) -> bool:
@@ -121,7 +124,7 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
 
 def _recorded(files: IndexFiles) -> IndexMeta:
     assert files.path.read_bytes()
-    return files.write_meta("abc", commands=(), sources={})
+    return files.write_meta("abc", commands=(), sources=FrozenOrderedDict())
 
 
 def _process(
@@ -171,7 +174,9 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     assert files.meta() == NO_CONTENTS.meta
     meta = files.write_meta(
-        "abc", commands=(), sources={"billing.py": b"x = 1\n"}
+        "abc",
+        commands=(),
+        sources=FrozenOrderedDict({"billing.py": b"x = 1\n"}),
     )
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
@@ -199,7 +204,10 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     meta = files.write_meta(
         "abc",
         commands=(),
-        sources={"billing.py": BILLING.encode(), "caller.py": CALLER.encode()},
+        sources=FrozenOrderedDict({
+            "billing.py": BILLING.encode(),
+            "caller.py": CALLER.encode(),
+        }),
     )
     assert files.indexed_paths() == ("billing.py", "caller.py")
     contents = files.contents()
@@ -221,7 +229,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     root = _project(tmp_path)
     starter = _starter(
         tmp_path,
-        {
+        FrozenOrderedDict({
             _process(tmp_path, root, "setup", "--fast"): Reply(),
             _process(
                 tmp_path, root, "first", "proj", OUTPUT, _part(tmp_path, 0)
@@ -229,7 +237,7 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             _process(
                 tmp_path, root, "second", OUTPUT, _part(tmp_path, 1)
             ): Reply(output=b"two"),
-        },
+        }),
     )
     meta = files.build(
         root,
@@ -267,14 +275,14 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     )
     starter = _starter(
         tmp_path,
-        {
+        FrozenOrderedDict({
             _process(tmp_path, root, "environment", captured=True): Reply(
-                ENVIRONMENT.dump_json(environment).decode()
+                stdout=ENVIRONMENT.dump_json(environment).decode()
             ),
             _process(
                 tmp_path, root, "index", str(work), OUTPUT, _part(tmp_path, 0)
             ): Reply(output=b"index"),
-        },
+        }),
     )
     chosen = IndexPlan(
         setup=FrozenList(),
@@ -322,7 +330,8 @@ def test_a_build_without_commands_runs_and_records_nothing(
 
 
 def _failing(process: Process) -> str:
-    raise ChildProcessError(process.arguments[0])
+    program, *_ = process.arguments
+    raise ChildProcessError(program)
 
 
 def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
@@ -369,11 +378,11 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
     uv = ("uv", "run", "--frozen", "--all-packages")
     starter = _starter(
         tmp_path,
-        {
+        FrozenOrderedDict({
             _process(
                 tmp_path, root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
             ): Reply(
-                ENVIRONMENT.dump_json(
+                stdout=ENVIRONMENT.dump_json(
                     PythonEnvironment(
                         paths=FrozenList((f"{root.resolve()}/src",)),
                         packages=FrozenList(),
@@ -400,7 +409,7 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 "--environment",
                 f"{work}/environment.json",
             ): Reply(output=package),
-        },
+        }),
     )
     assert _built(tmp_path, root, chosen, starter) == package
 
@@ -417,7 +426,7 @@ def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
     )
     starter = _starter(
         tmp_path,
-        {
+        FrozenOrderedDict({
             _process(
                 tmp_path,
                 root,
@@ -429,7 +438,7 @@ def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
                 _part(tmp_path, 0),
                 "--infer-tsconfig",
             ): Reply(output=b"typescript")
-        },
+        }),
     )
     assert _built(tmp_path, root, chosen, starter) == b"typescript"
 
@@ -446,7 +455,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     )
     starter = _starter(
         tmp_path,
-        {
+        FrozenOrderedDict({
             _process(
                 tmp_path,
                 root,
@@ -469,7 +478,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
                 OUTPUT,
                 _part(tmp_path, 0),
             ): Reply(output=b"rust"),
-        },
+        }),
     )
     assert _built(tmp_path, root, chosen, starter) == b"rust"
 
@@ -481,14 +490,14 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     root = _project(tmp_path)
     marker = tmp_path / "launched"
     launcher = FakeLauncher(
-        Detached(
+        expected=Detached(
             arguments=FrozenList((executable, "-m", REBUILD, str(root))),
             log=files.log_path,
             environment=FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),)),
         ),
-        marker,
+        marker=marker,
     )
     assert replace(files, launch=launcher).rebuild(
-        root, environment={"LIBRARIAN_INDEXER": "index"}
+        root, environment=FrozenOrderedDict({"LIBRARIAN_INDEXER": "index"})
     )
     assert marker.exists()

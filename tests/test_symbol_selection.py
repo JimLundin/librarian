@@ -3,8 +3,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-from hypothesis import given
-from hypothesis import strategies as st
+from hypothesis import given, strategies
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 lazy from standards_runtime.collections import OrderedSet
 
@@ -166,12 +165,12 @@ def test_a_closure_of_used_by_follows_edges_backwards() -> None:
 SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL, TEST_RUN))
 type SymbolStep = Uses | UsedBy
 STEPS: Final[Sequence[type[SymbolStep]]] = (Uses, UsedBy)
-RANDOM_GRAPHS: Final = st.lists(
-    st.builds(
+RANDOM_GRAPHS: Final = strategies.lists(
+    strategies.builds(
         _edge,
-        st.sampled_from(SYMBOLS),
-        st.sampled_from(SYMBOLS),
-        st.sampled_from(EdgeKind),
+        strategies.sampled_from(SYMBOLS),
+        strategies.sampled_from(SYMBOLS),
+        strategies.sampled_from(EdgeKind),
     )
 ).map(
     lambda edges: Graph.of(
@@ -210,8 +209,8 @@ def _repeated(
 
 @given(
     RANDOM_GRAPHS,
-    st.lists(st.sampled_from(SYMBOLS), min_size=1),
-    st.sampled_from(STEPS),
+    strategies.lists(strategies.sampled_from(SYMBOLS), min_size=1),
+    strategies.sampled_from(STEPS),
 )
 def test_a_closure_repeats_its_step_to_a_fixed_point(
     graph: Graph, seeds: Sequence[Symbol], step: type[SymbolStep]
@@ -240,7 +239,7 @@ DEFINED: Final = Graph.of(
 )
 
 
-@given(st.lists(st.sampled_from(FILES)))
+@given(strategies.lists(strategies.sampled_from(FILES)))
 def test_defined_in_defines_gives_back_the_files(
     chosen: Sequence[File],
 ) -> None:

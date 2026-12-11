@@ -34,7 +34,7 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from tests.support import repo_path, symbol, symbols, tracked_file
+from tests.support import entry, repo_path, symbol, symbols, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.tree import RepoPath
 
@@ -143,7 +143,7 @@ def _recording(name: str, ran: Sequence[str], *opened: str) -> Recording:
     test = f"{name}.py"
     return Recording(
         test=repo_path(test),
-        content=_digest(SOURCES[test]),
+        content=_digest(entry(SOURCES, test)),
         commit=Commit("recorded"),
         symbols=FrozenOrderedSet(
             symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}")
@@ -184,18 +184,20 @@ RECORDINGS: Final = FrozenOrderedDict(
 
 
 def _session(sources: Mapping[str, str]) -> KeySession:
-    paths = FrozenList(map(repo_path, sources))
-    tree = file_tree(paths)
+    parsed = FrozenOrderedDict(
+        (repo_path(text), source) for text, source in sources.items()
+    )
+    tree = file_tree(FrozenList(parsed))
     found = FrozenList(
         each
-        for path in paths
-        for each in extract(path, source=sources[str(path)].encode()).values()
+        for path, source in parsed.items()
+        for each in extract(path, source=source.encode()).values()
     )
     return KeySession(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
         digests=FrozenOrderedDict(
-            (path, _digest(sources[str(path)])) for path in paths
+            (path, _digest(source)) for path, source in parsed.items()
         ),
     )
 
@@ -273,7 +275,7 @@ def _static(session: KeySession, test: str) -> Key:
 
 def test_a_test_without_a_recording_is_keyed_by_its_static_claim() -> None:
     session = _session(SOURCES)
-    assert _test_key(session, "test_double", {}) == _static(
+    assert _test_key(session, "test_double", FrozenOrderedDict()) == _static(
         session, "test_double.py"
     )
 
@@ -303,7 +305,7 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
     test = tracked_file(session.tree, "tests/test_record.py")
     recording = Recording(
         test=test.path,
-        content=_digest(sources["tests/test_record.py"]),
+        content=_digest(entry(sources, "tests/test_record.py")),
         commit=Commit("recorded"),
         symbols=FrozenOrderedSet(
             symbols(
@@ -322,11 +324,12 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
 
 
 @pytest.mark.parametrize(
-    "path", ["src/pkg/wire.py", "tools/recordings.py", "tests/support.py"]
+    "path",
+    FrozenList(("src/pkg/wire.py", "tools/recordings.py", "tests/support.py")),
 )
 def test_a_body_change_under_any_root_rekeys_the_test_that_ran_it(
     path: str,
 ) -> None:
-    changed = NESTED[path].replace("return", "return 2 *")
+    changed = entry(NESTED, path).replace("return", "return 2 *")
     edited = FrozenOrderedDict({**NESTED, path: changed})
     assert _nested_key(edited) != _nested_key(NESTED)

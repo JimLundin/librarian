@@ -1,4 +1,4 @@
-import hashlib
+from hashlib import sha256
 from typing import Final
 
 from standards_runtime.collections import FrozenList, FrozenOrderedDict
@@ -31,7 +31,7 @@ def stored(path: str, digest: str) -> StoredFile:
 
 def read(path: str, data: bytes) -> ReadFile:
     return ReadFile(
-        path=path, hash=hashlib.sha256(data).hexdigest(), stat=NEW, data=data
+        path=path, hash=sha256(data).hexdigest(), stat=NEW, data=data
     )
 
 
