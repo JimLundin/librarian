@@ -5,6 +5,7 @@ lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
 from standards_runtime.records import record
+lazy from standards_runtime.collections import OrderedSet
 
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.wire import Listed
@@ -177,17 +178,17 @@ def pyright_config(
             if _linked(root, path=path)
         ),
     ))
-    return {
-        "pythonVersion": TYPED_PYTHON,
-        "include": FrozenList((CHECKOUT_LINK,)),
-        "extraPaths": FrozenList(linked),
-    }
+    return PyrightConfig(
+        pythonVersion=TYPED_PYTHON,
+        include=FrozenList((CHECKOUT_LINK,)),
+        extraPaths=FrozenList(linked),
+    )
 
 
 def plan(
     files: Sequence[str],
     *,
-    installed: FrozenOrderedSet[Tool],
+    installed: OrderedSet[Tool],
     has_tsconfig: bool,
     has_uv_lock: bool,
 ) -> IndexPlan:

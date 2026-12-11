@@ -1,4 +1,4 @@
-from dataclasses import field, replace
+from dataclasses import asdict, field, replace
 from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
@@ -249,18 +249,48 @@ def conflicts(
     )
 
 
-def _holder(holder: Holder) -> object:
+@final
+@record
+class _AgentDocument:
+    agent: AgentName
+
+
+@final
+@record
+class _ScopeDocument:
+    path: str
+    part: str | None
+
+
+@final
+@record
+class _CheckDocument:
+    check: CheckName
+    scope: _ScopeDocument
+    pins: FrozenList[tuple[Tool, Version]]
+    inputs: FrozenList[tuple[InputName, Digest]]
+
+
+@final
+@record
+class _Document:
+    holder: _AgentDocument | _CheckDocument
+    symbols: FrozenList[FrozenList[str]]
+    files: FrozenList[tuple[str, Digest]]
+
+
+def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
     match holder:
         case Agent(name=name):
-            return {"agent": name}
+            return _AgentDocument(agent=name)
         case CheckRun(check=check, scope=scope, pins=pins, inputs=inputs):
             part = str(scope.part.path) if scope.part is not None else None
-            return {
-                "check": check,
-                "scope": {"path": str(scope.path), "part": part},
-                "pins": sorted(pins.items()),
-                "inputs": sorted(inputs.items()),
-            }
+            return _CheckDocument(
+                check=check,
+                scope=_ScopeDocument(path=str(scope.path), part=part),
+                pins=FrozenList(sorted(pins.items())),
+                inputs=FrozenList(sorted(inputs.items())),
+            )
         case _:
             assert_never(holder)
 
@@ -323,12 +353,12 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
         for file in files_of(nodes)
         if (digest := session.digests.get(file.path)) is not None
     )
-    document = {
-        "holder": _holder(claim.holder),
-        "symbols": sorted(symbols),
-        "files": sorted(files),
-    }
-    encoded = dumps(document, separators=(",", ":")).encode()
+    document = _Document(
+        holder=_holder(claim.holder),
+        symbols=FrozenList(sorted(symbols)),
+        files=FrozenList(sorted(files)),
+    )
+    encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
 
