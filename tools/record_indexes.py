@@ -61,7 +61,7 @@ def _committed(root: Path) -> None:
     repository.index.write()
     author = Signature("recorder", "recorder@example.com")
     _ = repository.create_commit(
-        "HEAD", author, author, "record", repository.index.write_tree(), ()
+        "HEAD", author, author, "record", repository.index.write_tree(), []
     )
 
 
