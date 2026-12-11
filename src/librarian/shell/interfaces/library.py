@@ -51,6 +51,7 @@ Part: Final = keys.Part
 
 TYPED: Final = FrozenOrderedSet(EdgeKind)
 Settings: Final = selection.Settings
+ByPath: Final = selection.ByPath
 key_path: Final = settings.key_path
 
 

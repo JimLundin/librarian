@@ -1,5 +1,6 @@
 from pathlib import Path
 from typing import Final
+lazy from collections.abc import Sequence
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -17,8 +18,10 @@ from librarian.core.keys import CheckName, KeySession, Scope
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import (
+    ByPath,
     Exactly,
     Graph,
+    Selection,
     Settings,
     import_graph,
     select,
@@ -287,3 +290,110 @@ def test_refreshed_keys_read_the_edited_config() -> None:
     )
     assert after.graph.settings == _session(LINTER_EDITED).graph.settings
     assert before.graph.settings == _session(CONFIG).graph.settings
+
+
+IGNORES: Final = """\
+[tool.ruff.lint]
+select = ["E"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"src/**/gen_*.py" = ["E501"]
+"__init__.py" = ["F401"]
+"""
+TESTS_EDITED: Final = IGNORES.replace('["S101"]', '["S101", "D"]')
+NESTED: Final = "packages/demo/pyproject.toml"
+FILES: Final = FrozenList((
+    "src/a.py",
+    "src/x/gen_b.py",
+    "src/x/__init__.py",
+    "tests/test_a.py",
+    "packages/demo/tests/test_b.py",
+))
+IGNORED_TREE: Final = file_tree(
+    FrozenList(map(repo_path, (PYPROJECT, NESTED, *FILES)))
+)
+
+
+def _ignores_session(text: str) -> KeySession:
+    return KeySession(
+        tree=IGNORED_TREE,
+        graph=Graph.of(
+            import_graph((), tree=IGNORED_TREE),
+            symbols=(),
+            edges=(),
+            settings=FrozenOrderedDict(
+                (repo_path(path), _settings(text, path))
+                for path in (PYPROJECT, NESTED)
+            ),
+        ),
+        digests=FrozenOrderedDict(
+            (repo_path(path), regular(text)) for path in (PYPROJECT, NESTED)
+        ),
+    )
+
+
+def _by_path(file: str, *, config: str = PYPROJECT) -> ByPath:
+    return ByPath(
+        of=Settings(
+            of=Exactly(file=tracked_file(IGNORED_TREE, config)),
+            under=_path("tool.ruff.lint.per-file-ignores"),
+        ),
+        files=Exactly(file=tracked_file(IGNORED_TREE, file)),
+    )
+
+
+def _entries(selection: Selection, *, session: KeySession) -> FrozenList[str]:
+    return FrozenList(
+        str(node.path)
+        for node in select(selection, tree=session.tree, graph=session.graph)
+        if isinstance(node, Setting)
+    )
+
+
+def _ignores_key(file: str, *, session: KeySession) -> Key:
+    claim = Claim(
+        holder=RUN,
+        writes=FrozenList(),
+        reads=FrozenList((Read(selection=_by_path(file), aspect=Aspect.BODY),)),
+        intent=Intent("check"),
+    )
+    return fingerprint(claim, session=session)
+
+
+@pytest.mark.parametrize(
+    ("file", "config", "entries"),
+    FrozenList((
+        ("tests/test_a.py", PYPROJECT, ('"tests/**"',)),
+        ("src/a.py", PYPROJECT, ()),
+        ("src/x/gen_b.py", PYPROJECT, ('"src/**/gen_*.py"',)),
+        ("src/x/__init__.py", PYPROJECT, ('"__init__.py"',)),
+        ("packages/demo/tests/test_b.py", PYPROJECT, ()),
+        ("packages/demo/tests/test_b.py", NESTED, ('"tests/**"',)),
+        ("tests/test_a.py", NESTED, ()),
+    )),
+)
+def test_path_keyed_entries_apply_to_the_files_their_globs_match(
+    file: str, config: str, entries: Sequence[str]
+) -> None:
+    found = _entries(
+        _by_path(file, config=config), session=_ignores_session(IGNORES)
+    )
+    table = "tool.ruff.lint.per-file-ignores"
+    assert found == FrozenList(f"{table}.{entry}" for entry in entries)
+
+
+def test_by_path_keeps_a_table_without_entries() -> None:
+    empty = "[tool.ruff.lint.per-file-ignores]\n"
+    found = _entries(_by_path("src/a.py"), session=_ignores_session(empty))
+    assert found == FrozenList(("tool.ruff.lint.per-file-ignores",))
+
+
+def test_editing_a_path_entry_changes_only_keys_of_files_it_matches() -> None:
+    before, after = _ignores_session(IGNORES), _ignores_session(TESTS_EDITED)
+    assert _ignores_key("tests/test_a.py", session=before) != _ignores_key(
+        "tests/test_a.py", session=after
+    )
+    assert _ignores_key("src/a.py", session=before) == _ignores_key(
+        "src/a.py", session=after
+    )

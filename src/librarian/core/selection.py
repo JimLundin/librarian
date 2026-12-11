@@ -12,6 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.globs import globbed
 from librarian.core.grouping import group
 from librarian.core.packages import (
     NO_NAMES,
@@ -20,9 +21,10 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.settings import NO_SETTINGS, Setting
+from librarian.core.settings import NO_SETTINGS, Named, Setting
 from librarian.core.tree import (
     ROOT,
+    SEPARATOR,
     Directory,
     File,
     FileTree,
@@ -150,6 +152,13 @@ class Settings:
 
 @final
 @record
+class ByPath:
+    of: Settings
+    files: Selection
+
+
+@final
+@record
 class Union:
     parts: FrozenList[Selection]
 
@@ -177,6 +186,7 @@ type Selection = (
     | Closure
     | One
     | Settings
+    | ByPath
     | Union
     | Minus
 )
@@ -364,6 +374,42 @@ def _settings(
     )
 
 
+def _globs(glob: str) -> FrozenList[str]:
+    if SEPARATOR in glob:
+        return FrozenList((glob,))
+    return FrozenList((glob, f"**{SEPARATOR}{glob}"))
+
+
+def _applies(
+    setting: Setting, *, under: KeyPath, files: Sequence[File]
+) -> bool:
+    match setting.path.parts[len(under.parts) :]:
+        case [Named(name=glob), *_]:
+            base = str(RepoPath(parts=FrozenList(setting.file.path.parts[:-1])))
+            globs = _globs(glob)
+            return any(
+                globbed(file.path.parts, base=base, globs=globs)
+                for file in files
+            )
+        case _:
+            return True
+
+
+def _by_path(
+    selection: ByPath, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    files = FrozenList(
+        files_of(_select(selection.files, tree=tree, graph=graph))
+    )
+    return FrozenOrderedSet(
+        setting
+        for setting in settings_of(
+            _settings(selection.of, tree=tree, graph=graph)
+        )
+        if _applies(setting, under=selection.of.under, files=files)
+    )
+
+
 def _files(node: Directory | File) -> FrozenList[File]:
     match node:
         case Directory(children=children):
@@ -505,7 +551,10 @@ def _defined_in(
 
 
 def _attached(
-    selection: Defines | DefinedIn | Settings, *, tree: FileTree, graph: Graph
+    selection: Defines | DefinedIn | Settings | ByPath,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Defines(of=of):
@@ -516,6 +565,8 @@ def _attached(
             )
         case Settings():
             return _settings(selection, tree=tree, graph=graph)
+        case ByPath():
+            return _by_path(selection, tree=tree, graph=graph)
         case _:
             return _defined_in(
                 symbols_of(_select(selection.of, tree=tree, graph=graph)),
@@ -634,7 +685,7 @@ def _select(
             | Closure()
         ):
             return _walked(selection, tree=tree, graph=graph)
-        case Defines() | DefinedIn() | Settings():
+        case Defines() | DefinedIn() | Settings() | ByPath():
             return _attached(selection, tree=tree, graph=graph)
         case Union(parts=parts):
             return FrozenOrderedSet(

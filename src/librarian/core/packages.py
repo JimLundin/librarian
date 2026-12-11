@@ -1,4 +1,3 @@
-from fnmatch import fnmatchcase
 from itertools import accumulate
 from typing import Final, NewType, final
 lazy from collections.abc import Mapping, Sequence
@@ -6,6 +5,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.globs import globbed
 from librarian.core.grouping import group
 from librarian.core.tree import (
     ROOT,
@@ -110,18 +110,6 @@ def _directory_of(path: RepoPath) -> RepoPath:
     return RepoPath(parts=FrozenList(path.parts[:-1]))
 
 
-def _globbed(parts: Sequence[str], *, base: str, globs: Sequence[str]) -> bool:
-    patterns = (
-        normalized(f"{base}{SEPARATOR}{glob}").split(SEPARATOR)
-        for glob in globs
-    )
-    return any(
-        len(pattern) == len(parts)
-        and all(map(fnmatchcase, parts, pattern, strict=True))
-        for pattern in patterns
-    )
-
-
 def _declares(root: Manifest, *, member: Manifest) -> bool:
     base = str(_directory_of(root.path))
     parts = _directory_of(member.path).parts
@@ -130,8 +118,8 @@ def _declares(root: Manifest, *, member: Manifest) -> bool:
             member.path.name == root.path.name
         ):
             return member == root or (
-                _globbed(parts, base=base, globs=members)
-                and not _globbed(parts, base=base, globs=exclude)
+                globbed(parts, base=base, globs=members)
+                and not globbed(parts, base=base, globs=exclude)
             )
         case _:
             return False
