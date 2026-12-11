@@ -6,7 +6,6 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.globs import Glob, matches
 from librarian.core.grouping import group
 from librarian.core.packages import (
     NO_NAMES,
@@ -59,13 +58,6 @@ class OfLanguage:
 class OfRole:
     of: Selection
     role: Role
-
-
-@final
-@record
-class Matching:
-    of: Selection
-    glob: Glob
 
 
 @final
@@ -158,7 +150,6 @@ type Selection = (
     | Exactly
     | OfLanguage
     | OfRole
-    | Matching
     | Imports
     | ImportedBy
     | Defines
@@ -426,14 +417,12 @@ def _leaf(selection: Under | Exactly | One) -> FrozenOrderedSet[Node]:
             return FrozenOrderedSet((selection.symbol,))
 
 
-def _kept(selection: OfLanguage | OfRole | Matching, *, file: File) -> bool:
+def _kept(selection: OfLanguage | OfRole, *, file: File) -> bool:
     match selection:
         case OfLanguage(language=language):
             return file.language is language
-        case OfRole(role=role):
-            return file.role is role
         case _:
-            return matches(selection.glob, parts=file.path.parts)
+            return file.role is selection.role
 
 
 def _file_links(
@@ -586,7 +575,7 @@ def _select(
     match selection:
         case Under() | Exactly() | One():
             return _leaf(selection)
-        case OfLanguage() | OfRole() | Matching():
+        case OfLanguage() | OfRole():
             return FrozenOrderedSet(
                 file
                 for file in files_of(

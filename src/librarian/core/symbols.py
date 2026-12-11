@@ -460,6 +460,33 @@ def declarations(symbols: Sequence[Symbol]) -> FrozenList[Declaration]:
     )
 
 
+def _holds_line(declaration: Declaration, *, line: int) -> bool:
+    return declaration.span.start.line <= line <= declaration.span.end.line
+
+
+def owner_of(symbols: Sequence[Symbol], *, line: int) -> Symbol | None:
+    match min(
+        (
+            found
+            for found in declarations(symbols)
+            if _holds_line(found, line=line)
+        ),
+        key=_size,
+        default=None,
+    ):
+        case None:
+            return next(
+                (
+                    symbol
+                    for symbol in symbols
+                    if isinstance(symbol, TopLevel | File)
+                ),
+                None,
+            )
+        case declaration:
+            return declaration
+
+
 def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
     spec = spec_for(str(path))
     if spec is None:

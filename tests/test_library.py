@@ -4,6 +4,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core import symbols
 from librarian.core.digests import Digest
 from librarian.core.holds import Aspect, CheckRun, Read
 from librarian.core.keys import (
@@ -28,10 +29,17 @@ from librarian.core.selection import (
     Union,
     import_graph,
 )
-from librarian.core.tree import InvalidPath, Role, file_tree, parse_paths
+from librarian.core.symbols import extract
+from librarian.core.tree import (
+    InvalidPath,
+    Role,
+    Untracked,
+    file_tree,
+    parse_paths,
+)
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
-from tests.support import regular, repo_path, tracked_file
+from tests.support import entry, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
@@ -229,3 +237,54 @@ def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
     )
     _ = replace(keys, librarian=replace(application, stored=grown)).refreshed()
     assert application.log.calls == FrozenList((*OPENING, *OPENING))
+
+
+SOURCE: Final = b"import b\n\n\ndef f():\n    return b\n"
+
+
+def _defined() -> Keys:
+    session = _session()
+    found = FrozenList(extract(repo_path("a.py"), source=SOURCE).values())
+    graph = replace(
+        session.graph,
+        defines=FrozenOrderedDict((
+            (repo_path("a.py"), FrozenOrderedSet(found)),
+        )),
+    )
+    return _opened(FakeApplication(session=replace(session, graph=graph)))
+
+
+def test_the_symbols_in_a_file_include_its_module_body() -> None:
+    keys = _defined()
+    assert FrozenList(
+        str(found.id)
+        for found in keys.symbols_in(tracked_file(keys.tree, "a.py"))
+    ) == FrozenList(("a.py::f", "a.py::<toplevel>"))
+
+
+def test_a_file_without_symbols_is_one_whole_file_subject() -> None:
+    keys = _defined()
+    assert keys.symbols_in(tracked_file(keys.tree, "b.py")) == FrozenList((
+        symbols.File(path=repo_path("b.py"), content=Digest("2b")),
+    ))
+
+
+def test_the_owner_of_a_line_is_the_innermost_subject_holding_it() -> None:
+    keys = _defined()
+    file = tracked_file(keys.tree, "a.py")
+    subjects = FrozenOrderedDict(
+        (found.id, found) for found in keys.symbols_in(file)
+    )
+    assert keys.owner(file, line=5) == entry(subjects, symbol("a.py::f"))
+    assert keys.owner(file, line=1) == entry(
+        subjects, symbol("a.py::<toplevel>")
+    )
+
+
+def test_a_file_the_session_has_no_content_for_has_no_owner() -> None:
+    keys = _defined()
+    file = tracked_file(keys.tree, "b.py")
+    gone = replace(
+        keys, session=replace(keys.session, digests=FrozenOrderedDict())
+    )
+    assert gone.owner(file, line=1) == Untracked(path=file.path)

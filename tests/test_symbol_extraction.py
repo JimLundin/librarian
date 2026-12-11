@@ -19,6 +19,7 @@ from librarian.core.symbols import (
     extract,
     import_lines,
     innermost,
+    owner_of,
     parse_symbol_id,
     scope_of,
 )
@@ -173,6 +174,50 @@ def test_a_declaration_contains_both_ends() -> None:
     assert innermost((found,), position=Position(line=5, column=1)) == found
     assert innermost((found,), position=Position(line=2, column=3)) is None
     assert innermost((found,), position=Position(line=5, column=2)) is None
+
+
+OWNED: Final = """\
+import os
+
+
+class A:
+    \"\"\"doc\"\"\"
+
+    def m(self):
+        return os.sep
+
+
+print(A)
+"""
+
+
+@pytest.mark.parametrize(
+    ("line", "owner"),
+    FrozenList((
+        (8, "a.py::A.m"),
+        (7, "a.py::A.m"),
+        (5, "a.py::A"),
+        (1, "a.py::<toplevel>"),
+        (11, "a.py::<toplevel>"),
+    )),
+)
+def test_a_line_belongs_to_the_innermost_subject_holding_it(
+    line: int, owner: str
+) -> None:
+    found = FrozenList(extract(PY_PATH, source=OWNED.encode()).values())
+    held = owner_of(found, line=line)
+    assert held is not None
+    assert held.id == symbol(owner)
+
+
+def test_a_line_of_a_file_without_a_language_belongs_to_the_whole_file() -> (
+    None
+):
+    path = repo_path("notes.yaml")
+    found = FrozenList(extract(path, source=b"a: 1\n").values())
+    held = owner_of(found, line=1)
+    assert held is not None
+    assert held.id == symbol("notes.yaml::*")
 
 
 def test_import_lines_cover_each_import_line() -> None:

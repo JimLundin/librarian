@@ -7,18 +7,18 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import globs
+from librarian.core import edges, holds, keys, selection, symbols
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import reads_for_test
 from librarian.core.resync import Since, resync_paths
-from librarian.core.tree import FileTree, InvalidPath
+from librarian.core.tree import FileTree, InvalidPath, Untracked
 from librarian.shell.application import Librarian
-lazy from librarian.core.holds import CheckRun, Read
 lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Synced
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath
 
@@ -40,7 +40,16 @@ class Application(Protocol):
     ) -> KeySession | InvalidPath | DuplicatePackage: ...
 
 
-parse_glob: Final = globs.parse_glob
+Read: Final = holds.Read
+Aspect: Final = holds.Aspect
+One: Final = selection.One
+Uses: Final = selection.Uses
+EdgeKind: Final = edges.EdgeKind
+CheckRun: Final = holds.CheckRun
+Scope: Final = keys.Scope
+Part: Final = keys.Part
+
+TYPED: Final = FrozenOrderedSet(EdgeKind)
 
 
 class Opener(Protocol):
@@ -97,7 +106,23 @@ class Keys:
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def test_key(self, run: CheckRun, *, test: File) -> Key:
+    def symbols_in(self, file: File) -> FrozenList[Symbol]:
+        found = self.session.graph.defines.get(file.path)
+        if found is not None:
+            return FrozenList(found)
+        content = self.session.content(file.path)
+        if content is None:
+            return FrozenList()
+        return FrozenList((symbols.File(path=file.path, content=content),))
+
+    def owner(self, file: File, *, line: int) -> Symbol | Untracked:
+        match symbols.owner_of(self.symbols_in(file), line=line):
+            case None:
+                return Untracked(path=file.path)
+            case found:
+                return found
+
+    def test_key(self, run: holds.CheckRun, *, test: File) -> Key:
         recording = self.librarian.graph.recording(test.path)
         return self.key(
             run,
@@ -106,7 +131,7 @@ class Keys:
             ),
         )
 
-    def key(self, run: CheckRun, *, reads: Sequence[Read]) -> Key:
+    def key(self, run: holds.CheckRun, *, reads: Sequence[holds.Read]) -> Key:
         claim = Claim(
             holder=run,
             writes=FrozenList(),
