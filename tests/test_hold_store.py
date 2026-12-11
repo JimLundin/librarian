@@ -15,6 +15,7 @@ from standards_runtime.collections import (
 from librarian.core.claims import (
     ClaimResult,
     Edit,
+    Module,
     Terms,
     dropped,
     plan_claim,
@@ -38,6 +39,7 @@ VAT: Final = symbol("billing.py::Invoice.vat")
 INVOICE: Final = symbol("billing.py::Invoice")
 A: Final = AgentName("a")
 BILLING_PY: Final = repo_path("billing.py")
+STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"4ea08b0e166c402e","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":""}'
 
 
 def _session() -> KeySession:
@@ -149,6 +151,17 @@ def test_release_drops_the_named_symbols_then_the_rest(
     ] == [[Aspect.BODY], []]
     assert store.release(A, revise=dropped) == len((VAT, INVOICE))
     assert not store.holds_for(A)
+
+
+def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
+    module = symbol("billing.py::")
+    assert _claim(store, "a", Aspect.BODY, TOTAL, reads=(module,)).ok
+    db = connect(store.path)
+    stored = db.execute("SELECT terms FROM holds").fetchall()
+    db.close()
+    (held,) = store.active()
+    assert stored == [(STORED_TERMS,)]
+    assert held.terms.reads == (Module(path=BILLING_PY),)
 
 
 def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:

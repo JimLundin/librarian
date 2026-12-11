@@ -4,7 +4,7 @@ from shlex import join, split
 from sys import executable
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
-lazy from pathlib import Path
+from pathlib import Path
 
 import pytest
 from standards_runtime.collections import (
@@ -40,6 +40,15 @@ from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
+STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
+META_SOURCE: Final = b"""\
+type Ids = list[int]
+
+
+class Invoice:
+    def total(self, items: Ids) -> int:
+        return sum(str(item) for item in items)
+"""
 
 
 @final
@@ -185,6 +194,18 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     assert files.stamp() == f"{found.st_mtime_ns}:{found.st_size}"
     assert files.meta() == meta
     assert files.built() == meta
+
+
+def test_meta_is_written_in_its_stored_format(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    files.path.parent.mkdir()
+    meta = files.write_meta(
+        "abc",
+        commands=("index",),
+        sources=FrozenOrderedDict({"billing.py": META_SOURCE}),
+    )
+    assert files.meta_path.read_bytes() == STORED_META.read_bytes()
+    assert files.meta() == meta
 
 
 def test_meta_that_does_not_decode_counts_as_no_index(tmp_path: Path) -> None:
