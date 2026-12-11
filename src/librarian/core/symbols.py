@@ -496,18 +496,22 @@ def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
     )
 
 
+def _run_of(segment: Sequence[Node]) -> Run:
+    *lead, node = segment
+    return Run(lead=FrozenList(lead), node=node)
+
+
 def _runs(
     children: Sequence[Node], *, spec: LanguageSpec
 ) -> tuple[FrozenList[Run], FrozenList[Node]]:
     ends = FrozenList(
-        index
+        index + 1
         for index, child in enumerate(children)
         if child.type not in spec.leading_types
     )
     return FrozenList(
-        Run(lead=FrozenList(children[before + 1 : end]), node=children[end])
-        for before, end in pairwise((-1, *ends))
-    ), FrozenList(children[next(reversed(ends), -1) + 1 :])
+        _run_of(children[start:end]) for start, end in pairwise((0, *ends))
+    ), FrozenList(children[next(reversed(ends), 0) :])
 
 
 def _scope(

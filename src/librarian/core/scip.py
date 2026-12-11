@@ -289,8 +289,8 @@ def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
             return Ok(value=(Field(number=number, value=buf[begin:end]), end))
         case Wire.VARINT | Wire.LENGTH, Err() as failed:
             return failed
-        case wire, _ if wire in FIXED_WIDTHS:
-            end = start + FIXED_WIDTHS[wire]
+        case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
+            end = start + width
             return Ok(value=(Field(number=number, value=buf[start:end]), end))
         case wire, _:
             return Err(error=UnsupportedWireError(wire=wire))
@@ -313,6 +313,11 @@ def _after[T](
             return None
 
 
+def _item[T](read: tuple[T, int]) -> Decoded[T]:
+    item, _ = read
+    return Ok(value=item)
+
+
 def _repeated[T](
     reader: Callable[[int], Read[T]], *, size: int
 ) -> Decoded[FrozenList[T]]:
@@ -322,7 +327,7 @@ def _repeated[T](
         initial=reader(0) if size else None,
     )
     return collected(
-        _then(read, step=lambda pair: Ok(value=pair[0]))
+        _then(read, step=_item)
         for read in takewhile(lambda read: read is not None, reads)
         if read is not None
     )
