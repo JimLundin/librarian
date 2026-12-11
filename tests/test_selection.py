@@ -1,10 +1,10 @@
-from itertools import islice
 from typing import Final
 lazy from collections.abc import Sequence
 
 from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedSet
 
+from librarian.core.globs import Glob
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -13,15 +13,11 @@ from librarian.core.selection import (
     ImportedBy,
     ImportGraph,
     Imports,
+    Matching,
     Minus,
-    Named,
     OfLanguage,
     OfRole,
-    Prefix,
-    Prefixed,
     Selection,
-    Suffix,
-    Suffixed,
     Under,
     Union,
     files_of,
@@ -35,10 +31,9 @@ from librarian.core.tree import (
     FileTree,
     Language,
     Role,
-    Segment,
     file_tree,
 )
-from tests.support import repo_path, tracked_directory, tracked_file
+from tests.support import glob, repo_path, tracked_directory, tracked_file
 
 TRACKED: Final = FrozenList((
     "README.md",
@@ -258,29 +253,39 @@ def _named_files(selection: Selection) -> FrozenList[str]:
     )
 
 
-def test_named_keeps_files_with_exactly_that_name() -> None:
+def _matching(text: str) -> Matching:
+    return Matching(of=Under(directory=NAME_TREE.root), glob=glob(text))
+
+
+def test_matching_keeps_files_whose_whole_path_matches() -> None:
+    assert _named_files(_matching("**/conftest.py")) == FrozenList((
+        "conftest.py",
+        "pkg/conftest.py",
+    ))
+    assert _named_files(_matching("**/*.svg")) == FrozenList((
+        "icons/logo.svg",
+    ))
+    assert _named_files(_matching("**/LICENSE*")) == FrozenList((
+        "LICENSE",
+        "LICENSE.md",
+    ))
+
+
+def test_a_root_only_glob_selects_only_the_root_file() -> None:
+    assert _named_files(_matching("conftest.py")) == FrozenList((
+        "conftest.py",
+    ))
+
+
+def test_a_root_only_glob_selects_nothing_when_the_file_is_missing() -> None:
+    assert _named_files(_matching("pyproject.toml")) == FrozenList()
+
+
+def test_matching_stays_inside_its_selection() -> None:
     assert _named_files(
-        Named(of=Under(directory=NAME_TREE.root), name=Segment("conftest.py"))
-    ) == FrozenList(("conftest.py", "pkg/conftest.py"))
-
-
-def test_suffixed_keeps_files_whose_name_ends_in_the_suffix() -> None:
-    assert _named_files(
-        Suffixed(of=Under(directory=NAME_TREE.root), suffix=Suffix(".svg"))
-    ) == FrozenList(("icons/logo.svg",))
-
-
-def test_prefixed_keeps_files_whose_name_starts_with_the_prefix() -> None:
-    assert _named_files(
-        Prefixed(of=Under(directory=NAME_TREE.root), prefix=Prefix("LICENSE"))
-    ) == FrozenList(("LICENSE", "LICENSE.md"))
-
-
-def test_name_filters_stay_inside_their_selection() -> None:
-    assert _named_files(
-        Named(
+        Matching(
             of=Under(directory=tracked_directory(NAME_TREE, "pkg")),
-            name=Segment("conftest.py"),
+            glob=glob("**/conftest.py"),
         )
     ) == FrozenList(("pkg/conftest.py",))
 
@@ -293,15 +298,10 @@ def _nodes(tree: FileTree) -> tuple[Sequence[Directory], Sequence[File]]:
     )
 
 
-SUFFIXES: Final = FrozenList((Suffix(".py"), Suffix(".rs"), Suffix(".md")))
-PREFIXES: Final = FrozenList((Prefix("test_"), Prefix("README"), Prefix("a")))
-
-
-def _names() -> FrozenList[Segment]:
-    _, files = _nodes(TREE)
-    return FrozenList(
-        name for file in files for name in islice(reversed(file.path.parts), 1)
-    )
+GLOBS: Final = FrozenList(
+    glob(text)
+    for text in ("**/*.py", "**/*.rs", "*.md", "src/**", "tests/test_*.py")
+)
 
 
 def _leaves() -> strategies.SearchStrategy[Selection]:
@@ -323,13 +323,7 @@ def _branches(
         ),
         strategies.builds(OfRole, of=parts, role=strategies.sampled_from(Role)),
         strategies.builds(
-            Named, of=parts, name=strategies.sampled_from(_names())
-        ),
-        strategies.builds(
-            Suffixed, of=parts, suffix=strategies.sampled_from(SUFFIXES)
-        ),
-        strategies.builds(
-            Prefixed, of=parts, prefix=strategies.sampled_from(PREFIXES)
+            Matching, of=parts, glob=strategies.sampled_from(GLOBS)
         ),
         strategies.builds(Imports, of=parts, within=parts),
         strategies.builds(ImportedBy, of=parts, within=parts),
@@ -354,12 +348,12 @@ def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
     assert _selected(Minus(base=selection, without=selection)) == FrozenList()
 
 
-@given(SELECTIONS, strategies.sampled_from(_names()))
-def test_named_is_a_subset_of_what_it_filters(
-    selection: Selection, name: Segment
+@given(SELECTIONS, strategies.sampled_from(GLOBS))
+def test_matching_is_a_subset_of_what_it_filters(
+    selection: Selection, found: Glob
 ) -> None:
     assert FrozenOrderedSet(
-        _selected(Named(of=selection, name=name))
+        _selected(Matching(of=selection, glob=found))
     ) <= FrozenOrderedSet(_selected(selection))
 
 
