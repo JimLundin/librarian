@@ -53,12 +53,14 @@ SOURCES: Final = FrozenOrderedDict[str, str]((
     ("test_double.py", DOUBLE),
     ("test_triple.py", TRIPLE),
     ("test_static.py", STATIC),
+    ("tests/data/test_static.py", STATIC),
 ))
 CALLS: Final = FrozenList((
     ("test_double.py::test_double", "calc.py::double"),
     ("test_double.py::never_run", "calc.py::triple"),
     ("test_triple.py::test_triple", "calc.py::triple"),
     ("test_static.py::test_static", "calc.py::triple"),
+    ("tests/data/test_static.py::test_static", "calc.py::triple"),
 ))
 
 
@@ -152,3 +154,7 @@ def test_a_hold_on_a_symbol_no_test_runs_names_no_recorded_test() -> None:
         _recorded("test_double.py"),
         _recorded("test_triple.py"),
     )
+
+
+def test_a_hold_names_no_test_under_test_data() -> None:
+    assert "tests/data/test_static.py" not in _named(symbol("calc.py::triple"))
