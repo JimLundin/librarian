@@ -4,7 +4,11 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path, PurePath
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.affects import RecordedTest
 from librarian.core.check import Decision
@@ -52,16 +56,31 @@ lazy from librarian.core.writes import WriteRequest
 ALLOWED: Final = Decision(
     allowed=True, changes=FrozenList(), conflicts=FrozenList(), message=""
 )
-NO_IMPACT: Final = Impact(FrozenOrderedDict(), FrozenList())
+NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
 EMPTY_MAP: Final = CodeMap(
-    None, FrozenList(), FrozenList(), FrozenList(), NO_IMPACT
+    base=None,
+    symbols=FrozenList(),
+    edges=FrozenList(),
+    changes=FrozenList(),
+    impact=NO_IMPACT,
 )
-GRANTED: Final = ClaimResult(FrozenList(), FrozenList(), None)
-NO_PLAN: Final = IndexPlan(FrozenList(), FrozenList(), FrozenList(), None)
-REFRESHED: Final = Refresh(SyncReport(0, 0, 0), reindexed=False)
+GRANTED: Final = ClaimResult(
+    granted=FrozenList(), conflicts=FrozenList(), error=None
+)
+NO_PLAN: Final = IndexPlan(
+    setup=FrozenList(),
+    commands=FrozenList(),
+    missing=FrozenList(),
+    environment=None,
+)
+REFRESHED: Final = Refresh(
+    files=SyncReport(files=0, parsed=0, removed=0), reindexed=False
+)
 HEAD: Final = "HEAD"
 INDEX_STAMP: Final = "recorded"
-UNTRACKED: Final = InvalidPath("..", InvalidSegment("..", Fault.PARENT))
+UNTRACKED: Final = InvalidPath(
+    text="..", segment=InvalidSegment(text="..", fault=Fault.PARENT)
+)
 
 
 @final
@@ -297,7 +316,7 @@ class FakeWorktree:
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(
-            (path, FileStat(_stamp(data), len(data)))
+            (path, FileStat(mtime_ns=_stamp(data), size=len(data)))
             for path, data in self.contents(paths).items()
         )
 
@@ -360,19 +379,25 @@ class FakeHolds:
         match planned.grant:
             case None:
                 return ClaimResult(
-                    FrozenList(), planned.conflicts, planned.error
+                    granted=FrozenList(),
+                    conflicts=planned.conflicts,
+                    error=planned.error,
                 )
             case grant:
                 held = Held(
-                    HoldId(len(self._holds) + 1),
-                    agent,
-                    grant.terms,
-                    grant.fingerprint,
-                    base,
-                    DEFAULT_TTL,
+                    id=HoldId(len(self._holds) + 1),
+                    agent=agent,
+                    terms=grant.terms,
+                    fingerprint=grant.fingerprint,
+                    base=base,
+                    expires_at=DEFAULT_TTL,
                 )
                 self._holds = FrozenList((*self._holds, held))
-                return ClaimResult(FrozenList((held,)), FrozenList(), None)
+                return ClaimResult(
+                    granted=FrozenList((held,)),
+                    conflicts=FrozenList(),
+                    error=None,
+                )
 
     def renew(self, agent: AgentName) -> int:
         return len(self.holds_for(agent))
@@ -409,10 +434,10 @@ class FakeHolds:
             *self._notices,
             *(
                 Notice(
-                    len(self._notices) + number,
-                    message.hold,
-                    message.agent,
-                    message.text,
+                    id=len(self._notices) + number,
+                    hold=message.hold,
+                    agent=message.agent,
+                    message=message.text,
                 )
                 for number, message in enumerate(found.messages, 1)
             ),
@@ -469,7 +494,7 @@ class FakeGraph:
             for path, file in {**self._files, **fresh}.items()
             if path in present
         )
-        return SyncReport(len(present), len(fresh), 0)
+        return SyncReport(files=len(present), parsed=len(fresh), removed=0)
 
     def symbols(self) -> FrozenList[Symbol]:
         return FrozenList(
@@ -497,9 +522,9 @@ class FakeGraph:
 
     def file_imports(self) -> FrozenList[FileImport]:
         return FrozenList(
-            FileImport(imported.path, imported.target)
+            FileImport(path=imported.path, target=imported.target)
             for file in self._files.values()
-            for imported in imported_paths(file.path, file.data)
+            for imported in imported_paths(file.path, source=file.data)
         )
 
     def edges_to(
@@ -526,12 +551,12 @@ class FakeGraph:
         reached = FrozenOrderedDict(
             (each, self.edges_to(each)) for each in walk.frontier
         )
-        return self._walked(step(walk, reached, depth), depth)
+        return self._walked(step(walk, uses=reached, depth=depth), depth)
 
     def impact(
         self, symbol_ids: Sequence[SymbolId], depth: int | None = None
     ) -> FrozenOrderedDict[SymbolId, int]:
-        return self._walked(start_walk(symbol_ids, depth), depth).reached
+        return self._walked(start_walk(symbol_ids, depth=depth), depth).reached
 
     def record(self, _run: str, recordings: Sequence[Recording], /) -> None:
         self._recordings = FrozenOrderedDict({
@@ -548,9 +573,9 @@ class FakeGraph:
         wanted = FrozenOrderedSet(symbol_ids)
         return FrozenList(
             RecordedTest(
-                each.test,
-                each.content,
-                FrozenList(ran for ran in each.symbols if ran in wanted),
+                test=each.test,
+                content=each.content,
+                ran=FrozenList(ran for ran in each.symbols if ran in wanted),
             )
             for each in self._recordings.values()
         )

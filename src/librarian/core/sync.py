@@ -1,8 +1,8 @@
-from dataclasses import dataclass
 from typing import final
 lazy from collections.abc import Mapping, Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from standards_runtime.records import record
 
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
 from librarian.core.imports import ImportedPath, imported_paths
@@ -14,14 +14,14 @@ lazy from librarian.core.tree import RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FileStat:
     mtime_ns: int
     size: int
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class StoredFile:
     path: str
     hash: str
@@ -30,11 +30,11 @@ class StoredFile:
 
     @property
     def stat(self) -> FileStat:
-        return FileStat(self.mtime_ns, self.size)
+        return FileStat(mtime_ns=self.mtime_ns, size=self.size)
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ReadFile:
     path: str
     hash: str
@@ -43,7 +43,7 @@ class ReadFile:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class NameRow:
     src: SymbolId
     name: str
@@ -51,7 +51,7 @@ class NameRow:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ParsedFile:
     symbols: FrozenList[Symbol]
     names: FrozenList[NameRow]
@@ -61,7 +61,7 @@ class ParsedFile:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class SyncReport:
     files: int
     parsed: int
@@ -69,7 +69,7 @@ class SyncReport:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Refresh:
     files: SyncReport
     reindexed: bool
@@ -80,23 +80,23 @@ def graphed(paths: Sequence[str]) -> FrozenList[str]:
 
 
 def read_files(
-    stale: Mapping[str, FileStat], contents: Mapping[str, bytes]
+    stale: Mapping[str, FileStat], *, contents: Mapping[str, bytes]
 ) -> FrozenList[ReadFile]:
     return FrozenList(
-        ReadFile(path, content_hash(data), stat, data)
+        ReadFile(path=path, hash=content_hash(data), stat=stat, data=data)
         for path, stat in stale.items()
         if (data := contents.get(path)) is not None
     )
 
 
 def removed(
-    stored: Mapping[str, StoredFile], present: Mapping[str, FileStat]
+    stored: Mapping[str, StoredFile], *, present: Mapping[str, FileStat]
 ) -> FrozenList[str]:
     return FrozenList(path for path in stored if path not in present)
 
 
 def to_read(
-    stored: Mapping[str, StoredFile], present: Mapping[str, FileStat]
+    stored: Mapping[str, StoredFile], *, present: Mapping[str, FileStat]
 ) -> FrozenOrderedDict[str, FileStat]:
     return FrozenOrderedDict(
         (path, stat)
@@ -106,7 +106,7 @@ def to_read(
 
 
 def changed(
-    stored: Mapping[str, StoredFile], read: Sequence[ReadFile]
+    stored: Mapping[str, StoredFile], *, read: Sequence[ReadFile]
 ) -> FrozenList[ReadFile]:
     return FrozenList(
         file
@@ -116,7 +116,7 @@ def changed(
 
 
 def touched(
-    stored: Mapping[str, StoredFile], read: Sequence[ReadFile]
+    stored: Mapping[str, StoredFile], *, read: Sequence[ReadFile]
 ) -> FrozenList[ReadFile]:
     return FrozenList(
         file
@@ -126,16 +126,16 @@ def touched(
     )
 
 
-def parsed(path: RepoPath, data: bytes) -> ParsedFile:
+def parsed(path: RepoPath, *, data: bytes) -> ParsedFile:
     sites = fixture_sites(path, data)
     return ParsedFile(
-        FrozenList(extract(path, data).values()),
-        FrozenList(
-            NameRow(src, name, path)
+        symbols=FrozenList(extract(path, data).values()),
+        names=FrozenList(
+            NameRow(src=src, name=name, path=path)
             for src, names in references(path, data).items()
             for name in names
         ),
-        imported_paths(str(path), data),
-        sites.fixtures,
-        sites.requests,
+        imports=imported_paths(str(path), source=data),
+        fixtures=sites.fixtures,
+        requests=sites.requests,
     )

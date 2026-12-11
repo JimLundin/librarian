@@ -55,17 +55,17 @@ TRACKED: Final = FrozenList((
     "tests/test_other.py",
 ))
 IMPORTS: Final = FrozenList((
-    FileImport("src/a.py", "src/b.py"),
-    FileImport("src/b.py", "src/c.py"),
-    FileImport("src/c.py", "lib/d.py"),
-    FileImport("lib/d.py", "src/e.py"),
-    FileImport("tests/test_a.py", "src/a.py"),
-    FileImport("tests/helpers.py", "src/b.py"),
-    FileImport("tests/test_helpers.py", "tests/helpers.py"),
-    FileImport("tests/test_other.py", "lib/d.py"),
+    FileImport(path="src/a.py", target="src/b.py"),
+    FileImport(path="src/b.py", target="src/c.py"),
+    FileImport(path="src/c.py", target="lib/d.py"),
+    FileImport(path="lib/d.py", target="src/e.py"),
+    FileImport(path="tests/test_a.py", target="src/a.py"),
+    FileImport(path="tests/helpers.py", target="src/b.py"),
+    FileImport(path="tests/test_helpers.py", target="tests/helpers.py"),
+    FileImport(path="tests/test_other.py", target="lib/d.py"),
 ))
 TREE: Final = file_tree(FrozenList(repo_path(text) for text in TRACKED))
-GRAPH: Final = import_graph(IMPORTS, TREE)
+GRAPH: Final = import_graph(IMPORTS, tree=TREE)
 ROOT_DIRECTORY: Final = TREE.root
 SOURCE: Final = tracked_directory(TREE, "src")
 
@@ -75,7 +75,7 @@ def _file(text: str) -> File:
 
 
 def _exactly(text: str) -> Exactly:
-    return Exactly(_file(text))
+    return Exactly(file=_file(text))
 
 
 def _files(*texts: str) -> FrozenList[File]:
@@ -86,12 +86,18 @@ def _selected(
     selection: Selection, tree: FileTree = TREE, graph: ImportGraph = GRAPH
 ) -> FrozenList[File]:
     return FrozenList(
-        files_of(select(selection, tree, Graph.of(graph, (), ())))
+        files_of(
+            select(
+                selection,
+                tree=tree,
+                graph=Graph.of(graph, symbols=(), edges=()),
+            )
+        )
     )
 
 
 def test_under_selects_every_file_below_the_directory() -> None:
-    assert _selected(Under(SOURCE)) == _files(
+    assert _selected(Under(directory=SOURCE)) == _files(
         "src/a.py", "src/b.py", "src/c.py", "src/e.py", "src/x.rs"
     )
 
@@ -102,43 +108,57 @@ def test_exactly_selects_the_one_file() -> None:
 
 def test_of_language_keeps_the_files_in_that_language() -> None:
     assert _selected(
-        OfLanguage(Under(ROOT_DIRECTORY), Language.RUST)
+        OfLanguage(of=Under(directory=ROOT_DIRECTORY), language=Language.RUST)
     ) == _files("src/x.rs")
 
 
 def test_of_role_keeps_the_files_in_that_role() -> None:
-    assert _selected(OfRole(Under(ROOT_DIRECTORY), Role.DOC)) == _files(
-        "README.md"
-    )
+    assert _selected(
+        OfRole(of=Under(directory=ROOT_DIRECTORY), role=Role.DOC)
+    ) == _files("README.md")
 
 
 def test_imports_takes_one_step() -> None:
     assert _selected(
-        Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY))
+        Imports(of=_exactly("src/a.py"), within=Under(directory=ROOT_DIRECTORY))
     ) == _files("src/b.py")
 
 
 def test_a_closure_of_imports_follows_imports_transitively() -> None:
     assert _selected(
-        Closure(Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY)))
+        Closure(
+            step=Imports(
+                of=_exactly("src/a.py"), within=Under(directory=ROOT_DIRECTORY)
+            )
+        )
     ) == _files("lib/d.py", "src/b.py", "src/c.py", "src/e.py")
 
 
 def test_a_closure_stays_inside_within() -> None:
     assert _selected(
-        Closure(Imports(_exactly("src/a.py"), Under(SOURCE)))
+        Closure(
+            step=Imports(
+                of=_exactly("src/a.py"), within=Under(directory=SOURCE)
+            )
+        )
     ) == _files("src/b.py", "src/c.py")
 
 
 def test_imported_by_takes_one_step() -> None:
     assert _selected(
-        ImportedBy(_exactly("src/b.py"), Under(ROOT_DIRECTORY))
+        ImportedBy(
+            of=_exactly("src/b.py"), within=Under(directory=ROOT_DIRECTORY)
+        )
     ) == _files("src/a.py", "tests/helpers.py")
 
 
 def test_a_closure_of_imported_by_follows_importers_transitively() -> None:
     assert _selected(
-        Closure(ImportedBy(_exactly("src/b.py"), Under(ROOT_DIRECTORY)))
+        Closure(
+            step=ImportedBy(
+                of=_exactly("src/b.py"), within=Under(directory=ROOT_DIRECTORY)
+            )
+        )
     ) == _files(
         "src/a.py",
         "tests/helpers.py",
@@ -150,48 +170,62 @@ def test_a_closure_of_imported_by_follows_importers_transitively() -> None:
 def test_tests_that_reach_a_file_are_its_test_importers() -> None:
     assert _selected(
         OfRole(
-            Closure(ImportedBy(_exactly("src/c.py"), Under(ROOT_DIRECTORY))),
-            Role.TEST,
+            of=Closure(
+                step=ImportedBy(
+                    of=_exactly("src/c.py"),
+                    within=Under(directory=ROOT_DIRECTORY),
+                )
+            ),
+            role=Role.TEST,
         )
     ) == _files("tests/helpers.py", "tests/test_a.py", "tests/test_helpers.py")
 
 
 def test_union_selects_the_files_of_every_part() -> None:
     assert _selected(
-        Union(FrozenList((_exactly("src/b.py"), _exactly("README.md"))))
+        Union(parts=FrozenList((_exactly("src/b.py"), _exactly("README.md"))))
     ) == _files("README.md", "src/b.py")
 
 
 def test_minus_drops_the_files_of_without() -> None:
     assert _selected(
-        Minus(Under(SOURCE), OfLanguage(Under(SOURCE), Language.PYTHON))
+        Minus(
+            base=Under(directory=SOURCE),
+            without=OfLanguage(
+                of=Under(directory=SOURCE), language=Language.PYTHON
+            ),
+        )
     ) == _files("src/x.rs")
 
 
 def test_an_import_cycle_ends_the_walk() -> None:
     graph = import_graph(
         (
-            FileImport("src/a.py", "src/b.py"),
-            FileImport("src/b.py", "src/a.py"),
+            FileImport(path="src/a.py", target="src/b.py"),
+            FileImport(path="src/b.py", target="src/a.py"),
         ),
-        TREE,
+        tree=TREE,
     )
     assert _selected(
-        Closure(Imports(_exactly("src/a.py"), Under(ROOT_DIRECTORY))),
+        Closure(
+            step=Imports(
+                of=_exactly("src/a.py"), within=Under(directory=ROOT_DIRECTORY)
+            )
+        ),
         graph=graph,
     ) == _files("src/a.py", "src/b.py")
 
 
 def test_the_graph_skips_imports_of_paths_that_do_not_parse() -> None:
-    kept = FileImport("src/a.py", "src/b.py")
+    kept = FileImport(path="src/a.py", target="src/b.py")
     assert import_graph(
         (
-            FileImport("src/a.py", "../outside.py"),
-            FileImport("src//b.py", "src/c.py"),
+            FileImport(path="src/a.py", target="../outside.py"),
+            FileImport(path="src//b.py", target="src/c.py"),
             kept,
         ),
-        TREE,
-    ) == import_graph((kept,), TREE)
+        tree=TREE,
+    ) == import_graph((kept,), tree=TREE)
 
 
 def test_a_file_outside_the_tree_is_not_selected() -> None:
@@ -219,32 +253,35 @@ NAME_TREE: Final = file_tree(
 def _named_files(selection: Selection) -> FrozenList[str]:
     return FrozenList(
         str(file.path)
-        for file in _selected(selection, NAME_TREE, import_graph((), NAME_TREE))
+        for file in _selected(
+            selection, NAME_TREE, import_graph((), tree=NAME_TREE)
+        )
     )
 
 
 def test_named_keeps_files_with_exactly_that_name() -> None:
     assert _named_files(
-        Named(Under(NAME_TREE.root), Segment("conftest.py"))
+        Named(of=Under(directory=NAME_TREE.root), name=Segment("conftest.py"))
     ) == FrozenList(("conftest.py", "pkg/conftest.py"))
 
 
 def test_suffixed_keeps_files_whose_name_ends_in_the_suffix() -> None:
     assert _named_files(
-        Suffixed(Under(NAME_TREE.root), Suffix(".svg"))
+        Suffixed(of=Under(directory=NAME_TREE.root), suffix=Suffix(".svg"))
     ) == FrozenList(("icons/logo.svg",))
 
 
 def test_prefixed_keeps_files_whose_name_starts_with_the_prefix() -> None:
     assert _named_files(
-        Prefixed(Under(NAME_TREE.root), Prefix("LICENSE"))
+        Prefixed(of=Under(directory=NAME_TREE.root), prefix=Prefix("LICENSE"))
     ) == FrozenList(("LICENSE", "LICENSE.md"))
 
 
 def test_name_filters_stay_inside_their_selection() -> None:
     assert _named_files(
         Named(
-            Under(tracked_directory(NAME_TREE, "pkg")), Segment("conftest.py")
+            of=Under(directory=tracked_directory(NAME_TREE, "pkg")),
+            name=Segment("conftest.py"),
         )
     ) == FrozenList(("pkg/conftest.py",))
 
@@ -271,8 +308,8 @@ def _names() -> FrozenList[Segment]:
 def _leaves() -> st.SearchStrategy[Selection]:
     directories, files = _nodes(TREE)
     return st.one_of(
-        st.builds(Under, st.sampled_from(directories)),
-        st.builds(Exactly, st.sampled_from(files)),
+        st.builds(Under, directory=st.sampled_from(directories)),
+        st.builds(Exactly, file=st.sampled_from(files)),
     )
 
 
@@ -280,17 +317,17 @@ def _branches(
     parts: st.SearchStrategy[Selection],
 ) -> st.SearchStrategy[Selection]:
     return st.one_of(
-        st.builds(OfLanguage, parts, st.sampled_from(Language)),
-        st.builds(OfRole, parts, st.sampled_from(Role)),
-        st.builds(Named, parts, st.sampled_from(_names())),
-        st.builds(Suffixed, parts, st.sampled_from(SUFFIXES)),
-        st.builds(Prefixed, parts, st.sampled_from(PREFIXES)),
-        st.builds(Imports, parts, parts),
-        st.builds(ImportedBy, parts, parts),
-        st.builds(Closure, st.builds(Imports, parts, parts)),
-        st.builds(Closure, st.builds(ImportedBy, parts, parts)),
-        st.builds(Union, st.lists(parts, max_size=3).map(FrozenList)),
-        st.builds(Minus, parts, parts),
+        st.builds(OfLanguage, of=parts, language=st.sampled_from(Language)),
+        st.builds(OfRole, of=parts, role=st.sampled_from(Role)),
+        st.builds(Named, of=parts, name=st.sampled_from(_names())),
+        st.builds(Suffixed, of=parts, suffix=st.sampled_from(SUFFIXES)),
+        st.builds(Prefixed, of=parts, prefix=st.sampled_from(PREFIXES)),
+        st.builds(Imports, of=parts, within=parts),
+        st.builds(ImportedBy, of=parts, within=parts),
+        st.builds(Closure, step=st.builds(Imports, of=parts, within=parts)),
+        st.builds(Closure, step=st.builds(ImportedBy, of=parts, within=parts)),
+        st.builds(Union, parts=st.lists(parts, max_size=3).map(FrozenList)),
+        st.builds(Minus, base=parts, without=parts),
     )
 
 
@@ -299,7 +336,7 @@ SELECTIONS: Final = st.recursive(_leaves(), _branches, max_leaves=6)
 
 @given(SELECTIONS)
 def test_a_selection_minus_itself_is_empty(selection: Selection) -> None:
-    assert _selected(Minus(selection, selection)) == FrozenList()
+    assert _selected(Minus(base=selection, without=selection)) == FrozenList()
 
 
 @given(SELECTIONS, st.sampled_from(_names()))
@@ -307,7 +344,7 @@ def test_named_is_a_subset_of_what_it_filters(
     selection: Selection, name: Segment
 ) -> None:
     assert FrozenOrderedSet(
-        _selected(Named(selection, name))
+        _selected(Named(of=selection, name=name))
     ) <= FrozenOrderedSet(_selected(selection))
 
 
@@ -315,23 +352,25 @@ def test_named_is_a_subset_of_what_it_filters(
 def test_union_does_not_depend_on_the_order_of_its_parts(
     first: Selection, second: Selection
 ) -> None:
-    assert _selected(Union(FrozenList((first, second)))) == _selected(
-        Union(FrozenList((second, first)))
+    assert _selected(Union(parts=FrozenList((first, second)))) == _selected(
+        Union(parts=FrozenList((second, first)))
     )
 
 
 IMPORTABLE: Final = FrozenList(text for text in TRACKED if text.endswith(".py"))
 RANDOM_IMPORTS: Final = st.lists(
     st.builds(
-        FileImport, st.sampled_from(IMPORTABLE), st.sampled_from(IMPORTABLE)
+        FileImport,
+        path=st.sampled_from(IMPORTABLE),
+        target=st.sampled_from(IMPORTABLE),
     )
-).map(lambda imports: import_graph(imports, TREE))
+).map(lambda imports: import_graph(imports, tree=TREE))
 type FileStep = Imports | ImportedBy
 STEPS: Final[Sequence[type[FileStep]]] = (Imports, ImportedBy)
 
 
 def _of_files(files: Sequence[File]) -> Selection:
-    return Union(FrozenList(Exactly(file) for file in files))
+    return Union(parts=FrozenList(Exactly(file=file) for file in files))
 
 
 def _repeated(
@@ -339,9 +378,12 @@ def _repeated(
 ) -> FrozenList[File]:
     grown = _selected(
         Union(
-            FrozenList((
+            parts=FrozenList((
                 _of_files(reached),
-                step(_of_files(reached), Under(ROOT_DIRECTORY)),
+                step(
+                    of=_of_files(reached),
+                    within=Under(directory=ROOT_DIRECTORY),
+                ),
             ))
         ),
         graph=graph,
@@ -359,8 +401,10 @@ def _repeated(
 def test_a_closure_repeats_its_step_to_a_fixed_point(
     graph: ImportGraph, seeds: Sequence[str], step: type[FileStep]
 ) -> None:
-    once = step(_of_files(_files(*seeds)), Under(ROOT_DIRECTORY))
-    assert _selected(Closure(once), graph=graph) == _repeated(
+    once = step(
+        of=_of_files(_files(*seeds)), within=Under(directory=ROOT_DIRECTORY)
+    )
+    assert _selected(Closure(step=once), graph=graph) == _repeated(
         _selected(once, graph=graph), step, graph
     )
 
@@ -384,7 +428,7 @@ PACKAGE_TREE: Final = file_tree(
 
 def _inits(text: str) -> FrozenList[str]:
     return FrozenList(
-        str(path) for path in package_inits(repo_path(text), PACKAGE_TREE)
+        str(path) for path in package_inits(repo_path(text), tree=PACKAGE_TREE)
     )
 
 
@@ -409,12 +453,13 @@ def test_only_python_modules_bring_package_inits() -> None:
 
 def test_an_import_links_the_imported_module_and_its_packages() -> None:
     graph = import_graph(
-        (FileImport("tests/t.py", "src/pkg/sub/mod.py"),), PACKAGE_TREE
+        (FileImport(path="tests/t.py", target="src/pkg/sub/mod.py"),),
+        tree=PACKAGE_TREE,
     )
     assert _selected(
         Imports(
-            Exactly(tracked_file(PACKAGE_TREE, "tests/t.py")),
-            Under(PACKAGE_TREE.root),
+            of=Exactly(file=tracked_file(PACKAGE_TREE, "tests/t.py")),
+            within=Under(directory=PACKAGE_TREE.root),
         ),
         tree=PACKAGE_TREE,
         graph=graph,
@@ -430,8 +475,12 @@ def test_an_import_links_the_imported_module_and_its_packages() -> None:
 
 def test_a_package_init_does_not_import_itself() -> None:
     graph = import_graph(
-        (FileImport("src/pkg/sub/__init__.py", "src/pkg/sub/mod.py"),),
-        PACKAGE_TREE,
+        (
+            FileImport(
+                path="src/pkg/sub/__init__.py", target="src/pkg/sub/mod.py"
+            ),
+        ),
+        tree=PACKAGE_TREE,
     )
     assert FrozenList(
         str(path)
@@ -459,11 +508,11 @@ def _own_packages(text: str) -> FrozenList[str]:
         str(file.path)
         for file in _selected(
             Imports(
-                Exactly(tracked_file(OWN_PACKAGE_TREE, text)),
-                Under(OWN_PACKAGE_TREE.root),
+                of=Exactly(file=tracked_file(OWN_PACKAGE_TREE, text)),
+                within=Under(directory=OWN_PACKAGE_TREE.root),
             ),
             tree=OWN_PACKAGE_TREE,
-            graph=import_graph((), OWN_PACKAGE_TREE),
+            graph=import_graph((), tree=OWN_PACKAGE_TREE),
         )
     )
 
@@ -509,7 +558,7 @@ def _linked(graph: ImportGraph, text: str) -> FrozenList[str]:
 
 
 def test_a_test_imports_the_conftests_above_it() -> None:
-    graph = import_graph((), CONFTEST_TREE)
+    graph = import_graph((), tree=CONFTEST_TREE)
     assert _linked(graph, "tests/a/test_x.py") == FrozenList((
         "tests/conftest.py",
         "tests/a/conftest.py",
@@ -517,7 +566,7 @@ def test_a_test_imports_the_conftests_above_it() -> None:
 
 
 def test_a_conftest_imports_the_conftests_above_but_not_itself() -> None:
-    graph = import_graph((), CONFTEST_TREE)
+    graph = import_graph((), tree=CONFTEST_TREE)
     assert _linked(graph, "tests/a/conftest.py") == FrozenList((
         "tests/conftest.py",
     ))
@@ -525,23 +574,24 @@ def test_a_conftest_imports_the_conftests_above_but_not_itself() -> None:
 
 
 def test_a_source_file_imports_no_conftest() -> None:
-    graph = import_graph((), CONFTEST_TREE)
+    graph = import_graph((), tree=CONFTEST_TREE)
     assert _linked(graph, "src/m.py") == FrozenList()
 
 
 def test_a_test_reaches_what_its_conftest_imports() -> None:
     graph = import_graph(
-        (FileImport("tests/conftest.py", "src/m.py"),), CONFTEST_TREE
+        (FileImport(path="tests/conftest.py", target="src/m.py"),),
+        tree=CONFTEST_TREE,
     )
     assert tracked_file(CONFTEST_TREE, "tests/a/test_x.py") in _selected(
         OfRole(
-            Closure(
-                ImportedBy(
-                    Exactly(tracked_file(CONFTEST_TREE, "src/m.py")),
-                    within=Under(CONFTEST_TREE.root),
+            of=Closure(
+                step=ImportedBy(
+                    of=Exactly(file=tracked_file(CONFTEST_TREE, "src/m.py")),
+                    within=Under(directory=CONFTEST_TREE.root),
                 )
             ),
-            Role.TEST,
+            role=Role.TEST,
         ),
         CONFTEST_TREE,
         graph,

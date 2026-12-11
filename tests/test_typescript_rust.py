@@ -87,7 +87,9 @@ def kinds(
 ) -> FrozenOrderedDict[SymbolId, ChangeKind]:
     return FrozenOrderedDict(
         (c.symbol_id, c.kind)
-        for c in proposed(repo_path(path), old.encode(), new.encode()).changes
+        for c in proposed(
+            repo_path(path), old=old.encode(), new=new.encode()
+        ).changes
     )
 
 

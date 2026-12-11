@@ -1,11 +1,15 @@
-from dataclasses import dataclass
 from functools import reduce
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 from tree_sitter import Node
 lazy from standards_runtime.collections import OrderedSet
 
@@ -35,7 +39,7 @@ SOURCE_ROOT: Final = "src"
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ImportedPath:
     path: str
     target: str
@@ -46,7 +50,7 @@ def _join(left: str, right: str) -> str:
     return f"{left}/{right}"
 
 
-def _modules(parts: Sequence[str], forms: Sequence[str]) -> FrozenList[str]:
+def _modules(parts: Sequence[str], *, forms: Sequence[str]) -> FrozenList[str]:
     return FrozenList(
         form.format(prefix)
         for prefix in accumulate(parts, _join)
@@ -54,11 +58,11 @@ def _modules(parts: Sequence[str], forms: Sequence[str]) -> FrozenList[str]:
     )
 
 
-def _under(base: PurePosixPath, targets: Sequence[str]) -> FrozenList[str]:
+def _under(base: PurePosixPath, *, targets: Sequence[str]) -> FrozenList[str]:
     return FrozenList(str(base / target) for target in targets)
 
 
-def _climb(path: str, levels: int) -> PurePosixPath:
+def _climb(path: str, *, levels: int) -> PurePosixPath:
     parents = PurePosixPath(path).parents
     return next(islice(parents, levels, None), PurePosixPath())
 
@@ -88,62 +92,67 @@ def _dotted(node: Node) -> FrozenList[str]:
             return FrozenList()
 
 
-def _relative(path: str, node: Node) -> tuple[PurePosixPath, FrozenList[str]]:
+def _relative(
+    path: str, *, node: Node
+) -> tuple[PurePosixPath, FrozenList[str]]:
     prefix, *rest = node.named_children
     parts = FrozenList(chain.from_iterable(_dotted(part) for part in rest))
     level = text(prefix).count(".")
-    return _climb(path, level - 1), parts
+    return _climb(path, levels=level - 1), parts
 
 
-def _python_from(path: str, node: Node) -> FrozenList[ImportedPath]:
+def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     module = node.child_by_field_name("module_name")
     names = FrozenList(
         _dotted(name) for name in node.children_by_field_name("name")
     )
     match module:
         case Node(type="relative_import"):
-            base, parts = _relative(path, module)
+            base, parts = _relative(path, node=module)
             targets = (
                 "__init__.py",
-                *_modules(parts, PYTHON_MODULE),
+                *_modules(parts, forms=PYTHON_MODULE),
                 *chain.from_iterable(
-                    _modules((*parts, *name), PYTHON_MODULE) for name in names
+                    _modules((*parts, *name), forms=PYTHON_MODULE)
+                    for name in names
                 ),
             )
             return FrozenList(
-                ImportedPath(path, target, rooted=True)
-                for target in _under(base, targets)
+                ImportedPath(path=path, target=target, rooted=True)
+                for target in _under(base, targets=targets)
             )
         case Node():
             parts = _dotted(module)
             targets = (
-                *_modules(parts, PYTHON_MODULE),
+                *_modules(parts, forms=PYTHON_MODULE),
                 *chain.from_iterable(
-                    _modules((*parts, *name), PYTHON_MODULE) for name in names
+                    _modules((*parts, *name), forms=PYTHON_MODULE)
+                    for name in names
                 ),
             )
             return FrozenList(
-                ImportedPath(path, target, rooted=False) for target in targets
+                ImportedPath(path=path, target=target, rooted=False)
+                for target in targets
             )
         case _:
             return FrozenList()
 
 
-def _python(path: str, node: Node) -> FrozenList[ImportedPath]:
+def _python(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     match node.type:
         case "import_statement":
             return FrozenList(
-                ImportedPath(path, target, rooted=False)
+                ImportedPath(path=path, target=target, rooted=False)
                 for name in node.children_by_field_name("name")
-                for target in _modules(_dotted(name), PYTHON_MODULE)
+                for target in _modules(_dotted(name), forms=PYTHON_MODULE)
             )
         case "import_from_statement":
-            return _python_from(path, node)
+            return _python_from(path, node=node)
         case _:
             return FrozenList()
 
 
-def _script(path: str, node: Node) -> FrozenList[ImportedPath]:
+def _script(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     match node.child_by_field_name("source"):
         case Node() as source:
             spec = text(source).strip("\"'")
@@ -157,7 +166,7 @@ def _script(path: str, node: Node) -> FrozenList[ImportedPath]:
         str(PurePosixPath(target).with_suffix("")),
     ))
     return FrozenList(
-        ImportedPath(path, form.format(stem), rooted=True)
+        ImportedPath(path=path, target=form.format(stem), rooted=True)
         for stem in stems
         for form in SCRIPT_MODULE
     )
@@ -214,7 +223,7 @@ def _crate_root(path: str) -> PurePosixPath:
     )
 
 
-def _module_of(path: str, root: PurePosixPath) -> FrozenList[str]:
+def _module_of(path: str, *, root: PurePosixPath) -> FrozenList[str]:
     relative = PurePosixPath(path).relative_to(root)
     if relative.name in RUST_MODULE_FILES:
         return FrozenList(relative.parent.parts)
@@ -229,14 +238,16 @@ def _parent(module: Sequence[str]) -> Sequence[str]:
             return module
 
 
-def _local(module: Sequence[str], segments: Sequence[str]) -> FrozenList[str]:
+def _local(
+    module: Sequence[str], *, segments: Sequence[str]
+) -> FrozenList[str]:
     match segments:
         case ["crate", *rest]:
-            return _local((), rest)
+            return _local((), segments=rest)
         case ["super", *rest]:
-            return _local(_parent(module), rest)
+            return _local(_parent(module), segments=rest)
         case ["self", *rest]:
-            return _local(module, rest)
+            return _local(module, segments=rest)
         case _:
             return FrozenList((
                 *module,
@@ -244,10 +255,12 @@ def _local(module: Sequence[str], segments: Sequence[str]) -> FrozenList[str]:
             ))
 
 
-def _rust_use(path: str, segments: Sequence[str]) -> FrozenList[ImportedPath]:
+def _rust_use(
+    path: str, *, segments: Sequence[str]
+) -> FrozenList[ImportedPath]:
     root = _crate_root(path)
-    module = _local(_module_of(path, root), segments)
-    local = (*RUST_ROOTS, *_modules(module, RUST_MODULE))
+    module = _local(_module_of(path, root=root), segments=segments)
+    local = (*RUST_ROOTS, *_modules(module, forms=RUST_MODULE))
     crate, *inner = segments
     crates = FrozenOrderedSet((crate, crate.replace("_", "-")))
     external = (
@@ -257,26 +270,29 @@ def _rust_use(path: str, segments: Sequence[str]) -> FrozenList[ImportedPath]:
             f"{name}/{SOURCE_ROOT}/lib.rs",
             *(
                 f"{name}/{SOURCE_ROOT}/{inside}"
-                for inside in _modules(inner, RUST_MODULE)
+                for inside in _modules(inner, forms=RUST_MODULE)
             ),
         )
         if crate not in RUST_PREFIXES
     )
     return FrozenList((
         *(
-            ImportedPath(path, target, rooted=True)
-            for target in _under(root, local)
+            ImportedPath(path=path, target=target, rooted=True)
+            for target in _under(root, targets=local)
         ),
-        *(ImportedPath(path, target, rooted=False) for target in external),
+        *(
+            ImportedPath(path=path, target=target, rooted=False)
+            for target in external
+        ),
     ))
 
 
-def _rust(path: str, node: Node) -> FrozenList[ImportedPath]:
+def _rust(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     match node.type:
         case "use_declaration":
             return FrozenList(
                 chain.from_iterable(
-                    _rust_use(path, segments)
+                    _rust_use(path, segments=segments)
                     for segments in _use_paths(
                         node.child_by_field_name("argument") or node
                     )
@@ -287,7 +303,7 @@ def _rust(path: str, node: Node) -> FrozenList[ImportedPath]:
             return FrozenList()
 
 
-def imported_paths(path: str, source: bytes) -> FrozenList[ImportedPath]:
+def imported_paths(path: str, *, source: bytes) -> FrozenList[ImportedPath]:
     spec = spec_for(path)
     if spec is None:
         return FrozenList()
@@ -301,26 +317,26 @@ def imported_paths(path: str, source: bytes) -> FrozenList[ImportedPath]:
         case _:
             assert_never(spec.grammar)
     found = chain.from_iterable(
-        extract(path, node)
+        extract(path, node=node)
         for node in _import_nodes(
-            parse(spec, source).root_node, spec.import_types
+            parse(spec, source).root_node, types=spec.import_types
         )
     )
     return FrozenList(FrozenOrderedSet(found))
 
 
-def _import_nodes(node: Node, types: OrderedSet[str]) -> FrozenList[Node]:
+def _import_nodes(node: Node, *, types: OrderedSet[str]) -> FrozenList[Node]:
     if node.type in types:
         return FrozenList((node,))
     return FrozenList(
         chain.from_iterable(
-            _import_nodes(child, types) for child in node.named_children
+            _import_nodes(child, types=types) for child in node.named_children
         )
     )
 
 
 def _source_roots(
-    path: str, packages: OrderedSet[str], sources: Sequence[str]
+    path: str, *, packages: OrderedSet[str], sources: Sequence[str]
 ) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet((
         *(
@@ -333,22 +349,22 @@ def _source_roots(
 
 
 def _resolved(
-    found: ImportedPath, roots: Sequence[str], files: OrderedSet[str]
+    found: ImportedPath, *, roots: Sequence[str], files: OrderedSet[str]
 ) -> FrozenList[str]:
     match found:
         case ImportedPath(rooted=True):
             candidates = (found.target,)
         case _:
-            candidates = _under_roots(roots, found.target)
+            candidates = _under_roots(roots, target=found.target)
     return FrozenList(path for path in candidates if path in files)
 
 
-def _under_roots(roots: Sequence[str], target: str) -> FrozenList[str]:
+def _under_roots(roots: Sequence[str], *, target: str) -> FrozenList[str]:
     return FrozenList(str(PurePosixPath(root) / target) for root in roots)
 
 
 def importable(
-    imports: Sequence[ImportedPath], files: Sequence[str]
+    imports: Sequence[ImportedPath], *, files: Sequence[str]
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
     known = FrozenOrderedSet(files)
     parents = FrozenList(PurePosixPath(path) for path in known)
@@ -369,10 +385,12 @@ def importable(
             path,
             FrozenOrderedSet(
                 chain.from_iterable(
-                    _resolved(found, roots, known) for found in rows
+                    _resolved(found, roots=roots, files=known) for found in rows
                 )
             ),
         )
         for path, rows in by_path.items()
-        for roots in (FrozenList(_source_roots(path, packages, sources)),)
+        for roots in (
+            FrozenList(_source_roots(path, packages=packages, sources=sources)),
+        )
     )

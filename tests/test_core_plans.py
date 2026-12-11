@@ -32,23 +32,28 @@ def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Function:
 def test_changes_carry_the_parent_of_their_symbol() -> None:
     old = FrozenOrderedDict({F: _symbol(F, OLD, "1"), G: _symbol(G, GONE, "1")})
     new = FrozenOrderedDict({F: _symbol(F, NEW, "2")})
-    assert diff_symbols(old, new) == FrozenList((
-        Change(F, ChangeKind.BODY, NEW),
-        Change(G, ChangeKind.REMOVED, GONE),
+    assert diff_symbols(old, new=new) == FrozenList((
+        Change(symbol_id=F, kind=ChangeKind.BODY, parent=NEW),
+        Change(symbol_id=G, kind=ChangeKind.REMOVED, parent=GONE),
     ))
 
 
 def test_name_uses_point_at_the_symbol_from_their_path() -> None:
     uses = FrozenList((
-        NameUse(U, repo_path("b.py")),
-        NameUse(F, repo_path("a.py")),
+        NameUse(src=U, path=repo_path("b.py")),
+        NameUse(src=F, path=repo_path("a.py")),
     ))
-    assert edges_to(F, (), uses, _symbol(F, NEW, "1"), None) == FrozenList((
+    assert edges_to(
+        F, scip=(), names=uses, target=_symbol(F, NEW, "1"), kinds=None
+    ) == FrozenList((
         Edge(U, F, EdgeKind.CALL, repo_path("b.py"), Evidence.NAME),
     ))
 
 
 def test_given_commands_make_a_plan_with_nothing_else() -> None:
     assert given(("a", "b")) == IndexPlan(
-        FrozenList(), FrozenList(("a", "b")), FrozenList(), None
+        setup=FrozenList(),
+        commands=FrozenList(("a", "b")),
+        missing=FrozenList(),
+        environment=None,
     )

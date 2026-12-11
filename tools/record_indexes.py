@@ -72,7 +72,7 @@ def _record(repo: Path, *, scratch: Path) -> None:
     _committed(root)
     chosen = plan(
         files,
-        available(),
+        installed=available(),
         has_tsconfig=(root / "tsconfig.json").exists(),
         has_uv_lock=(root / "uv.lock").exists(),
     )

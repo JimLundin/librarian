@@ -1,10 +1,14 @@
-from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import Json
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.claims import hold_of
@@ -24,7 +28,7 @@ PYTEST_NAMES: Final = FrozenList(("test_*.py", "*_test.py"))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class RecordedTest:
     test: WirePath
     content: Digest
@@ -32,13 +36,15 @@ class RecordedTest:
 
 
 def granted_writes(
-    granted: Sequence[Held], session: KeySession
+    granted: Sequence[Held], *, session: KeySession
 ) -> FrozenOrderedSet[SymbolId]:
     tree, graph = session.tree, session.graph
     return FrozenOrderedSet(
         write.symbol
         for held in granted
-        for write in written(hold_of(held, tree).claim, tree, graph)
+        for write in written(
+            hold_of(held, tree=tree).claim, tree=tree, graph=graph
+        )
     )
 
 
@@ -52,30 +58,32 @@ def _pytest_file(file: File) -> bool:
 
 def _static_test(
     node: File | Directory,
+    *,
     recorded: Mapping[RepoPath, RecordedTest],
     writes: OrderedSet[SymbolId],
     session: KeySession,
 ) -> bool:
     match node:
         case File(path=path) if path not in recorded and _pytest_file(node):
-            return _reaches(node, writes, session)
+            return _reaches(node, writes=writes, session=session)
         case _:
             return False
 
 
 def _reaches(
-    test: File, writes: OrderedSet[SymbolId], session: KeySession
+    test: File, *, writes: OrderedSet[SymbolId], session: KeySession
 ) -> bool:
     tree, graph = session.tree, session.graph
     return any(
         symbol.id in writes
-        for read in reads_for_test(test, None, session)
-        for symbol in symbols_of(select(read.selection, tree, graph))
+        for read in reads_for_test(test, recording=None, session=session)
+        for symbol in symbols_of(select(read.selection, tree=tree, graph=graph))
     )
 
 
 def hold_tests(
     writes: OrderedSet[SymbolId],
+    *,
     recorded: Sequence[RecordedTest],
     session: KeySession,
 ) -> FrozenList[RepoPath]:
@@ -88,6 +96,6 @@ def hold_tests(
     static = (
         node.path
         for node in session.tree.nodes.values()
-        if _static_test(node, current, writes, session)
+        if _static_test(node, recorded=current, writes=writes, session=session)
     )
     return FrozenList(sorted(FrozenOrderedSet((*ran, *static))))

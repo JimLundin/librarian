@@ -41,15 +41,23 @@ def test_imports_follow_imports_in_every_language(
 ) -> None:
     found = _opened(tmp_path, language, indexed=indexed)
     tree = found.tree
-    first = Exactly(tracked_file(tree, f"a.{language}"))
-    everything = Under(tree.root)
-    closure = Union(FrozenList((first, Closure(Imports(first, everything)))))
+    first = Exactly(file=tracked_file(tree, f"a.{language}"))
+    everything = Under(directory=tree.root)
+    closure = Union(
+        parts=FrozenList((
+            first,
+            Closure(step=Imports(of=first, within=everything)),
+        ))
+    )
     roots = (CRATE_ROOT,) if language == RUST else ()
     assert found.selected(closure) == _files(
         tree, language, "a", "b", "c", *roots
     )
     assert found.selected(
-        OfRole(Closure(ImportedBy(closure, everything)), Role.TEST)
+        OfRole(
+            of=Closure(step=ImportedBy(of=closure, within=everything)),
+            role=Role.TEST,
+        )
     ) == _files(tree, language, "tests/reach")
 
 
@@ -57,5 +65,8 @@ def test_a_name_links_only_to_files_the_caller_imports(tmp_path: Path) -> None:
     found = recorded_repo("names", tmp_path / "graph.db", indexed=False)
     tree = found.tree
     assert found.selected(
-        Imports(Exactly(tracked_file(tree, "a.py")), Under(tree.root))
+        Imports(
+            of=Exactly(file=tracked_file(tree, "a.py")),
+            within=Under(directory=tree.root),
+        )
     ) == FrozenList((tracked_file(tree, "b.py"),))

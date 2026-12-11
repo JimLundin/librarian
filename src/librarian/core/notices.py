@@ -1,8 +1,8 @@
-from dataclasses import dataclass
 from typing import final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
 from librarian.core.claims import hold_of
 from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind
@@ -13,7 +13,7 @@ lazy from librarian.core.keys import Key, KeySession
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Message:
     hold: HoldId
     agent: AgentName
@@ -21,7 +21,7 @@ class Message:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Notice:
     id: int
     hold: HoldId
@@ -30,7 +30,7 @@ class Notice:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Rebased:
     hold: HoldId
     fingerprint: Key
@@ -38,7 +38,7 @@ class Rebased:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Drift:
     messages: FrozenList[Message]
     rebased: FrozenList[Rebased]
@@ -58,7 +58,7 @@ def _verb(change: Change) -> str:
             return "changed the signature of"
 
 
-def committed(author: AgentName, changes: Sequence[Change]) -> str:
+def committed(author: AgentName, *, changes: Sequence[Change]) -> str:
     contract = contract_changes(changes)
     if not contract:
         return f"{author} changed code"
@@ -73,24 +73,29 @@ def moved(head: Commit | None) -> str:
 
 def drift(
     cause: str,
+    *,
     considered: Sequence[Held],
     session: KeySession,
     base: Commit | None,
 ) -> Drift:
     tree = session.tree
     return Drift(
-        FrozenList(
+        messages=FrozenList(
             Message(
-                held.id,
-                held.agent,
-                f"{cause}. Your hold {held.id} reads what changed: re-read it before relying on the old contract.",
+                hold=held.id,
+                agent=held.agent,
+                text=f"{cause}. Your hold {held.id} reads what changed: re-read it before relying on the old contract.",
             )
             for held in considered
-            if drifted(hold_of(held, tree), session)
+            if drifted(hold_of(held, tree=tree), session=session)
         ),
-        FrozenList(
+        rebased=FrozenList(
             Rebased(
-                held.id, fingerprint(hold_of(held, tree).claim, session), base
+                hold=held.id,
+                fingerprint=fingerprint(
+                    hold_of(held, tree=tree).claim, session=session
+                ),
+                base=base,
             )
             for held in considered
         ),
@@ -98,31 +103,33 @@ def drift(
 
 
 def by_others(
+    live: Sequence[Held],
+    *,
     author: AgentName,
     changes: Sequence[Change],
     session: KeySession,
     base: Commit | None,
-    live: Sequence[Held],
 ) -> Drift:
     return drift(
-        committed(author, changes),
-        FrozenList(held for held in live if held.agent != author),
-        session,
-        base,
+        committed(author, changes=changes),
+        considered=FrozenList(held for held in live if held.agent != author),
+        session=session,
+        base=base,
     )
 
 
 def since_base(
+    live: Sequence[Held],
+    *,
     agent: AgentName,
     session: KeySession,
     head: Commit | None,
-    live: Sequence[Held],
 ) -> Drift:
     return drift(
         moved(head),
-        FrozenList(
+        considered=FrozenList(
             held for held in live if held.agent == agent and held.base != head
         ),
-        session,
-        head,
+        session=session,
+        base=head,
     )

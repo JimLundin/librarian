@@ -24,7 +24,7 @@ type Opener = Callable[[Path, Mapping[str, str]], mcp.Application | None]
 
 
 def _agent(value: str | None, environment: str | None) -> AgentName:
-    found = agent_name(value, environment)
+    found = agent_name(value, environment=environment)
     if found is None:
         raise SystemExit(NO_AGENT)
     return found

@@ -1,10 +1,11 @@
-from dataclasses import dataclass
+from functools import reduce
 from pathlib import PurePath
 from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenOrderedSet
 from pydantic import JsonValue
+from standards_runtime.collections import FrozenOrderedSet
+from standards_runtime.records import record
 
 lazy from librarian.core.check import Decision
 
@@ -42,7 +43,7 @@ WRITE_TOOLS: Final = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class WriteRequest:
     tool: str
     target: PurePath
@@ -52,7 +53,7 @@ class WriteRequest:
 
 
 def write_request(
-    payload: Payload, agent: str | None, cwd: str
+    payload: Payload, *, agent: str | None, cwd: str
 ) -> WriteRequest | None:
     match payload:
         case {
@@ -61,11 +62,11 @@ def write_request(
         } if tool in WRITE_TOOLS and file_path:
             where = payload.get("cwd") or cwd
             return WriteRequest(
-                tool,
-                PurePath(where) / file_path,
-                where,
-                agent or payload.get("session_id") or UNKNOWN_AGENT,
-                tool_input,
+                tool=tool,
+                target=PurePath(where) / file_path,
+                cwd=where,
+                agent=agent or payload.get("session_id") or UNKNOWN_AGENT,
+                tool_input=tool_input,
             )
         case _:
             return None
@@ -79,7 +80,7 @@ def _apply(text: str | None, edit: EditInput) -> str | None:
             return None
 
 
-def _edits(tool: str, tool_input: ToolInput) -> Sequence[EditInput]:
+def _edits(tool: str, *, tool_input: ToolInput) -> Sequence[EditInput]:
     match tool_input:
         case {"edits": edits} if tool == MULTI_EDIT:
             return edits
@@ -108,15 +109,14 @@ def _written(tool_input: ToolInput) -> bytes | None:
 
 
 def new_content(
-    tool: str, tool_input: ToolInput, current: bytes | None
+    tool: str, *, tool_input: ToolInput, current: bytes | None
 ) -> bytes | None:
     if tool == WRITE:
         return _written(tool_input)
     if current is None:
         return None
-    text: str | None = current.decode(errors="surrogateescape")
-    for edit in _edits(tool, tool_input):
-        text = _apply(text, edit)
+    original: str | None = current.decode(errors="surrogateescape")
+    text = reduce(_apply, _edits(tool, tool_input=tool_input), original)
     return text.encode(errors="surrogateescape") if text is not None else None
 
 

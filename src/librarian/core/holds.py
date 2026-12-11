@@ -1,11 +1,16 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, field, replace
 from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.digests import Digest
@@ -67,27 +72,27 @@ CLASHES: Final = FrozenOrderedSet((
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Write:
     selection: Selection
     aspect: Aspect
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Read:
     selection: Selection
     aspect: Aspect
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Agent:
     name: AgentName
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class CheckRun:
     check: CheckName
     scope: Scope
@@ -101,7 +106,7 @@ type Holder = Agent | CheckRun
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Claim:
     holder: Holder
     writes: FrozenList[Write]
@@ -110,7 +115,7 @@ class Claim:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Hold:
     id: HoldId
     claim: Claim
@@ -119,7 +124,7 @@ class Hold:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class BothWrite:
     hold: Hold
     symbol: SymbolId
@@ -128,7 +133,7 @@ class BothWrite:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class WriteUnderRead:
     hold: Hold
     symbol: SymbolId
@@ -139,33 +144,39 @@ type Conflict = BothWrite | WriteUnderRead
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Written:
     symbol: SymbolId
     aspect: Aspect
 
 
 def agent_claim(
-    agent: Agent, writes: Sequence[Write], intent: Intent, tree: FileTree
+    agent: Agent, *, writes: Sequence[Write], intent: Intent, tree: FileTree
 ) -> Claim:
-    written = Union(FrozenList(write.selection for write in writes))
-    uses = Uses(written, Defines(Under(tree.root)), FrozenOrderedSet(EdgeKind))
-    reads = FrozenList((Read(uses, Aspect.SIGNATURE),))
-    return Claim(agent, FrozenList(writes), reads, intent)
+    written = Union(parts=FrozenList(write.selection for write in writes))
+    uses = Uses(
+        of=written,
+        within=Defines(of=Under(directory=tree.root)),
+        kinds=FrozenOrderedSet(EdgeKind),
+    )
+    reads = FrozenList((Read(selection=uses, aspect=Aspect.SIGNATURE),))
+    return Claim(
+        holder=agent, writes=FrozenList(writes), reads=reads, intent=intent
+    )
 
 
-def widened(claim: Claim, wider: Read) -> Claim:
+def widened(claim: Claim, *, wider: Read) -> Claim:
     return replace(claim, reads=FrozenList((*claim.reads, wider)))
 
 
 def _targets(
-    selection: Selection, tree: FileTree, graph: Graph
+    selection: Selection, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[SymbolId]:
     match selection:
         case One(symbol=symbol):
             return FrozenOrderedSet((symbol.id,))
         case _:
-            found = select(selection, tree, graph)
+            found = select(selection, tree=tree, graph=graph)
             return FrozenOrderedSet((
                 *(module_id(file.path) for file in files_of(found)),
                 *(symbol.id for symbol in symbols_of(found)),
@@ -173,22 +184,22 @@ def _targets(
 
 
 def written(
-    claim: Claim, tree: FileTree, graph: Graph
+    claim: Claim, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Written]:
     return FrozenOrderedSet(
-        Written(symbol, write.aspect)
+        Written(symbol=symbol, aspect=write.aspect)
         for write in claim.writes
-        for symbol in _targets(write.selection, tree, graph)
+        for symbol in _targets(write.selection, tree=tree, graph=graph)
     )
 
 
 def read_symbols(
-    claim: Claim, tree: FileTree, graph: Graph
+    claim: Claim, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[SymbolId]:
     return FrozenOrderedSet(
         symbol.id
         for read in claim.reads
-        for symbol in symbols_of(select(read.selection, tree, graph))
+        for symbol in symbols_of(select(read.selection, tree=tree, graph=graph))
     )
 
 
@@ -199,56 +210,92 @@ def _signatures(writes: OrderedSet[Written]) -> FrozenOrderedSet[SymbolId]:
 
 
 def _against(
-    claim: Claim, hold: Hold, tree: FileTree, graph: Graph
+    claim: Claim, *, hold: Hold, tree: FileTree, graph: Graph
 ) -> FrozenList[Conflict]:
-    wanted = written(claim, tree, graph)
-    held = written(hold.claim, tree, graph)
+    wanted = written(claim, tree=tree, graph=graph)
+    held = written(hold.claim, tree=tree, graph=graph)
     both = (
-        BothWrite(hold, mine.symbol, mine.aspect, theirs.aspect)
+        BothWrite(
+            hold=hold,
+            symbol=mine.symbol,
+            wanted=mine.aspect,
+            held=theirs.aspect,
+        )
         for mine in wanted
         for theirs in held
         if mine.symbol == theirs.symbol and mine.aspect.clashes(theirs.aspect)
     )
     under_their_reads = (
-        WriteUnderRead(hold, symbol, claim.holder)
+        WriteUnderRead(hold=hold, symbol=symbol, writer=claim.holder)
         for symbol in _signatures(wanted)
-        & read_symbols(hold.claim, tree, graph)
+        & read_symbols(hold.claim, tree=tree, graph=graph)
     )
     under_my_reads = (
-        WriteUnderRead(hold, symbol, hold.claim.holder)
-        for symbol in _signatures(held) & read_symbols(claim, tree, graph)
+        WriteUnderRead(hold=hold, symbol=symbol, writer=hold.claim.holder)
+        for symbol in _signatures(held)
+        & read_symbols(claim, tree=tree, graph=graph)
     )
     return FrozenList((*both, *under_their_reads, *under_my_reads))
 
 
 def conflicts(
-    claim: Claim, holds: Sequence[Hold], tree: FileTree, graph: Graph
+    claim: Claim, *, holds: Sequence[Hold], tree: FileTree, graph: Graph
 ) -> FrozenList[Conflict]:
     return FrozenList(
         conflict
         for hold in holds
         if hold.claim.holder != claim.holder
-        for conflict in _against(claim, hold, tree, graph)
+        for conflict in _against(claim, hold=hold, tree=tree, graph=graph)
     )
 
 
-def _holder(holder: Holder) -> object:
+@final
+@record
+class _AgentDocument:
+    agent: AgentName
+
+
+@final
+@record
+class _ScopeDocument:
+    path: str
+    part: str | None
+
+
+@final
+@record
+class _CheckDocument:
+    check: CheckName
+    scope: _ScopeDocument
+    pins: FrozenList[tuple[Tool, Version]]
+    inputs: FrozenList[tuple[InputName, Digest]]
+
+
+@final
+@record
+class _Document:
+    holder: _AgentDocument | _CheckDocument
+    symbols: FrozenList[FrozenList[str]]
+    files: FrozenList[tuple[str, Digest]]
+
+
+def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
     match holder:
         case Agent(name=name):
-            return {"agent": name}
+            return _AgentDocument(agent=name)
         case CheckRun(check=check, scope=scope, pins=pins, inputs=inputs):
             part = str(scope.part.path) if scope.part is not None else None
-            return {
-                "check": check,
-                "scope": {"path": str(scope.path), "part": part},
-                "pins": sorted(pins.items()),
-                "inputs": sorted(inputs.items()),
-            }
+            return _CheckDocument(
+                check=check,
+                scope=_ScopeDocument(path=str(scope.path), part=part),
+                pins=FrozenList(sorted(pins.items())),
+                inputs=FrozenList(sorted(inputs.items())),
+            )
         case _:
             assert_never(holder)
 
 
-def _members(symbol: Symbol, graph: Graph) -> FrozenList[str]:
+def _members(symbol: Symbol, *, graph: Graph) -> FrozenList[str]:
     return FrozenList(
         sorted(
             str(member.id)
@@ -276,7 +323,7 @@ def _bodied(symbol: Symbol) -> FrozenList[Digest]:
             assert_never(symbol)
 
 
-def _hashed(symbol: Symbol, aspect: Aspect, graph: Graph) -> FrozenList[str]:
+def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
     name = str(symbol.id)
     match aspect:
         case Aspect.SIGNATURE:
@@ -284,19 +331,19 @@ def _hashed(symbol: Symbol, aspect: Aspect, graph: Graph) -> FrozenList[str]:
         case Aspect.BODY:
             return FrozenList((name, aspect, *_bodied(symbol)))
         case Aspect.MEMBERS:
-            return FrozenList((name, aspect, *_members(symbol, graph)))
+            return FrozenList((name, aspect, *_members(symbol, graph=graph)))
         case _:
             assert_never(aspect)
 
 
-def fingerprint(claim: Claim, session: KeySession) -> Key:
+def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     tree, graph = session.tree, session.graph
     found = FrozenList(
-        (read.aspect, select(read.selection, tree, graph))
+        (read.aspect, select(read.selection, tree=tree, graph=graph))
         for read in claim.reads
     )
     symbols = FrozenOrderedSet(
-        _hashed(symbol, aspect, graph)
+        _hashed(symbol, aspect=aspect, graph=graph)
         for aspect, nodes in found
         for symbol in symbols_of(nodes)
     )
@@ -306,14 +353,14 @@ def fingerprint(claim: Claim, session: KeySession) -> Key:
         for file in files_of(nodes)
         if (digest := session.digests.get(file.path)) is not None
     )
-    document = {
-        "holder": _holder(claim.holder),
-        "symbols": sorted(symbols),
-        "files": sorted(files),
-    }
-    encoded = dumps(document, separators=(",", ":")).encode()
+    document = _Document(
+        holder=_holder(claim.holder),
+        symbols=FrozenList(sorted(symbols)),
+        files=FrozenList(sorted(files)),
+    )
+    encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())
 
 
-def drifted(hold: Hold, session: KeySession) -> bool:
-    return fingerprint(hold.claim, session) != hold.fingerprint
+def drifted(hold: Hold, *, session: KeySession) -> bool:
+    return fingerprint(hold.claim, session=session) != hold.fingerprint

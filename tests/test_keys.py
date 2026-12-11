@@ -5,7 +5,11 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (
@@ -47,7 +51,7 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
 CHECK: Final = CheckName("lint")
-SCOPE: Final = Scope(repo_path("src"), None)
+SCOPE: Final = Scope(path=repo_path("src"), part=None)
 PINS: Final = FrozenOrderedDict[Tool, Version]((
     (Tool("ruff"), Version("0.17.6")),
     (Tool("pyright"), Version("1.1")),
@@ -56,7 +60,7 @@ INPUTS: Final = FrozenOrderedDict[InputName, Digest]((
     (InputName("schema"), Digest("1a2b")),
     (InputName("config"), Digest("3c4d")),
 ))
-RUN: Final = CheckRun(CHECK, SCOPE, PINS, INPUTS)
+RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=INPUTS)
 INTENT: Final = Intent("check")
 FILES: Final = FrozenOrderedDict[RepoPath, Digest]((
     (repo_path("a.py"), Digest("1a")),
@@ -74,22 +78,29 @@ TRACKED_TREE: Final = file_tree(FrozenList(TRACKED))
 
 def _claim(run: CheckRun, reads: Selection) -> Claim:
     return Claim(
-        run, FrozenList(), FrozenList((Read(reads, Aspect.BODY),)), INTENT
+        holder=run,
+        writes=FrozenList(),
+        reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),)),
+        intent=INTENT,
     )
 
 
 def _pure(digests: Mapping[RepoPath, Digest] = FILES) -> KeySession:
-    graph = Graph.of(import_graph((), TREE), (), ())
-    return KeySession(TREE, graph, FrozenOrderedDict(digests))
+    graph = Graph.of(import_graph((), tree=TREE), symbols=(), edges=())
+    return KeySession(
+        tree=TREE, graph=graph, digests=FrozenOrderedDict(digests)
+    )
 
 
 def _fingerprint(run: CheckRun) -> Key:
-    return fingerprint(_claim(run, Under(TREE.root)), _pure())
+    return fingerprint(_claim(run, Under(directory=TREE.root)), session=_pure())
 
 
 def _session(digests: Mapping[RepoPath, Digest] = TRACKED) -> KeySession:
-    graph = Graph.of(import_graph((), TRACKED_TREE), (), ())
-    return KeySession(TRACKED_TREE, graph, FrozenOrderedDict(digests))
+    graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
+    return KeySession(
+        tree=TRACKED_TREE, graph=graph, digests=FrozenOrderedDict(digests)
+    )
 
 
 def _edited(path: str) -> KeySession:
@@ -104,20 +115,21 @@ def _edited(path: str) -> KeySession:
 def _reads(session: KeySession) -> Claim:
     tree = session.tree
     return _claim(
-        CheckRun(CHECK, SCOPE, PINS),
+        CheckRun(check=CHECK, scope=SCOPE, pins=PINS),
         Union(
-            FrozenList((
+            parts=FrozenList((
                 OfLanguage(
-                    Under(tracked_directory(tree, "src")), Language.PYTHON
+                    of=Under(directory=tracked_directory(tree, "src")),
+                    language=Language.PYTHON,
                 ),
-                Exactly(tracked_file(tree, "lib/helper.py")),
+                Exactly(file=tracked_file(tree, "lib/helper.py")),
             ))
         ),
     )
 
 
 def _key(session: KeySession) -> Key:
-    return fingerprint(_reads(session), session)
+    return fingerprint(_reads(session), session=session)
 
 
 def _checkout(root: Path) -> Checkout:
@@ -201,15 +213,15 @@ def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
 
 def test_file_pin_and_input_order_do_not_change_the_key() -> None:
     run = CheckRun(
-        CHECK,
-        SCOPE,
-        FrozenOrderedDict[Tool, Version](reversed(PINS.items())),
-        FrozenOrderedDict[InputName, Digest](reversed(INPUTS.items())),
+        check=CHECK,
+        scope=SCOPE,
+        pins=FrozenOrderedDict[Tool, Version](reversed(PINS.items())),
+        inputs=FrozenOrderedDict[InputName, Digest](reversed(INPUTS.items())),
     )
     files = FrozenOrderedDict[RepoPath, Digest](reversed(FILES.items()))
-    everything = Under(TREE.root)
+    everything = Under(directory=TREE.root)
     assert _fingerprint(RUN) == fingerprint(
-        _claim(run, everything), _pure(files)
+        _claim(run, everything), session=_pure(files)
     )
 
 
@@ -217,21 +229,44 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
     src = repo_path("src")
     keys = FrozenList((
         _fingerprint(RUN),
-        _fingerprint(CheckRun(CheckName("types"), SCOPE, PINS, INPUTS)),
-        _fingerprint(
-            CheckRun(CHECK, Scope(repo_path("tests"), None), PINS, INPUTS)
-        ),
-        _fingerprint(CheckRun(CHECK, Scope(src, Part(ROOT)), PINS, INPUTS)),
-        _fingerprint(CheckRun(CHECK, Scope(src, Part(src)), PINS, INPUTS)),
         _fingerprint(
             CheckRun(
-                CHECK,
-                SCOPE,
-                FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
-                INPUTS,
+                check=CheckName("types"), scope=SCOPE, pins=PINS, inputs=INPUTS
             )
         ),
-        _fingerprint(CheckRun(CHECK, SCOPE, PINS)),
+        _fingerprint(
+            CheckRun(
+                check=CHECK,
+                scope=Scope(path=repo_path("tests"), part=None),
+                pins=PINS,
+                inputs=INPUTS,
+            )
+        ),
+        _fingerprint(
+            CheckRun(
+                check=CHECK,
+                scope=Scope(path=src, part=Part(path=ROOT)),
+                pins=PINS,
+                inputs=INPUTS,
+            )
+        ),
+        _fingerprint(
+            CheckRun(
+                check=CHECK,
+                scope=Scope(path=src, part=Part(path=src)),
+                pins=PINS,
+                inputs=INPUTS,
+            )
+        ),
+        _fingerprint(
+            CheckRun(
+                check=CHECK,
+                scope=SCOPE,
+                pins=FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
+                inputs=INPUTS,
+            )
+        ),
+        _fingerprint(CheckRun(check=CHECK, scope=SCOPE, pins=PINS)),
     ))
     assert len(FrozenOrderedSet(keys)) == len(keys)
 
@@ -240,9 +275,9 @@ def test_a_check_key_hashes_one_canonical_document() -> None:
     document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py","1a"],["b.py","2b"]]}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
-        CHECK,
-        Scope(repo_path("src"), Part(ROOT)),
-        FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
-        FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
+        check=CHECK,
+        scope=Scope(path=repo_path("src"), part=Part(path=ROOT)),
+        pins=FrozenOrderedDict(((Tool("ruff"), Version("1")),)),
+        inputs=FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
     )
     assert _fingerprint(run) == expected

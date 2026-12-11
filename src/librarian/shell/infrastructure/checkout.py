@@ -5,7 +5,11 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import PurePath
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from pygit2 import (
     GIT_STATUS_CONFLICTED,
     GIT_STATUS_WT_DELETED,
@@ -149,7 +153,7 @@ class Checkout:
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(
-            (path, FileStat(found.st_mtime_ns, found.st_size))
+            (path, FileStat(mtime_ns=found.st_mtime_ns, size=found.st_size))
             for path in paths
             if (found := stat_optional(self.root / path)) is not None
         )

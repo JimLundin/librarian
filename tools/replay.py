@@ -21,7 +21,7 @@ from standards_runtime.collections import (
 
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
-from librarian.core.tree import File, InvalidPath, RepoPath, read_path
+from librarian.core.tree import ROOT, File, InvalidPath, RepoPath, Segment
 from librarian.core.wire import Listed
 from librarian.shell.application import DB_ENV, Librarian, index_stale, record
 from librarian.shell.interfaces.library import Keys
@@ -94,9 +94,9 @@ DROPPED_ENV: Final = FrozenOrderedSet(("VIRTUAL_ENV", "PYTHONPATH"))
 
 
 RUN: Final = CheckRun(
-    CheckName("tests"),
-    Scope(read_path("tests"), None),
-    FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
+    check=CheckName("tests"),
+    scope=Scope(path=ROOT.child(Segment("tests")), part=None),
+    pins=FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
 )
 
 

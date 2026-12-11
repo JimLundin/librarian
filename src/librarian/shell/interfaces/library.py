@@ -65,12 +65,21 @@ class Keys:
         return self.session.tree
 
     def key(self, run: CheckRun, reads: Selection) -> Key:
-        return self._key(run, FrozenList((Read(reads, Aspect.BODY),)))
+        return self._key(
+            run, FrozenList((Read(selection=reads, aspect=Aspect.BODY),))
+        )
 
     def test_key(self, run: CheckRun, test: File) -> Key:
         recording = self.librarian.graph.recording(test.path)
-        return self._key(run, reads_for_test(test, recording, self.session))
+        return self._key(
+            run, reads_for_test(test, recording=recording, session=self.session)
+        )
 
     def _key(self, run: CheckRun, reads: Sequence[Read]) -> Key:
-        claim = Claim(run, FrozenList(), FrozenList(reads), Intent("check"))
-        return fingerprint(claim, self.session)
+        claim = Claim(
+            holder=run,
+            writes=FrozenList(),
+            reads=FrozenList(reads),
+            intent=Intent("check"),
+        )
+        return fingerprint(claim, session=self.session)

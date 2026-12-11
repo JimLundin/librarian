@@ -1,7 +1,11 @@
 from typing import Final
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
@@ -157,11 +161,11 @@ def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
         run,
         FrozenList((
             Recording(
-                TEST_FILE,
-                Digest("1a"),
-                Commit("abc"),
-                FrozenOrderedSet(symbols(*ran)),
-                FrozenOrderedSet(),
+                test=TEST_FILE,
+                content=Digest("1a"),
+                commit=Commit("abc"),
+                symbols=FrozenOrderedSet(symbols(*ran)),
+                opened=FrozenOrderedSet(),
             ),
         )),
     )

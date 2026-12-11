@@ -1,6 +1,10 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import ImportedPath, importable, imported_paths
@@ -33,7 +37,9 @@ extern crate std;
 
 
 def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
-    found = importable(imported_paths(path, source.encode()), FILES)
+    found = importable(
+        imported_paths(path, source=source.encode()), files=FILES
+    )
     return found.get(path, FrozenOrderedSet[str]())
 
 
@@ -65,7 +71,9 @@ def test_a_package_directory_is_not_a_source_root() -> None:
 
 def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     files = ("web/a.ts", "web/b.ts", "web/lib/index.tsx", "c.ts")
-    found = importable(imported_paths("web/a.ts", SCRIPT.encode()), files)
+    found = importable(
+        imported_paths("web/a.ts", source=SCRIPT.encode()), files=files
+    )
     assert found == FrozenOrderedDict({
         "web/a.ts": FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts"))
     })
@@ -81,7 +89,9 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         "util/src/lib.rs",
         "util/src/e.rs",
     )
-    found = importable(imported_paths("core/src/a/b.rs", RUST.encode()), files)
+    found = importable(
+        imported_paths("core/src/a/b.rs", source=RUST.encode()), files=files
+    )
     assert found == FrozenOrderedDict({
         "core/src/a/b.rs": FrozenOrderedSet((
             "core/src/lib.rs",
@@ -96,22 +106,22 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
 
 
 def test_a_file_without_a_grammar_imports_nothing() -> None:
-    assert imported_paths("notes.txt", b"import a\n") == FrozenList()
+    assert imported_paths("notes.txt", source=b"import a\n") == FrozenList()
 
 
 def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
     a, d = repo_path("a.py"), repo_path("d.py")
     run = symbol("b.py::run")
     names = (
-        SymbolImport(a, symbol("a.py::own")),
-        SymbolImport(a, run),
-        SymbolImport(a, symbol("c.py::run")),
-        SymbolImport(d, run),
+        SymbolImport(path=a, target=symbol("a.py::own")),
+        SymbolImport(path=a, target=run),
+        SymbolImport(path=a, target=symbol("c.py::run")),
+        SymbolImport(path=d, target=run),
     )
     reach = FrozenOrderedDict({"a.py": FrozenOrderedSet(("b.py",))})
-    assert file_imports(names, reach) == FrozenList((
-        FileImport("a.py", "a.py"),
-        FileImport("a.py", "b.py"),
+    assert file_imports(names, reach=reach) == FrozenList((
+        FileImport(path="a.py", target="a.py"),
+        FileImport(path="a.py", target="b.py"),
     ))
 
 
@@ -127,19 +137,21 @@ def test_alias() -> None:
 
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
-    reach = importable(imported_paths(path, ALIASED.encode()), FILES)
-    assert file_imports((), reach) == FrozenList((
-        FileImport(path, "pkg/src/pkg/__init__.py"),
-        FileImport(path, "pkg/src/pkg/a.py"),
-        FileImport(path, "pkg/src/pkg/b.py"),
-        FileImport(path, "pkg/src/pkg/sub/__init__.py"),
-        FileImport(path, "pkg/src/pkg/sub/c.py"),
+    reach = importable(
+        imported_paths(path, source=ALIASED.encode()), files=FILES
+    )
+    assert file_imports((), reach=reach) == FrozenList((
+        FileImport(path=path, target="pkg/src/pkg/__init__.py"),
+        FileImport(path=path, target="pkg/src/pkg/a.py"),
+        FileImport(path=path, target="pkg/src/pkg/b.py"),
+        FileImport(path=path, target="pkg/src/pkg/sub/__init__.py"),
+        FileImport(path=path, target="pkg/src/pkg/sub/c.py"),
     ))
 
 
 def test_imported_paths_name_each_candidate_once() -> None:
-    found = imported_paths("a.py", b"import b\nimport b\n")
+    found = imported_paths("a.py", source=b"import b\nimport b\n")
     assert found == FrozenList((
-        ImportedPath("a.py", "b.py", rooted=False),
-        ImportedPath("a.py", "b/__init__.py", rooted=False),
+        ImportedPath(path="a.py", target="b.py", rooted=False),
+        ImportedPath(path="a.py", target="b/__init__.py", rooted=False),
     ))

@@ -7,7 +7,11 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -106,7 +110,10 @@ def _project(tmp_path: Path) -> Path:
 
 def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
     return IndexPlan(
-        FrozenList(setup), FrozenList(commands), FrozenList(), None
+        setup=FrozenList(setup),
+        commands=FrozenList(commands),
+        missing=FrozenList(),
+        environment=None,
     )
 
 
@@ -246,8 +253,10 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     root = _project(tmp_path)
     work = (tmp_path / "work").resolve()
     environment = PythonEnvironment(
-        FrozenList((f"{root.resolve()}/src", "/elsewhere")),
-        FrozenList((Package("dep", "1.0", FrozenList(("dep.py",))),)),
+        paths=FrozenList((f"{root.resolve()}/src", "/elsewhere")),
+        packages=FrozenList((
+            Package(name="dep", version="1.0", files=FrozenList(("dep.py",))),
+        )),
     )
     starter = _starter(
         tmp_path,
@@ -261,10 +270,10 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         },
     )
     chosen = IndexPlan(
-        FrozenList(),
-        FrozenList(("index {workdir} --output {output}",)),
-        FrozenList(),
-        "environment",
+        setup=FrozenList(),
+        commands=FrozenList(("index {workdir} --output {output}",)),
+        missing=FrozenList(),
+        environment="environment",
     )
     _ = files.build(
         root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
@@ -274,9 +283,9 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
     assert CONFIG.validate_json(
         (work / "pyrightconfig.json").read_bytes()
     ) == PyrightConfig(
-        pythonVersion="3.12",
+        python_version="3.12",
         include=FrozenList(("checkout",)),
-        extraPaths=FrozenList(("checkout", "checkout/src")),
+        extra_paths=FrozenList(("checkout", "checkout/src")),
     )
     assert (
         PACKAGES.validate_json((work / "environment.json").read_bytes())
@@ -337,7 +346,7 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
     work = str((tmp_path / "work").resolve())
     chosen = plan(
         ("pkg/mod.py",),
-        FrozenOrderedSet((Tool.NPX,)),
+        installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=True,
     )
@@ -351,7 +360,8 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
             ): Reply(
                 ENVIRONMENT.dump_json(
                     PythonEnvironment(
-                        FrozenList((f"{root.resolve()}/src",)), FrozenList()
+                        paths=FrozenList((f"{root.resolve()}/src",)),
+                        packages=FrozenList(),
                     )
                 ).decode()
             ),
@@ -386,7 +396,7 @@ def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
     root = _project(tmp_path)
     chosen = plan(
         ("web/app.ts",),
-        FrozenOrderedSet((Tool.NPX,)),
+        installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=False,
         has_uv_lock=False,
     )
@@ -415,7 +425,7 @@ def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
     root = _project(tmp_path)
     chosen = plan(
         ("Cargo.toml",),
-        FrozenOrderedSet((Tool.RUSTUP,)),
+        installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=False,
         has_uv_lock=False,
     )

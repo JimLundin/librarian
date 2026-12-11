@@ -122,7 +122,7 @@ class Tools:
     agent: str | None
 
     def _who(self, agent: str | None) -> AgentName:
-        name = agent_name(agent, self.agent)
+        name = agent_name(agent, environment=self.agent)
         if name is None:
             raise MissingAgentError
         return name
@@ -145,13 +145,17 @@ class Tools:
         match self._resolve(reads):
             case UnknownSymbol() | InvalidPath() as refused:
                 return claim_view(
-                    ClaimResult(FrozenList(), FrozenList(), str(refused))
+                    ClaimResult(
+                        granted=FrozenList(),
+                        conflicts=FrozenList(),
+                        error=str(refused),
+                    )
                 )
             case targets:
                 terms = Terms(
-                    FrozenList(edits),
-                    FrozenList(targets.values()),
-                    Intent(intent),
+                    edits=FrozenList(edits),
+                    reads=FrozenList(targets.values()),
+                    intent=Intent(intent),
                 )
                 return claim_view(self.librarian.claim(agent, terms))
 
@@ -166,11 +170,15 @@ class Tools:
         match self._resolve(FrozenList(item.symbol for item in writes)):
             case UnknownSymbol() | InvalidPath() as refused:
                 return claim_view(
-                    ClaimResult(FrozenList(), FrozenList(), str(refused))
+                    ClaimResult(
+                        granted=FrozenList(),
+                        conflicts=FrozenList(),
+                        error=str(refused),
+                    )
                 )
             case targets:
                 edits = FrozenList(
-                    Edit(target, item.aspect)
+                    Edit(target=target, aspect=item.aspect)
                     for item in writes
                     if (target := targets.get(read_symbol_id(item.symbol)))
                     is not None

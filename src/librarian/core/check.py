@@ -1,9 +1,9 @@
-from dataclasses import dataclass
 from itertools import chain
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from standards_runtime.records import record
 
 from librarian.core.claims import Edit, Module, describe
 from librarian.core.diff import Change, ChangeKind, diff_symbols, source_symbols
@@ -22,7 +22,7 @@ OPTIONS: Final = "Options: leave these symbols alone and do the rest of your tas
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Decision:
     allowed: bool
     changes: FrozenList[Change]
@@ -31,16 +31,16 @@ class Decision:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Proposed:
     changes: FrozenList[Change]
     edits: FrozenList[Edit]
 
 
-def _scope(symbol: Symbol, symbols: Mapping[SymbolId, Symbol]) -> Target:
+def _scope(symbol: Symbol, *, symbols: Mapping[SymbolId, Symbol]) -> Target:
     match symbols.get(scope_of(symbol)):
         case None:
-            return Module(symbol.id.path)
+            return Module(path=symbol.id.path)
         case parent:
             return parent
 
@@ -55,6 +55,7 @@ def _outline(symbol: Symbol) -> Aspect:
 
 def required(
     change: Change,
+    *,
     before: Mapping[SymbolId, Symbol],
     after: Mapping[SymbolId, Symbol],
 ) -> FrozenList[Edit]:
@@ -65,29 +66,36 @@ def required(
     ):
         case ChangeKind.ADDED, _, added if added is not None:
             return FrozenList((
-                Edit(_scope(added, after), Aspect.MEMBERS),
-                Edit(added, _outline(added)),
+                Edit(
+                    target=_scope(added, symbols=after), aspect=Aspect.MEMBERS
+                ),
+                Edit(target=added, aspect=_outline(added)),
             ))
         case ChangeKind.REMOVED, removed, _ if removed is not None:
-            return FrozenList((Edit(removed, _outline(removed)),))
+            return FrozenList((Edit(target=removed, aspect=_outline(removed)),))
         case ChangeKind.SIGNATURE, _, changed if changed is not None:
-            return FrozenList((Edit(changed, Aspect.SIGNATURE),))
+            return FrozenList((Edit(target=changed, aspect=Aspect.SIGNATURE),))
         case ChangeKind.BODY, _, changed if changed is not None:
-            return FrozenList((Edit(changed, Aspect.BODY),))
+            return FrozenList((Edit(target=changed, aspect=Aspect.BODY),))
         case _:
             return FrozenList()
 
 
-def proposed(path: RepoPath, old: bytes | None, new: bytes | None) -> Proposed:
-    before, after = source_symbols(path, old), source_symbols(path, new)
-    changes = diff_symbols(before, after)
+def proposed(
+    path: RepoPath, *, old: bytes | None, new: bytes | None
+) -> Proposed:
+    before, after = (
+        source_symbols(path, source=old),
+        source_symbols(path, source=new),
+    )
+    changes = diff_symbols(before, new=after)
     return Proposed(
-        changes,
-        FrozenList(
+        changes=changes,
+        edits=FrozenList(
             FrozenOrderedSet(
                 edit
                 for change in changes
-                for edit in required(change, before, after)
+                for edit in required(change, before=before, after=after)
             )
         ),
     )
@@ -95,14 +103,14 @@ def proposed(path: RepoPath, old: bytes | None, new: bytes | None) -> Proposed:
 
 def combined(parts: Sequence[Proposed]) -> Proposed:
     return Proposed(
-        FrozenList(chain.from_iterable(part.changes for part in parts)),
-        FrozenList(
+        changes=FrozenList(chain.from_iterable(part.changes for part in parts)),
+        edits=FrozenList(
             FrozenOrderedSet(chain.from_iterable(part.edits for part in parts))
         ),
     )
 
 
-def decide(changes: Sequence[Change], result: ClaimResult) -> Decision:
+def decide(changes: Sequence[Change], *, result: ClaimResult) -> Decision:
     if result.ok:
         return Decision(
             allowed=True,

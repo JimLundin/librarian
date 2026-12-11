@@ -1,9 +1,14 @@
-from dataclasses import dataclass, field, replace
+from dataclasses import field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import Json
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.holds import (
@@ -57,7 +62,7 @@ DEFAULT_MAX_PER_AGENT: Final = 200
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Module:
     path: WirePath
 
@@ -66,14 +71,14 @@ type Target = WireSymbol | Module
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Edit:
     target: Target
     aspect: Aspect
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Terms:
     edits: Listed[Edit]
     reads: Listed[Target]
@@ -85,7 +90,7 @@ class Terms:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Held:
     id: HoldId
     agent: AgentName
@@ -96,7 +101,7 @@ class Held:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class UnknownSymbol:
     symbol: SymbolId
 
@@ -106,7 +111,7 @@ class UnknownSymbol:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class MissingAspect:
     symbol: Symbol
     aspect: Aspect
@@ -117,14 +122,14 @@ class MissingAspect:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Grant:
     terms: Terms
     fingerprint: Key
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ClaimPlan:
     grant: Grant | None
     conflicts: FrozenList[Conflict]
@@ -132,7 +137,7 @@ class ClaimPlan:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ClaimResult:
     granted: FrozenList[Held]
     conflicts: FrozenList[Conflict]
@@ -145,7 +150,7 @@ class ClaimResult:
 
 
 def agent_name(
-    explicit: str | None, environment: str | None
+    explicit: str | None, *, environment: str | None
 ) -> AgentName | None:
     found = explicit or environment
     return AgentName(found) if found else None
@@ -160,19 +165,19 @@ def target_id(target: Target) -> SymbolId:
 
 
 def _resolved(
-    symbol: SymbolId, known: Mapping[SymbolId, Symbol]
+    symbol: SymbolId, *, known: Mapping[SymbolId, Symbol]
 ) -> Target | UnknownSymbol:
     if symbol.qualname == MODULE:
-        return Module(symbol.path)
-    return known.get(symbol) or UnknownSymbol(symbol)
+        return Module(path=symbol.path)
+    return known.get(symbol) or UnknownSymbol(symbol=symbol)
 
 
 def resolve(
-    symbols: Sequence[SymbolId], graph: Graph
+    symbols: Sequence[SymbolId], *, graph: Graph
 ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol:
     known = FrozenOrderedDict((symbol.id, symbol) for symbol in graph.symbols)
     found = FrozenOrderedDict(
-        (symbol, _resolved(symbol, known)) for symbol in symbols
+        (symbol, _resolved(symbol, known=known)) for symbol in symbols
     )
     match FrozenList(
         unknown
@@ -192,26 +197,29 @@ def resolve(
 def _selection(target: Target) -> Selection:
     match target:
         case Module(path=path):
-            return Exactly(classify(path))
+            return Exactly(file=classify(path))
         case _:
-            return One(target)
+            return One(symbol=target)
 
 
-def claim_of(agent: AgentName, terms: Terms, tree: FileTree) -> Claim:
+def claim_of(agent: AgentName, *, terms: Terms, tree: FileTree) -> Claim:
     writes = FrozenList(
-        Write(_selection(edit.target), edit.aspect) for edit in terms.edits
+        Write(selection=_selection(edit.target), aspect=edit.aspect)
+        for edit in terms.edits
     )
-    claim = agent_claim(Agent(agent), writes, terms.intent, tree)
-    reads = Union(FrozenList(map(_selection, terms.reads)))
-    return widened(claim, Read(reads, Aspect.SIGNATURE))
+    claim = agent_claim(
+        Agent(name=agent), writes=writes, intent=terms.intent, tree=tree
+    )
+    reads = Union(parts=FrozenList(map(_selection, terms.reads)))
+    return widened(claim, wider=Read(selection=reads, aspect=Aspect.SIGNATURE))
 
 
-def hold_of(held: Held, tree: FileTree) -> Hold:
+def hold_of(held: Held, *, tree: FileTree) -> Hold:
     return Hold(
-        held.id,
-        claim_of(held.agent, held.terms, tree),
-        held.fingerprint,
-        held.base,
+        id=held.id,
+        claim=claim_of(held.agent, terms=held.terms, tree=tree),
+        fingerprint=held.fingerprint,
+        base=held.base,
     )
 
 
@@ -236,23 +244,24 @@ def _missing(edit: Edit) -> MissingAspect | None:
         case symbol if edit.aspect in _aspects(symbol):
             return None
         case symbol:
-            return MissingAspect(symbol, edit.aspect)
+            return MissingAspect(symbol=symbol, aspect=edit.aspect)
 
 
-def _covers(held: Aspect, wanted: Aspect) -> bool:
+def _covers(held: Aspect, *, wanted: Aspect) -> bool:
     return held is Aspect.SIGNATURE or held is wanted
 
 
-def _covered(edit: Edit, mine: OrderedSet[Written]) -> bool:
+def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
     symbol = target_id(edit.target)
     return any(
-        write.symbol == symbol and _covers(write.aspect, edit.aspect)
+        write.symbol == symbol and _covers(write.aspect, wanted=edit.aspect)
         for write in mine
     )
 
 
 def plan_claim(
     agent: AgentName,
+    *,
     terms: Terms,
     session: KeySession,
     live: Sequence[Held],
@@ -260,39 +269,43 @@ def plan_claim(
 ) -> ClaimPlan:
     missing = next(filter(None, map(_missing, terms.edits)), None)
     if missing is not None:
-        return ClaimPlan(None, FrozenList(), str(missing))
+        return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(missing))
     tree, graph = session.tree, session.graph
-    holds = FrozenList(hold_of(held, tree) for held in live)
+    holds = FrozenList(hold_of(held, tree=tree) for held in live)
     mine = FrozenOrderedSet(
         write
         for hold in holds
-        if hold.claim.holder == Agent(agent)
-        for write in written(hold.claim, tree, graph)
+        if hold.claim.holder == Agent(name=agent)
+        for write in written(hold.claim, tree=tree, graph=graph)
     )
     asked = replace(
         terms,
         edits=FrozenList(
             edit
             for edit in FrozenOrderedSet(terms.edits)
-            if not _covered(edit, mine)
+            if not _covered(edit, mine=mine)
         ),
     )
     if not asked.size:
-        return ClaimPlan(None, FrozenList(), None)
-    claim = claim_of(agent, asked, tree)
-    if found := conflicts(claim, holds, tree, graph):
-        return ClaimPlan(None, found, None)
+        return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
+    claim = claim_of(agent, terms=asked, tree=tree)
+    if found := conflicts(claim, holds=holds, tree=tree, graph=graph):
+        return ClaimPlan(grant=None, conflicts=found, error=None)
     held = sum(hold.terms.size for hold in live if hold.agent == agent)
     if held + asked.size > cap:
         error = f"hold cap reached: {held} held + {asked.size} asked > {cap}"
-        return ClaimPlan(None, FrozenList(), error)
+        return ClaimPlan(grant=None, conflicts=FrozenList(), error=error)
     return ClaimPlan(
-        Grant(asked, fingerprint(claim, session)), FrozenList(), None
+        grant=Grant(
+            terms=asked, fingerprint=fingerprint(claim, session=session)
+        ),
+        conflicts=FrozenList(),
+        error=None,
     )
 
 
 def released(
-    symbols: OrderedSet[SymbolId], session: KeySession, held: Held
+    held: Held, *, symbols: OrderedSet[SymbolId], session: KeySession
 ) -> Held | None:
     terms = replace(
         held.terms,
@@ -311,28 +324,35 @@ def released(
         return None
     if terms == held.terms:
         return held
-    claim = claim_of(held.agent, terms, session.tree)
-    return replace(held, terms=terms, fingerprint=fingerprint(claim, session))
+    claim = claim_of(held.agent, terms=terms, tree=session.tree)
+    return replace(
+        held, terms=terms, fingerprint=fingerprint(claim, session=session)
+    )
 
 
 def dropped(_held: Held) -> None:
     return None
 
 
-def _touches(symbol: SymbolId, claim: Claim, session: KeySession) -> bool:
+def _touches(symbol: SymbolId, *, claim: Claim, session: KeySession) -> bool:
     tree, graph = session.tree, session.graph
-    return symbol in read_symbols(claim, tree, graph) or any(
-        write.symbol == symbol for write in written(claim, tree, graph)
+    return symbol in read_symbols(claim, tree=tree, graph=graph) or any(
+        write.symbol == symbol
+        for write in written(claim, tree=tree, graph=graph)
     )
 
 
 def touching(
-    symbol: SymbolId, live: Sequence[Held], session: KeySession
+    symbol: SymbolId, *, live: Sequence[Held], session: KeySession
 ) -> FrozenList[Held]:
     return FrozenList(
         held
         for held in live
-        if _touches(symbol, hold_of(held, session.tree).claim, session)
+        if _touches(
+            symbol,
+            claim=hold_of(held, tree=session.tree).claim,
+            session=session,
+        )
     )
 
 

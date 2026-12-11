@@ -67,7 +67,9 @@ def run(
     cwd: Callable[[], Path] = Path.cwd,
     open_application: Opener = Librarian.at,
 ) -> int:
-    match write_request(_decode(stdin.read()), env.get(AGENT_ENV), str(cwd())):
+    match write_request(
+        _decode(stdin.read()), agent=env.get(AGENT_ENV), cwd=str(cwd())
+    ):
         case None:
             return ALLOWED
         case request:

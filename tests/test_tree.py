@@ -62,7 +62,7 @@ def _tree() -> FileTree:
 
 @given(st.lists(SEGMENTS, min_size=1))
 def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
-    path = RepoPath(FrozenList(Segment(segment) for segment in segments))
+    path = RepoPath(parts=FrozenList(Segment(segment) for segment in segments))
     assert parse_path(str(path)) == path
 
 
@@ -78,12 +78,12 @@ def test_a_path_prints_and_parses_back(segments: Sequence[str]) -> None:
 def test_a_segment_rejects_what_is_not_one_name(
     text: str, fault: Fault
 ) -> None:
-    assert parse_segment(text) == InvalidSegment(text, fault)
+    assert parse_segment(text) == InvalidSegment(text=text, fault=fault)
 
 
 def test_a_path_names_its_invalid_segment() -> None:
     assert parse_path("a/../b") == InvalidPath(
-        "a/../b", InvalidSegment("..", Fault.PARENT)
+        text="a/../b", segment=InvalidSegment(text="..", fault=Fault.PARENT)
     )
 
 
@@ -117,7 +117,7 @@ def test_the_classifier_assigns_each_role(
     text: str, language: Language, role: Role
 ) -> None:
     path = _path(text)
-    assert classify(path) == File(path, language, role)
+    assert classify(path) == File(path=path, language=language, role=role)
 
 
 def test_directory_finds_a_tracked_directory() -> None:
@@ -140,8 +140,8 @@ def test_lookups_name_an_untracked_path() -> None:
     path = _path("packages/python")
     tree = _tree()
     assert (tree.directory(path), tree.file(path)) == (
-        Untracked(path),
-        Untracked(path),
+        Untracked(path=path),
+        Untracked(path=path),
     )
 
 
@@ -150,8 +150,8 @@ def test_lookups_name_a_path_of_the_wrong_kind() -> None:
     file = _path("README.md")
     tree = _tree()
     assert (tree.file(directory), tree.directory(file)) == (
-        NotAFile(directory),
-        NotADirectory(file),
+        NotAFile(path=directory),
+        NotADirectory(path=file),
     )
 
 

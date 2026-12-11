@@ -1,12 +1,12 @@
-import html
-import json
-from dataclasses import dataclass
-from itertools import starmap
+from html import escape
+from json import dumps
 from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from standards_runtime.records import record
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.diff import ChangeKind
 from librarian.core.graph import affected_tests, nearest_first
@@ -121,7 +121,7 @@ LEGEND: Final = (
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class CodeMap:
     base: str | None
     symbols: FrozenList[Symbol]
@@ -200,17 +200,17 @@ def _symbols(symbols: Sequence[Symbol]) -> FrozenList[MapSymbol]:
     )
 
 
+def _drawn(edge: Edge, *, present: OrderedSet[SymbolId]) -> bool:
+    return edge.src != edge.dst and edge.src in present and edge.dst in present
+
+
 def drawn_edges(
-    symbols: Sequence[Symbol], edges: Sequence[Edge]
+    symbols: Sequence[Symbol], *, edges: Sequence[Edge]
 ) -> FrozenList[Edge]:
     present = FrozenOrderedSet(symbol.id for symbol in symbols)
     return FrozenList(
         FrozenOrderedSet(
-            edge
-            for edge in edges
-            if edge.src != edge.dst
-            and edge.src in present
-            and edge.dst in present
+            edge for edge in edges if _drawn(edge, present=present)
         )
     )
 
@@ -234,7 +234,7 @@ def map_data(codemap: CodeMap) -> MapData:
         base=codemap.base,
         groups=groups(files),
         symbols=_symbols(symbols),
-        edges=edge_views(drawn_edges(symbols, codemap.edges)),
+        edges=edge_views(drawn_edges(symbols, edges=codemap.edges)),
         changes=FrozenList(
             MapChange(symbol=str(change.symbol_id), kind=change.kind.value)
             for change in codemap.changes
@@ -245,7 +245,7 @@ def map_data(codemap: CodeMap) -> MapData:
 
 
 def embedded(data: MapData) -> str:
-    return json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
+    return dumps(data, separators=(",", ":")).replace("<", "\\u003c")
 
 
 def _title(base: str | None) -> str:
@@ -257,7 +257,7 @@ def _title(base: str | None) -> str:
 
 
 def page(codemap: CodeMap) -> str:
-    title = html.escape(_title(codemap.base))
+    title = escape(_title(codemap.base))
     return "".join((
         '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n',
         f"<title>{title}</title>\n<style>{STYLE}</style>\n",
@@ -277,7 +277,7 @@ def _code(text: str) -> str:
     return f"`{text.replace('`', '')}`"
 
 
-def _section(title: str, entries: Sequence[str]) -> str:
+def _section(title: str, *, entries: Sequence[str]) -> str:
     listed = "".join(f"- {entry}\n" for entry in entries) or "None.\n"
     return f"\n### {title}\n\n{listed}"
 
@@ -292,14 +292,14 @@ def _changed(change: Change) -> str:
             return f"{_code(str(change.symbol_id))}: {change.kind.value}"
 
 
-def _hop(symbol_id: SymbolId, hops: int) -> str:
+def _hop(symbol_id: SymbolId, *, hops: int) -> str:
     return f"{_code(str(symbol_id))} at distance {hops}"
 
 
 def _counts(codemap: CodeMap) -> str:
     symbols = codemap.symbols
     files = FrozenOrderedSet(symbol.id.path for symbol in symbols)
-    edges = drawn_edges(symbols, codemap.edges)
+    edges = drawn_edges(symbols, edges=codemap.edges)
     return (
         f"{len(symbols)} symbols in {len(files)} files, {len(edges)} edges.\n"
     )
@@ -309,11 +309,19 @@ def _impact(codemap: CodeMap) -> str:
     impact = codemap.impact
     reach = _by_distance(impact)
     return "".join((
-        _section("Changed symbols", FrozenList(map(_changed, codemap.changes))),
-        _section("Dependents", FrozenList(starmap(_hop, reach))),
+        _section(
+            "Changed symbols",
+            entries=FrozenList(map(_changed, codemap.changes)),
+        ),
+        _section(
+            "Dependents",
+            entries=FrozenList(
+                _hop(symbol_id, hops=hops) for symbol_id, hops in reach
+            ),
+        ),
         _section(
             "Affected tests",
-            FrozenList(_code(str(test)) for test in impact.tests),
+            entries=FrozenList(_code(str(test)) for test in impact.tests),
         ),
     ))
 

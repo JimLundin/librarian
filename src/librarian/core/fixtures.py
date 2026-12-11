@@ -2,7 +2,11 @@ from dataclasses import dataclass
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from tree_sitter import Node
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
@@ -173,7 +177,10 @@ def _resolution(
 ) -> FrozenList[RepoPath]:
     match file:
         case File():
-            return FrozenList((file.path, *reversed(conftests(file, tree))))
+            return FrozenList((
+                file.path,
+                *reversed(conftests(file, tree=tree)),
+            ))
         case _:
             return FrozenList((file.path,))
 

@@ -1,9 +1,13 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from typing import Final, final, override
 lazy from collections.abc import Mapping
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.symbols import (
     SymbolId,
@@ -30,7 +34,7 @@ CONTRACT_CHANGES: Final = FrozenOrderedSet((
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Change:
     symbol_id: SymbolId
     kind: ChangeKind
@@ -41,7 +45,7 @@ class Change:
         return f"{self.kind.value:<9} {self.symbol_id}"
 
 
-def _modification(before: Symbol, after: Symbol) -> ChangeKind | None:
+def _modification(before: Symbol, *, after: Symbol) -> ChangeKind | None:
     if signature_of(before) != signature_of(after):
         return ChangeKind.SIGNATURE
     if body_of(before) != body_of(after):
@@ -49,30 +53,38 @@ def _modification(before: Symbol, after: Symbol) -> ChangeKind | None:
     return None
 
 
-def _modified(sid: SymbolId, before: Symbol, after: Symbol) -> Change | None:
-    kind = _modification(before, after)
-    return Change(sid, kind, scope_of(after)) if kind is not None else None
+def _modified(sid: SymbolId, *, before: Symbol, after: Symbol) -> Change | None:
+    kind = _modification(before, after=after)
+    return (
+        Change(symbol_id=sid, kind=kind, parent=scope_of(after))
+        if kind is not None
+        else None
+    )
 
 
 def _change(
-    sid: SymbolId, before: Symbol | None, after: Symbol | None
+    sid: SymbolId, *, before: Symbol | None, after: Symbol | None
 ) -> Change | None:
     match before, after:
         case None, None:
             return None
         case None, added:
-            return Change(sid, ChangeKind.ADDED, scope_of(added))
+            return Change(
+                symbol_id=sid, kind=ChangeKind.ADDED, parent=scope_of(added)
+            )
         case removed, None:
-            return Change(sid, ChangeKind.REMOVED, scope_of(removed))
+            return Change(
+                symbol_id=sid, kind=ChangeKind.REMOVED, parent=scope_of(removed)
+            )
         case _, _:
-            return _modified(sid, before, after)
+            return _modified(sid, before=before, after=after)
 
 
 def diff_symbols(
-    old: Mapping[SymbolId, Symbol], new: Mapping[SymbolId, Symbol]
+    old: Mapping[SymbolId, Symbol], *, new: Mapping[SymbolId, Symbol]
 ) -> FrozenList[Change]:
     changes = (
-        _change(sid, old.get(sid), new.get(sid))
+        _change(sid, before=old.get(sid), after=new.get(sid))
         for sid in FrozenOrderedSet((*new, *old))
     )
     return FrozenList(
@@ -84,6 +96,6 @@ def diff_symbols(
 
 
 def source_symbols(
-    path: RepoPath, source: bytes | None
+    path: RepoPath, *, source: bytes | None
 ) -> Mapping[SymbolId, Symbol]:
     return extract(path, source) if source is not None else FrozenOrderedDict()

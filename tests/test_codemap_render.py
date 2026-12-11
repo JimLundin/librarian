@@ -26,22 +26,26 @@ from tests.support import class_named, function_named, repo_path, symbol
 
 TOTAL: Final = function_named("a/b.py::total")
 MODULE: Final = symbol("a/b.py::")
-NO_IMPACT: Final = Impact(FrozenOrderedDict(), FrozenList())
+NO_IMPACT: Final = Impact(reach=FrozenOrderedDict(), tests=FrozenList())
 
 
 def _plain(base: str | None) -> CodeMap:
     return CodeMap(
-        base, FrozenList((TOTAL,)), FrozenList(), FrozenList(), NO_IMPACT
+        base=base,
+        symbols=FrozenList((TOTAL,)),
+        edges=FrozenList(),
+        changes=FrozenList(),
+        impact=NO_IMPACT,
     )
 
 
 def _changed(*changes: Change) -> CodeMap:
     return CodeMap(
-        "main",
-        FrozenList((TOTAL,)),
-        FrozenList(),
-        FrozenList(changes),
-        NO_IMPACT,
+        base="main",
+        symbols=FrozenList((TOTAL,)),
+        edges=FrozenList(),
+        changes=FrozenList(changes),
+        impact=NO_IMPACT,
     )
 
 
@@ -110,7 +114,11 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
         model.body,
     )
     codemap = CodeMap(
-        None, FrozenList((found,)), FrozenList(), FrozenList(), NO_IMPACT
+        base=None,
+        symbols=FrozenList((found,)),
+        edges=FrozenList(),
+        changes=FrozenList(),
+        impact=NO_IMPACT,
     )
     assert map_data(codemap) == MapData(
         base=None,
@@ -134,9 +142,21 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
 def test_the_summary_names_each_kind_of_change() -> None:
     assert summary(
         _changed(
-            Change(symbol("a/b.py::`odd`"), ChangeKind.BODY, MODULE),
-            Change(symbol("a/b.py::new"), ChangeKind.ADDED, MODULE),
-            Change(symbol("a/b.py::old"), ChangeKind.REMOVED, MODULE),
+            Change(
+                symbol_id=symbol("a/b.py::`odd`"),
+                kind=ChangeKind.BODY,
+                parent=MODULE,
+            ),
+            Change(
+                symbol_id=symbol("a/b.py::new"),
+                kind=ChangeKind.ADDED,
+                parent=MODULE,
+            ),
+            Change(
+                symbol_id=symbol("a/b.py::old"),
+                kind=ChangeKind.REMOVED,
+                parent=MODULE,
+            ),
         )
     ) == (
         "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"

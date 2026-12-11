@@ -18,17 +18,21 @@ from librarian.core.sync import (
 )
 from tests.support import repo_path, symbols
 
-OLD: Final = FileStat(1, 10)
-NEW: Final = FileStat(2, 10)
-GROWN: Final = FileStat(1, 11)
+OLD: Final = FileStat(mtime_ns=1, size=10)
+NEW: Final = FileStat(mtime_ns=2, size=10)
+GROWN: Final = FileStat(mtime_ns=1, size=11)
 
 
 def stored(path: str, digest: str) -> StoredFile:
-    return StoredFile(path, digest, OLD.mtime_ns, OLD.size)
+    return StoredFile(
+        path=path, hash=digest, mtime_ns=OLD.mtime_ns, size=OLD.size
+    )
 
 
 def read(path: str, data: bytes) -> ReadFile:
-    return ReadFile(path, hashlib.sha256(data).hexdigest(), NEW, data)
+    return ReadFile(
+        path=path, hash=hashlib.sha256(data).hexdigest(), stat=NEW, data=data
+    )
 
 
 def test_only_files_of_a_known_language_are_graphed() -> None:
@@ -39,7 +43,9 @@ def test_only_files_of_a_known_language_are_graphed() -> None:
 def test_read_files_hash_what_was_read_and_skip_what_was_not() -> None:
     stale = FrozenOrderedDict({"a.py": NEW, "gone.py": NEW})
     contents = FrozenOrderedDict({"a.py": b"x"})
-    assert read_files(stale, contents) == FrozenList((read("a.py", b"x"),))
+    assert read_files(stale, contents=contents) == FrozenList((
+        read("a.py", b"x"),
+    ))
 
 
 def test_stored_files_missing_from_disk_are_removed() -> None:
@@ -47,9 +53,9 @@ def test_stored_files_missing_from_disk_are_removed() -> None:
         "a.py": stored("a.py", "1"),
         "b.py": stored("b.py", "2"),
     })
-    assert removed(files, FrozenOrderedDict({"a.py": OLD})) == FrozenList((
-        "b.py",
-    ))
+    assert removed(
+        files, present=FrozenOrderedDict({"a.py": OLD})
+    ) == FrozenList(("b.py",))
 
 
 def test_new_files_and_files_whose_stat_moved_are_read() -> None:
@@ -64,7 +70,7 @@ def test_new_files_and_files_whose_stat_moved_are_read() -> None:
         "grown.py": GROWN,
         "new.py": OLD,
     })
-    assert to_read(files, present) == FrozenOrderedDict({
+    assert to_read(files, present=present) == FrozenOrderedDict({
         "moved.py": NEW,
         "grown.py": GROWN,
         "new.py": OLD,
@@ -80,8 +86,8 @@ def test_read_files_split_into_changed_and_only_touched() -> None:
         "edited.py": stored("edited.py", "stale"),
     })
     batch = FrozenList((same, edited, new))
-    assert changed(files, batch) == FrozenList((edited, new))
-    assert touched(files, batch) == FrozenList((same,))
+    assert changed(files, read=batch) == FrozenList((edited, new))
+    assert touched(files, read=batch) == FrozenList((same,))
 
 
 def test_a_stored_file_reports_its_stat() -> None:
@@ -91,7 +97,9 @@ def test_a_stored_file_reports_its_stat() -> None:
 def test_a_parsed_file_lists_its_symbols_and_the_names_they_use() -> None:
     source = b"def f():\n    return g()\n"
     path = repo_path("a.py")
-    found = parsed(path, source)
+    found = parsed(path, data=source)
     function, toplevel = symbols("a.py::f", "a.py::<toplevel>")
     assert [symbol.id for symbol in found.symbols] == [function, toplevel]
-    assert found.names == FrozenList((NameRow(function, "g", path),))
+    assert found.names == FrozenList((
+        NameRow(src=function, name="g", path=path),
+    ))

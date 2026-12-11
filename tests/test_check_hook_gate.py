@@ -55,11 +55,11 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
         call(
             "check_write",
             WriteRequest(
-                EDIT,
-                PurePath(tmp_path / "billing.py"),
-                str(tmp_path),
-                "a",
-                ToolInput(
+                tool=EDIT,
+                target=PurePath(tmp_path / "billing.py"),
+                cwd=str(tmp_path),
+                agent="a",
+                tool_input=ToolInput(
                     file_path=str(tmp_path / "billing.py"),
                     old_string=FSUM["old_string"],
                     new_string=FSUM["new_string"],

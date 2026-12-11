@@ -35,7 +35,10 @@ def test_a_module_imported_from_its_package_links_it_and_its_packages(
 ) -> None:
     tree = indexed_package.tree
     selected = indexed_package.selected(
-        Imports(Exactly(tracked_file(tree, "tests/t.py")), Under(tree.root))
+        Imports(
+            of=Exactly(file=tracked_file(tree, "tests/t.py")),
+            within=Under(directory=tree.root),
+        )
     )
     assert FrozenOrderedSet(str(file.path) for file in selected) == (
         FrozenOrderedSet((
@@ -52,7 +55,8 @@ def test_a_module_imported_under_an_alias_links_it(
     tree = indexed_package.tree
     selected = indexed_package.selected(
         Imports(
-            Exactly(tracked_file(tree, "tests/aliased.py")), Under(tree.root)
+            of=Exactly(file=tracked_file(tree, "tests/aliased.py")),
+            within=Under(directory=tree.root),
         )
     )
     assert "src/pkg/mod.py" in FrozenOrderedSet(

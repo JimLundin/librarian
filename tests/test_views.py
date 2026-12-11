@@ -43,7 +43,7 @@ REACH: Final = FrozenOrderedDict({
     symbol("a.py::e"): 2,
 })
 TESTS: Final = symbols("tests/t.py::test_f")
-IMPACT: Final = Impact(REACH, TESTS)
+IMPACT: Final = Impact(reach=REACH, tests=TESTS)
 CALL: Final = Edge(
     symbol("a.py::f"), symbol("b.py::g"), EdgeKind.CALL, repo_path("a.py")
 )
@@ -95,30 +95,40 @@ def test_a_hold_view_names_every_field() -> None:
 
 
 HELD: Final = Held(
-    HoldId(7),
-    AgentName("ann"),
-    Terms(
-        FrozenList((
-            Edit(FUNCTION, Aspect.BODY),
-            Edit(Module(repo_path("a.py")), Aspect.MEMBERS),
+    id=HoldId(7),
+    agent=AgentName("ann"),
+    terms=Terms(
+        edits=FrozenList((
+            Edit(target=FUNCTION, aspect=Aspect.BODY),
+            Edit(target=Module(path=repo_path("a.py")), aspect=Aspect.MEMBERS),
         )),
-        FrozenList((Module(repo_path("b.py")),)),
-        Intent("fix"),
+        reads=FrozenList((Module(path=repo_path("b.py")),)),
+        intent=Intent("fix"),
     ),
-    Key("k"),
-    Commit("abc"),
-    5.0,
+    fingerprint=Key("k"),
+    base=Commit("abc"),
+    expires_at=5.0,
 )
 BOB: Final = Hold(
-    HoldId(1),
-    Claim(Agent(AgentName("bob")), FrozenList(), FrozenList(), Intent("")),
-    Key("k"),
-    None,
+    id=HoldId(1),
+    claim=Claim(
+        holder=Agent(name=AgentName("bob")),
+        writes=FrozenList(),
+        reads=FrozenList(),
+        intent=Intent(""),
+    ),
+    fingerprint=Key("k"),
+    base=None,
 )
 CONFLICT: Final = BothWrite(
-    BOB, symbol("a.py::g"), Aspect.BODY, Aspect.SIGNATURE
+    hold=BOB,
+    symbol=symbol("a.py::g"),
+    wanted=Aspect.BODY,
+    held=Aspect.SIGNATURE,
 )
-REFUSED: Final = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
+REFUSED: Final = ClaimResult(
+    granted=FrozenList(), conflicts=FrozenList((CONFLICT,)), error="capped"
+)
 
 
 def test_symbol_views_list_declarations_only() -> None:

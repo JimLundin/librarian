@@ -51,7 +51,9 @@ DESCRIPTIONS: Final = FrozenOrderedDict({
     "impact": IMPACT,
     "preview": PREVIEW,
 })
-NO_TERMS: Final = Terms(FrozenList(), FrozenList(), Intent("fsum"))
+NO_TERMS: Final = Terms(
+    edits=FrozenList(), reads=FrozenList(), intent=Intent("fsum")
+)
 
 
 def test_server_names_itself_and_describes_every_tool() -> None:
@@ -84,9 +86,9 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
 
 
 def test_an_unresolved_claim_is_refused_without_claiming() -> None:
-    application = FakeApplication(targets=UnknownSymbol(TOTAL))
+    application = FakeApplication(targets=UnknownSymbol(symbol=TOTAL))
     view = Tools(application, "a").claim(reads=[str(TOTAL)])
-    assert view.get("error") == str(UnknownSymbol(TOTAL))
+    assert view.get("error") == str(UnknownSymbol(symbol=TOTAL))
     assert [found.method for found in application.log.calls] == ["resolve"]
 
 
@@ -114,7 +116,9 @@ def test_who_owns_asks_for_the_symbol() -> None:
 
 
 def test_notices_are_read_for_the_named_agent() -> None:
-    posted = FrozenList((Notice(1, HoldId(2), B, "HEAD moved to abc."),))
+    posted = FrozenList((
+        Notice(id=1, hold=HoldId(2), agent=B, message="HEAD moved to abc."),
+    ))
     application = FakeApplication(posted=posted)
     assert Tools(application, "a").notices(agent="b") == FrozenList((
         "HEAD moved to abc.",
@@ -144,7 +148,7 @@ def test_edge_kinds_pass_to_the_graph() -> None:
 
 def test_impact_honours_depth_and_lists_the_affected() -> None:
     reached = Impact(
-        FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))), FrozenList()
+        reach=FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))), tests=FrozenList()
     )
     application = FakeApplication(reached=reached)
     impact = Tools(application, "a").impact([str(TOTAL)], 1)
@@ -159,7 +163,9 @@ def test_impact_honours_depth_and_lists_the_affected() -> None:
 
 
 def test_preview_lists_the_changed_symbols() -> None:
-    changes = FrozenList((Change(TOTAL, ChangeKind.BODY, TOTAL),))
+    changes = FrozenList((
+        Change(symbol_id=TOTAL, kind=ChangeKind.BODY, parent=TOTAL),
+    ))
     application = FakeApplication(changes=changes)
     assert Tools(application, "a").preview("/repo/billing.py") == FrozenList((
         f"body      {TOTAL}",
