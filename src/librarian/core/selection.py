@@ -1,6 +1,12 @@
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, final
-lazy from collections.abc import Callable, Container, Iterable, Sequence
+lazy from collections.abc import (
+    Callable,
+    Container,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -14,6 +20,7 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
+from librarian.core.settings import NO_SETTINGS, Setting
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -26,7 +33,9 @@ from librarian.core.tree import (
     language_of,
     parse_path,
 )
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.settings import KeyPath, SettingDigests
 lazy from librarian.core.symbols import Symbol, SymbolId
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
@@ -134,6 +143,13 @@ type Walk = Step | Closure
 
 @final
 @record
+class Settings:
+    of: Selection
+    under: KeyPath
+
+
+@final
+@record
 class Union:
     parts: FrozenList[Selection]
 
@@ -160,11 +176,12 @@ type Selection = (
     | Dependents
     | Closure
     | One
+    | Settings
     | Union
     | Minus
 )
 
-type Node = File | Symbol
+type Node = File | Symbol | Setting
 
 
 @final
@@ -190,6 +207,7 @@ class Graph:
     uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     packages: PackageGraph
+    settings: FrozenOrderedDict[RepoPath, SettingDigests]
 
     @classmethod
     def of(
@@ -199,10 +217,12 @@ class Graph:
         symbols: Sequence[Symbol],
         edges: Sequence[Edge],
         packages: PackageGraph = NO_PACKAGES,
+        settings: Mapping[RepoPath, SettingDigests] = NO_SETTINGS,
     ) -> Graph:
         return cls(
             files=files,
             packages=packages,
+            settings=FrozenOrderedDict(settings),
             symbols=FrozenOrderedSet(symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
@@ -210,6 +230,10 @@ class Graph:
             uses=group(FrozenList((edge.src, edge) for edge in edges)),
             users=group(FrozenList((edge.dst, edge) for edge in edges)),
         )
+
+    def digest_of(self, setting: Setting) -> Digest | None:
+        found = self.settings.get(setting.file.path)
+        return found.get(setting.path) if found is not None else None
 
 
 def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
@@ -321,7 +345,22 @@ def files_of(nodes: OrderedSet[Node]) -> FrozenOrderedSet[File]:
 
 def symbols_of(nodes: OrderedSet[Node]) -> FrozenOrderedSet[Symbol]:
     return FrozenOrderedSet(
-        node for node in nodes if not isinstance(node, File)
+        node for node in nodes if not isinstance(node, File | Setting)
+    )
+
+
+def settings_of(nodes: OrderedSet[Node]) -> FrozenOrderedSet[Setting]:
+    return FrozenOrderedSet(node for node in nodes if isinstance(node, Setting))
+
+
+def _settings(
+    selection: Settings, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    return FrozenOrderedSet(
+        Setting(file=file, path=path)
+        for file in files_of(_select(selection.of, tree=tree, graph=graph))
+        for path in graph.settings.get(file.path, ())
+        if path.overlaps(selection.under)
     )
 
 
@@ -465,8 +504,8 @@ def _defined_in(
     )
 
 
-def _select_symbols(
-    selection: Defines | DefinedIn, *, tree: FileTree, graph: Graph
+def _attached(
+    selection: Defines | DefinedIn | Settings, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Defines(of=of):
@@ -475,6 +514,8 @@ def _select_symbols(
                 for file in files_of(_select(of, tree=tree, graph=graph))
                 for symbol in graph.defines.get(file.path, ())
             )
+        case Settings():
+            return _settings(selection, tree=tree, graph=graph)
         case _:
             return _defined_in(
                 symbols_of(_select(selection.of, tree=tree, graph=graph)),
@@ -593,8 +634,8 @@ def _select(
             | Closure()
         ):
             return _walked(selection, tree=tree, graph=graph)
-        case Defines() | DefinedIn():
-            return _select_symbols(selection, tree=tree, graph=graph)
+        case Defines() | DefinedIn() | Settings():
+            return _attached(selection, tree=tree, graph=graph)
         case Union(parts=parts):
             return FrozenOrderedSet(
                 node
@@ -614,6 +655,13 @@ def _stored(
         case File():
             return FrozenOrderedSet(
                 found for found in (node,) if tree.file(node.path) == found
+            )
+        case Setting(file=file):
+            return FrozenOrderedSet(
+                found
+                for found in (node,)
+                if tree.file(file.path) == file
+                and graph.digest_of(node) is not None
             )
         case _:
             return FrozenOrderedSet(
@@ -636,4 +684,4 @@ def select(
     )
     ids = FrozenOrderedSet(symbol.id for symbol in symbols_of(found))
     symbols = (symbol for symbol in graph.symbols if symbol.id in ids)
-    return FrozenOrderedSet(chain(files, symbols))
+    return FrozenOrderedSet(chain(files, symbols, settings_of(found)))

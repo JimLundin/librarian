@@ -7,7 +7,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import edges, holds, keys, selection, symbols
+from librarian.core import edges, holds, keys, selection, settings, symbols
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -50,6 +50,8 @@ Scope: Final = keys.Scope
 Part: Final = keys.Part
 
 TYPED: Final = FrozenOrderedSet(EdgeKind)
+Settings: Final = selection.Settings
+key_path: Final = settings.key_path
 
 
 class Opener(Protocol):

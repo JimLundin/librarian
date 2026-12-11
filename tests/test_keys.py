@@ -338,7 +338,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 
 
 def test_a_check_key_hashes_one_canonical_document() -> None:
-    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[]}'
+    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,
