@@ -19,7 +19,14 @@ CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
 SITE_PACKAGES: Final = "site-packages"
-SEARCH_PATHS: Final = 'python -I -c "import sys; print(*sys.path, sep=chr(10))"'
+ENVIRONMENT_FILE: Final = "environment.json"
+ENVIRONMENT_FLAG: Final = f" --environment {{workdir}}/{ENVIRONMENT_FILE}"
+PYTHON_ENVIRONMENT: Final = (
+    "python -I -c 'import json, sys, importlib.metadata as m; "
+    'print(json.dumps({"paths": sys.path, "packages": [{"name": d.name, '
+    '"version": d.version, "files": [str(f) for f in d.files or ()]} '
+    "for d in m.distributions()]}))'"
+)
 MANIFEST_LEVELS: Final = 2
 
 
@@ -53,7 +60,28 @@ class IndexPlan:
     setup: FrozenList[str]
     commands: FrozenList[str]
     missing: FrozenList[Indexer]
-    search_paths: str | None
+    environment: str | None
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Package:
+    name: str
+    version: str
+    files: Listed[str]
+
+
+type Packages = Listed[Package]
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class PythonEnvironment:
+    paths: Listed[str]
+    packages: Packages
+
+
+NO_ENVIRONMENT: Final = PythonEnvironment(FrozenList(), FrozenList())
 
 
 class PyrightConfig(TypedDict, closed=True):
@@ -109,18 +137,20 @@ def wanted(files: Sequence[str]) -> FrozenList[Indexer]:
 def command_for(
     indexer: Indexer, *, has_tsconfig: bool, has_uv_lock: bool
 ) -> str:
-    prefix = UV_RUN if indexer.runs_in_uv and has_uv_lock else ""
-    suffix = (
+    in_uv = indexer.runs_in_uv and has_uv_lock
+    prefix = UV_RUN if in_uv else ""
+    environment = ENVIRONMENT_FLAG if in_uv else ""
+    tsconfig = (
         INFER_TSCONFIG if indexer.needs_tsconfig and not has_tsconfig else ""
     )
-    return prefix + indexer.command + suffix
+    return prefix + indexer.command + environment + tsconfig
 
 
-def search_paths_command(
+def environment_command(
     indexers: Sequence[Indexer], *, has_uv_lock: bool
 ) -> str | None:
     in_uv = has_uv_lock and any(indexer.runs_in_uv for indexer in indexers)
-    return UV_RUN + SEARCH_PATHS if in_uv else None
+    return UV_RUN + PYTHON_ENVIRONMENT if in_uv else None
 
 
 def _linked(root: PurePosixPath, path: PurePosixPath) -> bool:
@@ -165,7 +195,7 @@ def plan(
             for indexer in ready
         ),
         FrozenList(indexer for indexer in present if indexer not in ready),
-        search_paths_command(ready, has_uv_lock=has_uv_lock),
+        environment_command(ready, has_uv_lock=has_uv_lock),
     )
 
 

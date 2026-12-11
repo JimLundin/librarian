@@ -6,15 +6,15 @@ from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
 from librarian.core.graph import edges_from_names, is_test, start_walk, step
 from librarian.core.indexers import (
     INDEXERS,
-    SEARCH_PATHS,
+    PYTHON_ENVIRONMENT,
     IndexPlan,
     PyrightConfig,
     Tool,
     command_for,
     configured,
+    environment_command,
     plan,
     pyright_config,
-    search_paths_command,
     wanted,
 )
 from librarian.core.symbols import TopLevel
@@ -112,6 +112,7 @@ def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
 def test_python_runs_in_the_uv_environment_only_beside_a_uv_lock() -> None:
     assert command_for(PYTHON, has_tsconfig=True, has_uv_lock=True) == (
         f"uv run --frozen --all-packages {PYTHON.command}"
+        " --environment {workdir}/environment.json"
     )
     assert (
         command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=True)
@@ -148,16 +149,16 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
     )
 
 
-def test_python_reads_its_search_paths_only_in_the_uv_environment() -> None:
-    assert search_paths_command((RUST, PYTHON), has_uv_lock=True) == (
-        f"uv run --frozen --all-packages {SEARCH_PATHS}"
+def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
+    assert environment_command((RUST, PYTHON), has_uv_lock=True) == (
+        f"uv run --frozen --all-packages {PYTHON_ENVIRONMENT}"
     )
-    assert search_paths_command((PYTHON,), has_uv_lock=False) is None
-    assert search_paths_command((RUST,), has_uv_lock=True) is None
+    assert environment_command((PYTHON,), has_uv_lock=False) is None
+    assert environment_command((RUST,), has_uv_lock=True) is None
     assert (
         plan(
             ("a.py",), FrozenOrderedSet(), has_tsconfig=False, has_uv_lock=True
-        ).search_paths
+        ).environment
         is None
     )
 

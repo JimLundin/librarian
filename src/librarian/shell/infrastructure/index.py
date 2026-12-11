@@ -28,8 +28,12 @@ from pydantic import TypeAdapter, ValidationError
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
     CHECKOUT_LINK,
+    ENVIRONMENT_FILE,
+    NO_ENVIRONMENT,
     PYRIGHT_CONFIG,
+    Packages,
     PyrightConfig,
+    PythonEnvironment,
     Tool,
     pyright_config,
 )
@@ -50,6 +54,8 @@ lazy from librarian.core.indexers import IndexPlan
 
 META: Final = TypeAdapter(IndexMeta)
 CONFIG: Final = TypeAdapter(PyrightConfig)
+ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
+PACKAGES: Final = TypeAdapter(Packages)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
 NPM_CACHE: Final = "npm_config_cache"
 LOG_FLAGS: Final = O_WRONLY | O_CREAT | O_APPEND
@@ -179,13 +185,15 @@ class ProcessIndexer:
     def _prepare(self, root: Path, command: str) -> None:
         _ = self._started(root, command, captured=False)
 
-    def _search_paths(self, root: Path, command: str | None) -> FrozenList[str]:
+    def _environment(
+        self, root: Path, command: str | None
+    ) -> PythonEnvironment:
         match command:
             case None:
-                return FrozenList()
+                return NO_ENVIRONMENT
             case _:
-                return FrozenList(
-                    self._started(root, command, captured=True).splitlines()
+                return ENVIRONMENT.validate_json(
+                    self._started(root, command, captured=True)
                 )
 
     def _configure(self, root: Path, command: str | None) -> None:
@@ -194,16 +202,18 @@ class ProcessIndexer:
         self.workdir.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
-        config = pyright_config(
-            PurePosixPath(checkout), self._search_paths(root, command)
-        )
+        environment = self._environment(root, command)
+        config = pyright_config(PurePosixPath(checkout), environment.paths)
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
             CONFIG.dump_json(config)
+        )
+        _ = (self.workdir / ENVIRONMENT_FILE).write_bytes(
+            PACKAGES.dump_json(environment.packages)
         )
 
     def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None:
         _ = FrozenList(self._prepare(root, command) for command in plan.setup)
-        self._configure(root, plan.search_paths)
+        self._configure(root, plan.environment)
         parts = FrozenList(
             self._run(root, output, command, number)
             for number, command in enumerate(plan.commands)

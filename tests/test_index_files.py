@@ -1,6 +1,6 @@
 from dataclasses import dataclass, replace
 from fcntl import LOCK_EX, flock
-from shlex import join
+from shlex import join, split
 from sys import executable
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
@@ -10,10 +10,20 @@ import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import IndexPlan, PyrightConfig, Tool, plan
+from librarian.core.indexers import (
+    PYTHON_ENVIRONMENT,
+    IndexPlan,
+    Package,
+    PyrightConfig,
+    PythonEnvironment,
+    Tool,
+    plan,
+)
 from librarian.core.scip import NO_CONTENTS, IndexMeta
 from librarian.shell.infrastructure.index import (
     CONFIG,
+    ENVIRONMENT,
+    PACKAGES,
     REBUILD,
     Detached,
     IndexFiles,
@@ -229,17 +239,21 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     assert not files.busy()
 
 
-def test_a_build_links_the_checkout_beside_a_pyright_config(
+def test_a_build_links_the_checkout_beside_its_python_environment(
     tmp_path: Path,
 ) -> None:
     files = _files(tmp_path)
     root = _project(tmp_path)
     work = (tmp_path / "work").resolve()
+    environment = PythonEnvironment(
+        FrozenList((f"{root.resolve()}/src", "/elsewhere")),
+        FrozenList((Package("dep", "1.0", FrozenList(("dep.py",))),)),
+    )
     starter = _starter(
         tmp_path,
         {
-            _process(tmp_path, root, "paths", captured=True): Reply(
-                f"{root.resolve()}/src\n/elsewhere\n"
+            _process(tmp_path, root, "environment", captured=True): Reply(
+                ENVIRONMENT.dump_json(environment).decode()
             ),
             _process(
                 tmp_path, root, "index", str(work), OUTPUT, _part(tmp_path, 0)
@@ -250,7 +264,7 @@ def test_a_build_links_the_checkout_beside_a_pyright_config(
         FrozenList(),
         FrozenList(("index {workdir} --output {output}",)),
         FrozenList(),
-        "paths",
+        "environment",
     )
     _ = files.build(
         root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
@@ -263,6 +277,10 @@ def test_a_build_links_the_checkout_beside_a_pyright_config(
         pythonVersion="3.12",
         include=FrozenList(("checkout",)),
         extraPaths=FrozenList(("checkout", "checkout/src")),
+    )
+    assert (
+        PACKAGES.validate_json((work / "environment.json").read_bytes())
+        == environment.packages
     )
 
 
@@ -329,15 +347,14 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
         tmp_path,
         {
             _process(
-                tmp_path,
-                root,
-                *uv,
-                "python",
-                "-I",
-                "-c",
-                "import sys; print(*sys.path, sep=chr(10))",
-                captured=True,
-            ): Reply(f"{root.resolve()}/src\n"),
+                tmp_path, root, *uv, *split(PYTHON_ENVIRONMENT), captured=True
+            ): Reply(
+                ENVIRONMENT.dump_json(
+                    PythonEnvironment(
+                        FrozenList((f"{root.resolve()}/src",)), FrozenList()
+                    )
+                ).decode()
+            ),
             _process(
                 tmp_path,
                 root,
@@ -355,6 +372,8 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 OUTPUT,
                 _part(tmp_path, 0),
                 "--quiet",
+                "--environment",
+                f"{work}/environment.json",
             ): Reply(output=package),
         },
     )
