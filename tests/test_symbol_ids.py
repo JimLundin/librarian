@@ -37,7 +37,7 @@ IDS: Final = TypeAdapter(WireId)
 
 def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
     return SymbolId(
-        RepoPath(FrozenList(Segment(segment) for segment in segments)),
+        RepoPath(parts=FrozenList(Segment(segment) for segment in segments)),
         QualName(FrozenList(Name(name) for name in names)),
     )
 

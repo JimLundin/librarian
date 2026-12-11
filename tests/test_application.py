@@ -3,7 +3,11 @@ from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.diff import ChangeKind
@@ -140,8 +144,12 @@ def _claim(
     widening = found.resolve(FrozenList(reads))
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenList(Edit(target, aspect) for target in targets.values())
-    terms = Terms(edits, FrozenList(widening.values()), Intent(""))
+    edits = FrozenList(
+        Edit(target=target, aspect=aspect) for target in targets.values()
+    )
+    terms = Terms(
+        edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
+    )
     return found.claim(AgentName(agent), terms)
 
 
@@ -161,11 +169,11 @@ def _edit(
     target = ROOT / path
     decision = found.check_write(
         WriteRequest(
-            WRITE,
-            target,
-            str(ROOT),
-            agent,
-            {"file_path": str(target), "content": new.decode()},
+            tool=WRITE,
+            target=target,
+            cwd=str(ROOT),
+            agent=agent,
+            tool_input={"file_path": str(target), "content": new.decode()},
         )
     )
     assert decision is not None

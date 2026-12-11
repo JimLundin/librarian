@@ -1,6 +1,10 @@
 from pathlib import PurePosixPath
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
 from librarian.core.graph import edges_from_names, is_test, start_walk, step
@@ -49,14 +53,19 @@ def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
     helper = Edge(
         run, symbol("b.py::helper"), EdgeKind.CALL, path, Evidence.NAME
     )
-    assert edges_from_names(run, targets, None) == FrozenList((model, helper))
-    calls = edges_from_names(run, targets, (EdgeKind.CALL,))
+    assert edges_from_names(run, targets=targets, kinds=None) == FrozenList((
+        model,
+        helper,
+    ))
+    calls = edges_from_names(run, targets=targets, kinds=(EdgeKind.CALL,))
     assert calls == FrozenList((helper,))
 
 
 def test_a_walk_of_depth_zero_goes_nowhere() -> None:
-    assert not start_walk(symbols("a.py::a"), 0).frontier
-    assert start_walk(symbols("a.py::a"), 1).frontier == symbols("a.py::a")
+    assert not start_walk(symbols("a.py::a"), depth=0).frontier
+    assert start_walk(symbols("a.py::a"), depth=1).frontier == symbols(
+        "a.py::a"
+    )
 
 
 def test_a_step_reaches_new_users_and_remembers_them() -> None:
@@ -64,7 +73,7 @@ def test_a_step_reaches_new_users_and_remembers_them() -> None:
     uses = FrozenOrderedDict({
         a: FrozenList((Edge(b, a, EdgeKind.CALL, repo_path("b.py")),))
     })
-    walk = step(start_walk((a, z), None), uses, None)
+    walk = step(start_walk((a, z), depth=None), uses=uses, depth=None)
     assert walk.reached == FrozenOrderedDict({b: 1})
     assert walk.seen == FrozenOrderedSet((a, z, b))
     assert walk.frontier == FrozenList((b,))
@@ -88,10 +97,15 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
     tree = ("src/a.py", "tests/data/repos/imports-rs/Cargo.toml")
     assert plan(
         tree,
-        FrozenOrderedSet((Tool.RUSTUP,)),
+        installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=True,
         has_uv_lock=False,
-    ) == IndexPlan(FrozenList(), FrozenList(), FrozenList((PYTHON,)), None)
+    ) == IndexPlan(
+        setup=FrozenList(),
+        commands=FrozenList(),
+        missing=FrozenList((PYTHON,)),
+        environment=None,
+    )
     assert wanted(("rust/Cargo.toml",)) == FrozenList((RUST,))
 
 
@@ -127,25 +141,25 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
     files = ("src/a.py", "app.ts", "Cargo.toml")
     assert plan(
         files,
-        FrozenOrderedSet((Tool.RUSTUP,)),
+        installed=FrozenOrderedSet((Tool.RUSTUP,)),
         has_tsconfig=True,
         has_uv_lock=False,
     ) == IndexPlan(
-        RUST.setup,
-        FrozenList((RUST.command,)),
-        FrozenList((PYTHON, TYPESCRIPT)),
-        None,
+        setup=RUST.setup,
+        commands=FrozenList((RUST.command,)),
+        missing=FrozenList((PYTHON, TYPESCRIPT)),
+        environment=None,
     )
     assert plan(
         files,
-        FrozenOrderedSet((Tool.NPX,)),
+        installed=FrozenOrderedSet((Tool.NPX,)),
         has_tsconfig=True,
         has_uv_lock=False,
     ) == IndexPlan(
-        FrozenList(),
-        FrozenList((PYTHON.command, TYPESCRIPT.command)),
-        FrozenList((RUST,)),
-        None,
+        setup=FrozenList(),
+        commands=FrozenList((PYTHON.command, TYPESCRIPT.command)),
+        missing=FrozenList((RUST,)),
+        environment=None,
     )
 
 
@@ -157,7 +171,10 @@ def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
     assert environment_command((RUST,), has_uv_lock=True) is None
     assert (
         plan(
-            ("a.py",), FrozenOrderedSet(), has_tsconfig=False, has_uv_lock=True
+            ("a.py",),
+            installed=FrozenOrderedSet(),
+            has_tsconfig=False,
+            has_uv_lock=True,
         ).environment
         is None
     )
@@ -166,7 +183,7 @@ def test_python_reads_its_environment_only_in_the_uv_environment() -> None:
 def test_pyright_imports_the_checkout_roots_through_the_link() -> None:
     assert pyright_config(
         PurePosixPath("/repo"),
-        (
+        search_paths=(
             "/usr/lib/python3.15",
             "/repo/.venv/lib/python3.15/site-packages",
             "/repo/packages/a/src",

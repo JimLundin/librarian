@@ -38,11 +38,11 @@ CHECK: Final = CheckName("lint")
 FILES: Final = (("a.py", "1a"), ("b.py", "2b"), ("tests/test_a.py", "3c"))
 
 
-SCOPE: Final = Scope(repo_path("src"), None)
+SCOPE: Final = Scope(path=repo_path("src"), part=None)
 PINS: Final = FrozenOrderedDict[Tool, Version]((
     (Tool("ruff"), Version("0.17.6")),
 ))
-RUN: Final = CheckRun(CHECK, SCOPE, PINS)
+RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS)
 
 
 def _session() -> KeySession:
@@ -51,15 +51,19 @@ def _session() -> KeySession:
     tree = file_tree(paths)
     imports = import_graph(
         FrozenList((
-            FileImport("a.py", "b.py"),
-            FileImport("tests/test_a.py", "a.py"),
+            FileImport(path="a.py", target="b.py"),
+            FileImport(path="tests/test_a.py", target="a.py"),
         )),
-        tree,
+        tree=tree,
     )
     digests = FrozenOrderedDict(
         (repo_path(path), Digest(digest)) for path, digest in FILES
     )
-    return KeySession(tree, Graph.of(imports, (), ()), digests)
+    return KeySession(
+        tree=tree,
+        graph=Graph.of(imports, symbols=(), edges=()),
+        digests=digests,
+    )
 
 
 def _opened(application: FakeApplication) -> Keys:
@@ -74,23 +78,33 @@ def _keys() -> Keys:
 
 def _exactly(keys: Keys, *texts: str) -> Union:
     return Union(
-        FrozenList(Exactly(tracked_file(keys.tree, text)) for text in texts)
+        parts=FrozenList(
+            Exactly(file=tracked_file(keys.tree, text)) for text in texts
+        )
     )
 
 
 def _module(keys: Keys) -> Selection:
     seed = _exactly(keys, "a.py")
     return Union(
-        FrozenList((seed, Closure(Imports(seed, Under(keys.tree.root)))))
+        parts=FrozenList((
+            seed,
+            Closure(
+                step=Imports(of=seed, within=Under(directory=keys.tree.root))
+            ),
+        ))
     )
 
 
 def _reaching(keys: Keys) -> Selection:
     module = _module(keys)
     tests = OfRole(
-        Closure(ImportedBy(module, Under(keys.tree.root))), Role.TEST
+        of=Closure(
+            step=ImportedBy(of=module, within=Under(directory=keys.tree.root))
+        ),
+        role=Role.TEST,
     )
-    return Union(FrozenList((module, tests)))
+    return Union(parts=FrozenList((module, tests)))
 
 
 def _key(keys: Keys, selection: Selection) -> Key:
@@ -114,7 +128,9 @@ def test_a_module_reads_what_it_imports() -> None:
 
 def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
     keys = _keys()
-    assert _key(keys, _reaching(keys)) == _key(keys, Under(keys.tree.root))
+    assert _key(keys, _reaching(keys)) == _key(
+        keys, Under(directory=keys.tree.root)
+    )
 
 
 def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
@@ -138,7 +154,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
 
 def _digested(keys: Keys, digest: Digest) -> Key:
     inputs = FrozenOrderedDict(((InputName("schema"), digest),))
-    run = CheckRun(CHECK, SCOPE, PINS, inputs)
+    run = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=inputs)
     return keys.key(run, _exactly(keys, "a.py"))
 
 
@@ -153,6 +169,8 @@ def test_a_scope_in_a_part_keys_apart_from_one_without() -> None:
     keys = _keys()
     reads = _exactly(keys, "a.py")
     path = repo_path("tests")
-    alone = CheckRun(CHECK, Scope(path, None), PINS)
-    within = CheckRun(CHECK, Scope(path, Part(path)), PINS)
+    alone = CheckRun(check=CHECK, scope=Scope(path=path, part=None), pins=PINS)
+    within = CheckRun(
+        check=CHECK, scope=Scope(path=path, part=Part(path=path)), pins=PINS
+    )
     assert keys.key(alone, reads) != keys.key(within, reads)

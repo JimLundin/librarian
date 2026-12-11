@@ -44,13 +44,15 @@ MODULE: Final = "<module>"
 
 
 def _ran(*starts: CodeStart | ModuleStart) -> FrozenOrderedSet[SymbolId]:
-    return ran(FrozenList(extract(CALC, SOURCE.encode()).values()), starts)
+    return ran(
+        FrozenList(extract(CALC, SOURCE.encode()).values()), starts=starts
+    )
 
 
 def test_code_maps_to_the_innermost_declaration_holding_its_first_line() -> (
     None
 ):
-    assert _ran(CodeStart(CALC, 9)) == FrozenOrderedSet((
+    assert _ran(CodeStart(path=CALC, line=9)) == FrozenOrderedSet((
         symbol("calc.py::Box.size"),
         symbol("calc.py::<toplevel>"),
         symbol("calc.py::RATE"),
@@ -58,11 +60,11 @@ def test_code_maps_to_the_innermost_declaration_holding_its_first_line() -> (
 
 
 def test_module_code_maps_to_the_toplevel_and_constants() -> None:
-    assert _ran(ModuleStart(CALC)) == FrozenOrderedSet((
+    assert _ran(ModuleStart(path=CALC)) == FrozenOrderedSet((
         symbol("calc.py::<toplevel>"),
         symbol("calc.py::RATE"),
     ))
 
 
 def test_code_outside_the_given_files_maps_to_nothing() -> None:
-    assert not _ran(CodeStart(repo_path("other.py"), 1))
+    assert not _ran(CodeStart(path=repo_path("other.py"), line=1))

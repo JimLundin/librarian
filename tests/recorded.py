@@ -49,7 +49,7 @@ def present(
     sources: Mapping[str, bytes], mtime_ns: int = 0
 ) -> FrozenOrderedDict[str, FileStat]:
     return FrozenOrderedDict(
-        (path, FileStat(mtime_ns, len(sources[path])))
+        (path, FileStat(mtime_ns=mtime_ns, size=len(sources[path])))
         for path in graphed(FrozenList(sources))
     )
 
@@ -58,7 +58,7 @@ def stored(
     graph: GraphStore, sources: Mapping[str, bytes], mtime_ns: int = 0
 ) -> SyncReport:
     found = present(sources, mtime_ns)
-    return graph.store(found, read_files(graph.stale(found), sources))
+    return graph.store(found, read_files(graph.stale(found), contents=sources))
 
 
 @final
@@ -69,14 +69,14 @@ class RecordedRepo:
 
     def graph_of(self) -> Graph:
         return Graph.of(
-            import_graph(self.graph.file_imports(), self.tree),
-            self.graph.stored_symbols(),
-            self.graph.symbol_edges(),
+            import_graph(self.graph.file_imports(), tree=self.tree),
+            symbols=self.graph.stored_symbols(),
+            edges=self.graph.symbol_edges(),
         )
 
     def selected(self, selection: Selection) -> FrozenList[File]:
         return FrozenList(
-            files_of(select(selection, self.tree, self.graph_of()))
+            files_of(select(selection, tree=self.tree, graph=self.graph_of()))
         )
 
 

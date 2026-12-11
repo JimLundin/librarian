@@ -1,10 +1,14 @@
 import re
-from dataclasses import dataclass
 from itertools import chain
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.edges import (
     Edge,
@@ -27,28 +31,28 @@ TEST_MODULES: Final = FrozenOrderedSet(("tests", "test"))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class NameUse:
     src: WireId
     path: WirePath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class NameLink:
     src: SymbolId
     target: Symbol
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class SymbolImport:
     path: WirePath
     target: WireId
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Walk:
     reached: FrozenOrderedDict[SymbolId, int]
     seen: FrozenOrderedSet[SymbolId]
@@ -57,7 +61,7 @@ class Walk:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Impact:
     reach: FrozenOrderedDict[SymbolId, int]
     tests: FrozenList[SymbolId]
@@ -65,6 +69,7 @@ class Impact:
 
 def edges_to(
     symbol_id: SymbolId,
+    *,
     scip: Sequence[Edge],
     names: Sequence[NameUse],
     target: Symbol | None,
@@ -99,25 +104,33 @@ def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
 
 def edges_from_names(
     symbol_id: SymbolId,
+    *,
     targets: Sequence[Symbol],
     kinds: Sequence[EdgeKind] | None,
 ) -> FrozenList[Edge]:
     return of_kinds(
         name_edges(
-            FrozenList(NameLink(symbol_id, target) for target in targets)
+            FrozenList(
+                NameLink(src=symbol_id, target=target) for target in targets
+            )
         ),
         kinds,
     )
 
 
-def start_walk(seeds: Sequence[SymbolId], depth: int | None) -> Walk:
+def start_walk(seeds: Sequence[SymbolId], *, depth: int | None) -> Walk:
     start = FrozenOrderedSet(seeds)
     frontier = start if depth is None or depth > 0 else FrozenOrderedSet()
-    return Walk(FrozenOrderedDict(), start, FrozenList(frontier), 0)
+    return Walk(
+        reached=FrozenOrderedDict(),
+        seen=start,
+        frontier=FrozenList(frontier),
+        distance=0,
+    )
 
 
 def step(
-    walk: Walk, uses: Mapping[SymbolId, Sequence[Edge]], depth: int | None
+    walk: Walk, *, uses: Mapping[SymbolId, Sequence[Edge]], depth: int | None
 ) -> Walk:
     new = FrozenOrderedSet(
         edge.src
@@ -128,10 +141,11 @@ def step(
     distance = walk.distance + 1
     expand = depth is None or distance < depth
     return Walk(
-        walk.reached | FrozenOrderedDict((sid, distance) for sid in new),
-        walk.seen | new,
-        FrozenList(new if expand else ()),
-        distance,
+        reached=walk.reached
+        | FrozenOrderedDict((sid, distance) for sid in new),
+        seen=walk.seen | new,
+        frontier=FrozenList(new if expand else ()),
+        distance=distance,
     )
 
 
@@ -181,11 +195,11 @@ def nearest_first(
 
 
 def _file_import(use: SymbolImport) -> FileImport:
-    return FileImport(str(use.path), str(use.target.path))
+    return FileImport(path=str(use.path), target=str(use.target.path))
 
 
 def file_imports(
-    names: Sequence[SymbolImport], reach: Mapping[str, FrozenOrderedSet[str]]
+    names: Sequence[SymbolImport], *, reach: Mapping[str, FrozenOrderedSet[str]]
 ) -> FrozenList[FileImport]:
     found = (_file_import(use) for use in names)
     imported = (
@@ -195,9 +209,14 @@ def file_imports(
         or use.target in reach.get(use.path, FrozenOrderedSet[str]())
     )
     resolved = (
-        FileImport(path, target)
+        FileImport(path=path, target=target)
         for path, targets in reach.items()
         for target in targets
         if target != path
     )
-    return FrozenList(sorted(FrozenOrderedSet((*imported, *resolved))))
+    return FrozenList(
+        sorted(
+            FrozenOrderedSet((*imported, *resolved)),
+            key=lambda each: (each.path, each.target),
+        )
+    )

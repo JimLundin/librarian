@@ -144,7 +144,9 @@ class HoldStore:
             match planned.grant:
                 case None:
                     return ClaimResult(
-                        FrozenList(), planned.conflicts, planned.error
+                        granted=FrozenList(),
+                        conflicts=planned.conflicts,
+                        error=planned.error,
                     )
                 case grant:
                     granted = fetch(
@@ -160,7 +162,9 @@ class HoldStore:
                             now + self.ttl,
                         ),
                     )
-                    return ClaimResult(granted, FrozenList(), None)
+                    return ClaimResult(
+                        granted=granted, conflicts=FrozenList(), error=None
+                    )
 
     def renew(self, agent: AgentName) -> int:
         now = self.clock()

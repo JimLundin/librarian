@@ -22,7 +22,11 @@ from sys import executable
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from pydantic import TypeAdapter, ValidationError
 
 from librarian.core.graph import NO_INDEX
@@ -203,7 +207,9 @@ class ProcessIndexer:
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
         environment = self._environment(root, command)
-        config = pyright_config(PurePosixPath(checkout), environment.paths)
+        config = pyright_config(
+            PurePosixPath(checkout), search_paths=environment.paths
+        )
         _ = (self.workdir / PYRIGHT_CONFIG).write_bytes(
             CONFIG.dump_json(config)
         )

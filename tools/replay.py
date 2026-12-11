@@ -93,9 +93,9 @@ DROPPED_ENV: Final = FrozenOrderedSet(("VIRTUAL_ENV", "PYTHONPATH"))
 
 
 RUN: Final = CheckRun(
-    CheckName("tests"),
-    Scope(read_path("tests"), None),
-    FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
+    check=CheckName("tests"),
+    scope=Scope(path=read_path("tests"), part=None),
+    pins=FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
 )
 
 

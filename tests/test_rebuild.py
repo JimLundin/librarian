@@ -26,7 +26,12 @@ def test_rebuild_builds_the_named_repository(
 def test_rebuild_names_each_missing_indexer(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    plan = IndexPlan(FrozenList(), FrozenList(), INDEXERS, None)
+    plan = IndexPlan(
+        setup=FrozenList(),
+        commands=FrozenList(),
+        missing=INDEXERS,
+        environment=None,
+    )
     opener = FakeOpener(FakeApplication(plan=plan))
     assert main(["rebuild", str(tmp_path)], ENVIRONMENT, opener) == OK
     assert capsys.readouterr().err == "".join(map(missing_message, INDEXERS))

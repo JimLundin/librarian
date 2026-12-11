@@ -1,4 +1,3 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from fnmatch import fnmatchcase
 from itertools import islice
@@ -6,8 +5,13 @@ from pathlib import PurePosixPath
 from typing import Annotated, Final, NewType, final, override
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import PlainSerializer, PlainValidator
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.grouping import group
 
@@ -80,14 +84,14 @@ SOURCE_DIRECTORIES: Final = FrozenOrderedSet((Segment("src"),))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class InvalidSegment:
     text: str
     fault: Fault
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class InvalidPath:
     text: str
     segment: InvalidSegment
@@ -99,7 +103,7 @@ class InvalidPath:
 
 
 @final
-@dataclass(frozen=True, slots=True, order=True)
+@record
 class RepoPath:
     parts: FrozenList[Segment]
 
@@ -107,15 +111,18 @@ class RepoPath:
     def __str__(self) -> str:
         return SEPARATOR.join(self.parts)
 
+    def __lt__(self, other: RepoPath) -> bool:
+        return self.parts < other.parts
+
     def child(self, name: Segment) -> RepoPath:
-        return RepoPath(FrozenList((*self.parts, name)))
+        return RepoPath(parts=FrozenList((*self.parts, name)))
 
 
-ROOT: Final = RepoPath(FrozenList())
+ROOT: Final = RepoPath(parts=FrozenList())
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class File:
     path: RepoPath
     language: Language
@@ -123,32 +130,32 @@ class File:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Directory:
     path: RepoPath
     children: FrozenList[Directory | File]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Untracked:
     path: RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class NotAFile:
     path: RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class NotADirectory:
     path: RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FileTree:
     root: Directory
     nodes: FrozenOrderedDict[RepoPath, Directory | File]
@@ -160,26 +167,26 @@ class FileTree:
             case Directory() as found:
                 return found
             case File():
-                return NotADirectory(path)
+                return NotADirectory(path=path)
             case _:
-                return Untracked(path)
+                return Untracked(path=path)
 
     def file(self, path: RepoPath) -> File | Untracked | NotAFile:
         match self.nodes.get(path):
             case File() as found:
                 return found
             case Directory():
-                return NotAFile(path)
+                return NotAFile(path=path)
             case _:
-                return Untracked(path)
+                return Untracked(path=path)
 
 
 def parse_segment(text: str) -> Segment | InvalidSegment:
     match FAULTS.get(text):
         case Fault() as fault:
-            return InvalidSegment(text, fault)
+            return InvalidSegment(text=text, fault=fault)
         case _ if SEPARATOR in text:
-            return InvalidSegment(text, Fault.SEPARATOR)
+            return InvalidSegment(text=text, fault=Fault.SEPARATOR)
         case _:
             return Segment(text)
 
@@ -190,10 +197,12 @@ def parse_path(text: str) -> RepoPath | InvalidPath:
         found for found in parsed if isinstance(found, InvalidSegment)
     ):
         case [first, *_]:
-            return InvalidPath(text, first)
+            return InvalidPath(text=text, segment=first)
         case _:
             return RepoPath(
-                FrozenList(found for found in parsed if isinstance(found, str))
+                parts=FrozenList(
+                    found for found in parsed if isinstance(found, str)
+                )
             )
 
 
@@ -237,7 +246,7 @@ def _test_name(name: Segment) -> bool:
     return any(fnmatchcase(name, pattern) for pattern in TEST_NAMES)
 
 
-def role_of(path: RepoPath, language: Language) -> Role:
+def role_of(path: RepoPath, *, language: Language) -> Role:
     match path.parts:
         case [*directories, name] if _test_name(
             name
@@ -258,18 +267,20 @@ def role_of(path: RepoPath, language: Language) -> Role:
 
 def classify(path: RepoPath) -> File:
     language = language_of(path)
-    return File(path, language, role_of(path, language))
+    return File(
+        path=path, language=language, role=role_of(path, language=language)
+    )
 
 
-def _node(path: RepoPath, files: Sequence[File]) -> Directory | File:
+def _node(path: RepoPath, *, files: Sequence[File]) -> Directory | File:
     match files:
         case [File(path=found) as only] if found == path:
             return only
         case _:
-            return _directory(path, files)
+            return _directory(path, files=files)
 
 
-def _directory(path: RepoPath, files: Sequence[File]) -> Directory:
+def _directory(path: RepoPath, *, files: Sequence[File]) -> Directory:
     depth = len(path.parts)
     groups = group(
         FrozenList(
@@ -277,9 +288,9 @@ def _directory(path: RepoPath, files: Sequence[File]) -> Directory:
         )
     )
     return Directory(
-        path,
-        FrozenList(
-            _node(path.child(name), FrozenList(members))
+        path=path,
+        children=FrozenList(
+            _node(path.child(name), files=FrozenList(members))
             for name, members in groups.items()
         ),
     )
@@ -299,8 +310,11 @@ def _nodes(node: Directory | File) -> FrozenList[Directory | File]:
 def file_tree(paths: Sequence[RepoPath]) -> FileTree:
     root = _directory(
         ROOT,
-        FrozenList(classify(path) for path in sorted(FrozenOrderedSet(paths))),
+        files=FrozenList(
+            classify(path) for path in sorted(FrozenOrderedSet(paths))
+        ),
     )
     return FileTree(
-        root, FrozenOrderedDict((node.path, node) for node in _nodes(root))
+        root=root,
+        nodes=FrozenOrderedDict((node.path, node) for node in _nodes(root)),
     )

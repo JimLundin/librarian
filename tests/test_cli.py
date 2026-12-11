@@ -34,11 +34,11 @@ BLOCKED: Final = Decision(
     message="billing.py::total: you write its body, b writes its body",
 )
 CHANGED_MAP: Final = CodeMap(
-    "HEAD",
-    EMPTY_MAP.symbols,
-    EMPTY_MAP.edges,
-    EMPTY_MAP.changes,
-    EMPTY_MAP.impact,
+    base="HEAD",
+    symbols=EMPTY_MAP.symbols,
+    edges=EMPTY_MAP.edges,
+    changes=EMPTY_MAP.changes,
+    impact=EMPTY_MAP.impact,
 )
 
 

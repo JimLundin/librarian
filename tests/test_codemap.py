@@ -32,18 +32,26 @@ NAMED: Final = Edge(TOTAL.id, TEST.id, EdgeKind.REF, SOURCE, Evidence.NAME)
 STRAY: Final = Edge(TOTAL.id, symbol("c.py::gone"), EdgeKind.CALL, SOURCE)
 SELF: Final = Edge(TOTAL.id, TOTAL.id, EdgeKind.CALL, SOURCE)
 CHANGED: Final = CodeMap(
-    "main",
-    FrozenList((TOTAL, TEST)),
-    FrozenList((CALL, CALL, NAMED, STRAY, SELF)),
-    FrozenList((Change(TOTAL.id, ChangeKind.SIGNATURE, symbol("a/b.py::")),)),
-    Impact(FrozenOrderedDict({TEST.id: 1}), FrozenList((TEST.id,))),
+    base="main",
+    symbols=FrozenList((TOTAL, TEST)),
+    edges=FrozenList((CALL, CALL, NAMED, STRAY, SELF)),
+    changes=FrozenList((
+        Change(
+            symbol_id=TOTAL.id,
+            kind=ChangeKind.SIGNATURE,
+            parent=symbol("a/b.py::"),
+        ),
+    )),
+    impact=Impact(
+        reach=FrozenOrderedDict({TEST.id: 1}), tests=FrozenList((TEST.id,))
+    ),
 )
 PLAIN: Final = CodeMap(
-    None,
-    FrozenList((TOTAL,)),
-    FrozenList(),
-    FrozenList(),
-    Impact(FrozenOrderedDict(), FrozenList()),
+    base=None,
+    symbols=FrozenList((TOTAL,)),
+    edges=FrozenList(),
+    changes=FrozenList(),
+    impact=Impact(reach=FrozenOrderedDict(), tests=FrozenList()),
 )
 
 
@@ -57,7 +65,7 @@ def test_files_are_grouped_under_each_of_their_directories() -> None:
 
 
 def test_drawn_edges_join_two_mapped_symbols_once() -> None:
-    assert drawn_edges(CHANGED.symbols, CHANGED.edges) == FrozenList((
+    assert drawn_edges(CHANGED.symbols, edges=CHANGED.edges) == FrozenList((
         CALL,
         NAMED,
     ))
@@ -94,11 +102,11 @@ def test_map_data_marks_tests_changes_and_impact() -> None:
 
 def test_embedded_data_cannot_close_its_script() -> None:
     hostile = CodeMap(
-        "</script><script>alert(1)</script>",
-        PLAIN.symbols,
-        PLAIN.edges,
-        PLAIN.changes,
-        PLAIN.impact,
+        base="</script><script>alert(1)</script>",
+        symbols=PLAIN.symbols,
+        edges=PLAIN.edges,
+        changes=PLAIN.changes,
+        impact=PLAIN.impact,
     )
     found = embedded(map_data(hostile))
     assert ("<" in found, MAP_DATA.validate_json(found)) == (

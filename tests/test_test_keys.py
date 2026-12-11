@@ -3,7 +3,11 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
@@ -35,9 +39,9 @@ lazy from librarian.core.keys import Key
 lazy from librarian.core.tree import RepoPath
 
 RUN: Final = CheckRun(
-    CheckName("tests"),
-    Scope(repo_path("tests"), None),
-    FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
+    check=CheckName("tests"),
+    scope=Scope(path=repo_path("tests"), part=None),
+    pins=FrozenOrderedDict(((Tool("pytest"), Version("9")),)),
 )
 CALC: Final = """class Base:
     kind = "base"
@@ -138,13 +142,13 @@ def _digest(text: str) -> Digest:
 def _recording(name: str, ran: Sequence[str], *opened: str) -> Recording:
     test = f"{name}.py"
     return Recording(
-        repo_path(test),
-        _digest(SOURCES[test]),
-        Commit("recorded"),
-        FrozenOrderedSet(
+        test=repo_path(test),
+        content=_digest(SOURCES[test]),
+        commit=Commit("recorded"),
+        symbols=FrozenOrderedSet(
             symbols(*ran, f"{test}::<toplevel>", f"{test}::{name}")
         ),
-        FrozenOrderedSet(map(repo_path, opened)),
+        opened=FrozenOrderedSet(map(repo_path, opened)),
     )
 
 
@@ -188,17 +192,22 @@ def _session(sources: Mapping[str, str]) -> KeySession:
         for each in extract(path, sources[str(path)].encode()).values()
     )
     return KeySession(
-        tree,
-        Graph.of(import_graph((), tree), found, EDGES),
-        FrozenOrderedDict(
+        tree=tree,
+        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
+        digests=FrozenOrderedDict(
             (path, _digest(sources[str(path)])) for path in paths
         ),
     )
 
 
 def _key(session: KeySession, reads: Sequence[Read]) -> Key:
-    claim = Claim(RUN, FrozenList(), FrozenList(reads), Intent("check"))
-    return fingerprint(claim, session)
+    claim = Claim(
+        holder=RUN,
+        writes=FrozenList(),
+        reads=FrozenList(reads),
+        intent=Intent("check"),
+    )
+    return fingerprint(claim, session=session)
 
 
 def _test_key(
@@ -208,7 +217,7 @@ def _test_key(
 ) -> Key:
     test = tracked_file(session.tree, f"{name}.py")
     found = recordings.get(test.path)
-    return _key(session, reads_for_test(test, found, session))
+    return _key(session, reads_for_test(test, recording=found, session=session))
 
 
 def _changed(path: str, text: str) -> FrozenOrderedSet[str]:
@@ -250,14 +259,16 @@ def test_a_changed_data_file_rekeys_only_the_test_that_opened_it() -> None:
 
 
 def _static(session: KeySession, test: str) -> Key:
-    exactly = Exactly(tracked_file(session.tree, test))
+    exactly = Exactly(file=tracked_file(session.tree, test))
     uses = Uses(
-        Defines(exactly),
-        Defines(Under(session.tree.root)),
-        FrozenOrderedSet(EdgeKind),
+        of=Defines(of=exactly),
+        within=Defines(of=Under(directory=session.tree.root)),
+        kinds=FrozenOrderedSet(EdgeKind),
     )
-    reads = Union(FrozenList((exactly, Closure(uses))))
-    return _key(session, FrozenList((Read(reads, Aspect.BODY),)))
+    reads = Union(parts=FrozenList((exactly, Closure(step=uses))))
+    return _key(
+        session, FrozenList((Read(selection=reads, aspect=Aspect.BODY),))
+    )
 
 
 def test_a_test_without_a_recording_is_keyed_by_its_static_claim() -> None:
@@ -291,10 +302,10 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
     session = _session(sources)
     test = tracked_file(session.tree, "tests/test_record.py")
     recording = Recording(
-        test.path,
-        _digest(sources["tests/test_record.py"]),
-        Commit("recorded"),
-        FrozenOrderedSet(
+        test=test.path,
+        content=_digest(sources["tests/test_record.py"]),
+        commit=Commit("recorded"),
+        symbols=FrozenOrderedSet(
             symbols(
                 "src/pkg/wire.py::item",
                 "tools/recordings.py::repo_digest",
@@ -303,9 +314,11 @@ def _nested_key(sources: Mapping[str, str]) -> Key:
                 "tests/test_record.py::test_record",
             )
         ),
-        FrozenOrderedSet(),
+        opened=FrozenOrderedSet(),
     )
-    return _key(session, reads_for_test(test, recording, session))
+    return _key(
+        session, reads_for_test(test, recording=recording, session=session)
+    )
 
 
 @pytest.mark.parametrize(

@@ -1,7 +1,7 @@
-from dataclasses import dataclass
 from typing import NewType, final
 
 from standards_runtime.collections import FrozenOrderedDict
+from standards_runtime.records import record
 
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.selection import Graph
@@ -15,20 +15,20 @@ Key = NewType("Key", str)
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Part:
     path: RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Scope:
     path: RepoPath
     part: Part | None
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class KeySession:
     tree: FileTree
     graph: Graph

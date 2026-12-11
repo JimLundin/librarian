@@ -1,10 +1,10 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from standards_runtime.records import record
 
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.wire import Listed
@@ -36,7 +36,7 @@ class Tool(StrEnum):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Indexer:
     language: str
     tool: Tool
@@ -55,7 +55,7 @@ class Indexer:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class IndexPlan:
     setup: FrozenList[str]
     commands: FrozenList[str]
@@ -64,7 +64,7 @@ class IndexPlan:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Package:
     name: str
     version: str
@@ -75,13 +75,15 @@ type Packages = Listed[Package]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class PythonEnvironment:
     paths: Listed[str]
     packages: Packages
 
 
-NO_ENVIRONMENT: Final = PythonEnvironment(FrozenList(), FrozenList())
+NO_ENVIRONMENT: Final = PythonEnvironment(
+    paths=FrozenList(), packages=FrozenList()
+)
 
 
 class PyrightConfig(TypedDict, closed=True):
@@ -92,34 +94,41 @@ class PyrightConfig(TypedDict, closed=True):
 
 INDEXERS: Final = FrozenList((
     Indexer(
-        "python",
-        Tool.NPX,
-        FrozenList(),
-        f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --output {{output}} --quiet",
-        FrozenOrderedSet((".py", ".pyi")),
-        FrozenOrderedSet(),
+        language="python",
+        tool=Tool.NPX,
+        setup=FrozenList(),
+        command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --output {{output}} --quiet",
+        suffixes=FrozenOrderedSet((".py", ".pyi")),
+        names=FrozenOrderedSet(),
         needs_tsconfig=False,
         runs_in_uv=True,
     ),
     Indexer(
-        "typescript",
-        Tool.NPX,
-        FrozenList(),
-        f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
-        FrozenOrderedSet((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx")),
-        FrozenOrderedSet(),
+        language="typescript",
+        tool=Tool.NPX,
+        setup=FrozenList(),
+        command=f"npx --yes {SCIP_TYPESCRIPT} index --output {{output}}",
+        suffixes=FrozenOrderedSet((
+            ".ts",
+            ".tsx",
+            ".mts",
+            ".cts",
+            ".js",
+            ".jsx",
+        )),
+        names=FrozenOrderedSet(),
         needs_tsconfig=True,
         runs_in_uv=False,
     ),
     Indexer(
-        "rust",
-        Tool.RUSTUP,
-        FrozenList((
+        language="rust",
+        tool=Tool.RUSTUP,
+        setup=FrozenList((
             f"rustup component add --toolchain {RUST_TOOLCHAIN} rust-analyzer",
         )),
-        f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}",
-        FrozenOrderedSet(),
-        FrozenOrderedSet(("Cargo.toml",)),
+        command=f"rustup run {RUST_TOOLCHAIN} rust-analyzer scip . --output {{output}}",
+        suffixes=FrozenOrderedSet(),
+        names=FrozenOrderedSet(("Cargo.toml",)),
         needs_tsconfig=False,
         runs_in_uv=False,
     ),
@@ -153,19 +162,19 @@ def environment_command(
     return UV_RUN + PYTHON_ENVIRONMENT if in_uv else None
 
 
-def _linked(root: PurePosixPath, path: PurePosixPath) -> bool:
+def _linked(root: PurePosixPath, *, path: PurePosixPath) -> bool:
     return path.is_relative_to(root) and path.name != SITE_PACKAGES
 
 
 def pyright_config(
-    root: PurePosixPath, search_paths: Sequence[str]
+    root: PurePosixPath, *, search_paths: Sequence[str]
 ) -> PyrightConfig:
     linked = FrozenOrderedSet((
         CHECKOUT_LINK,
         *(
             str(PurePosixPath(CHECKOUT_LINK, path.relative_to(root)))
             for path in map(PurePosixPath, search_paths)
-            if _linked(root, path)
+            if _linked(root, path=path)
         ),
     ))
     return {
@@ -177,8 +186,8 @@ def pyright_config(
 
 def plan(
     files: Sequence[str],
-    installed: FrozenOrderedSet[Tool],
     *,
+    installed: FrozenOrderedSet[Tool],
     has_tsconfig: bool,
     has_uv_lock: bool,
 ) -> IndexPlan:
@@ -187,20 +196,27 @@ def plan(
         indexer for indexer in present if indexer.tool in installed
     )
     return IndexPlan(
-        FrozenList(step for indexer in ready for step in indexer.setup),
-        FrozenList(
+        setup=FrozenList(step for indexer in ready for step in indexer.setup),
+        commands=FrozenList(
             command_for(
                 indexer, has_tsconfig=has_tsconfig, has_uv_lock=has_uv_lock
             )
             for indexer in ready
         ),
-        FrozenList(indexer for indexer in present if indexer not in ready),
-        environment_command(ready, has_uv_lock=has_uv_lock),
+        missing=FrozenList(
+            indexer for indexer in present if indexer not in ready
+        ),
+        environment=environment_command(ready, has_uv_lock=has_uv_lock),
     )
 
 
 def given(commands: Sequence[str]) -> IndexPlan:
-    return IndexPlan(FrozenList(), FrozenList(commands), FrozenList(), None)
+    return IndexPlan(
+        setup=FrozenList(),
+        commands=FrozenList(commands),
+        missing=FrozenList(),
+        environment=None,
+    )
 
 
 def missing_message(indexer: Indexer) -> str:
@@ -218,14 +234,14 @@ def indexed(path: str) -> bool:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class IndexSource:
     commands: FrozenList[str]
     changed: FrozenList[str] | None
     staged: FrozenList[str]
 
 
-def _outdated(built: IndexMeta, source: IndexSource) -> bool:
+def _outdated(built: IndexMeta, *, source: IndexSource) -> bool:
     match source.changed:
         case None:
             return True
@@ -235,9 +251,9 @@ def _outdated(built: IndexMeta, source: IndexSource) -> bool:
             )
 
 
-def stale(built: IndexMeta | None, source: IndexSource) -> bool:
+def stale(built: IndexMeta | None, *, source: IndexSource) -> bool:
     match built:
         case None:
             return bool(source.commands)
         case meta:
-            return bool(source.commands) and _outdated(meta, source)
+            return bool(source.commands) and _outdated(meta, source=source)

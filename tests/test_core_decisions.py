@@ -33,17 +33,22 @@ F: Final = symbol("a.py::f")
 SCOPE: Final = symbol("a.py::")
 SOURCE: Final = b"def f():\n    return 1\n\n\nclass C:\n    def m(self):\n        return 1\n"
 OTHER: Final = Hold(
-    HoldId(1),
-    Claim(Agent(AgentName("other")), FrozenList(), FrozenList(), Intent("fix")),
-    Key("k"),
-    None,
+    id=HoldId(1),
+    claim=Claim(
+        holder=Agent(name=AgentName("other")),
+        writes=FrozenList(),
+        reads=FrozenList(),
+        intent=Intent("fix"),
+    ),
+    fingerprint=Key("k"),
+    base=None,
 )
 
 
 def _edits(new: bytes) -> FrozenList[tuple[str, Aspect]]:
     return FrozenList(
         (str(target_id(edit.target)), edit.aspect)
-        for edit in proposed(A, SOURCE, new).edits
+        for edit in proposed(A, old=SOURCE, new=new).edits
     )
 
 
@@ -82,7 +87,7 @@ def test_a_new_file_needs_its_module_members_and_its_body() -> None:
     notes = repo_path("notes.yaml")
     assert FrozenList(
         (str(target_id(edit.target)), edit.aspect)
-        for edit in proposed(notes, None, b"a: 1\n").edits
+        for edit in proposed(notes, old=None, new=b"a: 1\n").edits
     ) == FrozenList((
         ("notes.yaml::", Aspect.MEMBERS),
         ("notes.yaml::*", Aspect.BODY),
@@ -90,22 +95,29 @@ def test_a_new_file_needs_its_module_members_and_its_body() -> None:
 
 
 def test_an_unchanged_source_proposes_nothing() -> None:
-    assert proposed(A, SOURCE, SOURCE) == Proposed(FrozenList(), FrozenList())
+    assert proposed(A, old=SOURCE, new=SOURCE) == Proposed(
+        changes=FrozenList(), edits=FrozenList()
+    )
 
 
 def test_combined_proposals_keep_each_edit_once() -> None:
-    edit = Edit(Module(A), Aspect.MEMBERS)
-    change = Change(F, ChangeKind.BODY, SCOPE)
-    part = Proposed(FrozenList((change,)), FrozenList((edit,)))
+    edit = Edit(target=Module(path=A), aspect=Aspect.MEMBERS)
+    change = Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE)
+    part = Proposed(changes=FrozenList((change,)), edits=FrozenList((edit,)))
     assert combined((part, part)) == Proposed(
-        FrozenList((change, change)), FrozenList((edit,))
+        changes=FrozenList((change, change)), edits=FrozenList((edit,))
     )
 
 
 def test_a_granted_claim_allows_the_changes() -> None:
-    changes = FrozenList((Change(F, ChangeKind.BODY, SCOPE),))
+    changes = FrozenList((
+        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
+    ))
     decision = decide(
-        changes, ClaimResult(FrozenList(), FrozenList(), error=None)
+        changes,
+        result=ClaimResult(
+            granted=FrozenList(), conflicts=FrozenList(), error=None
+        ),
     )
     assert decision == Decision(
         allowed=True, changes=changes, conflicts=FrozenList(), message=""
@@ -114,7 +126,10 @@ def test_a_granted_claim_allows_the_changes() -> None:
 
 def test_an_error_blocks_with_the_error() -> None:
     decision = decide(
-        (), ClaimResult(FrozenList(), FrozenList(), error="cap reached")
+        (),
+        result=ClaimResult(
+            granted=FrozenList(), conflicts=FrozenList(), error="cap reached"
+        ),
     )
     assert decision == Decision(
         allowed=False,
@@ -125,9 +140,18 @@ def test_an_error_blocks_with_the_error() -> None:
 
 
 def test_conflicts_block_with_each_holder_listed() -> None:
-    changes = FrozenList((Change(F, ChangeKind.BODY, SCOPE),))
-    conflicts = FrozenList((BothWrite(OTHER, F, Aspect.BODY, Aspect.BODY),))
-    decision = decide(changes, ClaimResult(FrozenList(), conflicts, error=None))
+    changes = FrozenList((
+        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
+    ))
+    conflicts = FrozenList((
+        BothWrite(hold=OTHER, symbol=F, wanted=Aspect.BODY, held=Aspect.BODY),
+    ))
+    decision = decide(
+        changes,
+        result=ClaimResult(
+            granted=FrozenList(), conflicts=conflicts, error=None
+        ),
+    )
     assert decision == Decision(
         allowed=False,
         changes=changes,
@@ -141,18 +165,24 @@ def test_conflicts_block_with_each_holder_listed() -> None:
 
 
 def test_only_signature_and_removal_are_contract_changes() -> None:
-    changes = FrozenList(Change(F, kind, SCOPE) for kind in ChangeKind)
+    changes = FrozenList(
+        Change(symbol_id=F, kind=kind, parent=SCOPE) for kind in ChangeKind
+    )
     assert contract_changes(changes) == FrozenList((
-        Change(F, ChangeKind.REMOVED, SCOPE),
-        Change(F, ChangeKind.SIGNATURE, SCOPE),
+        Change(symbol_id=F, kind=ChangeKind.REMOVED, parent=SCOPE),
+        Change(symbol_id=F, kind=ChangeKind.SIGNATURE, parent=SCOPE),
     ))
 
 
 def test_a_commit_names_its_contract_changes() -> None:
     me = AgentName("me")
-    changes = FrozenList(Change(F, kind, SCOPE) for kind in ChangeKind)
-    assert committed(me, changes) == (
+    changes = FrozenList(
+        Change(symbol_id=F, kind=kind, parent=SCOPE) for kind in ChangeKind
+    )
+    assert committed(me, changes=changes) == (
         f"me removed {F}; changed the signature of {F}"
     )
-    body = FrozenList((Change(F, ChangeKind.BODY, SCOPE),))
-    assert committed(me, body) == "me changed code"
+    body = FrozenList((
+        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
+    ))
+    assert committed(me, changes=body) == "me changed code"

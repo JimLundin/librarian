@@ -1,8 +1,8 @@
-from dataclasses import dataclass
 from typing import final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from standards_runtime.records import record
 lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.digests import Digest
@@ -36,13 +36,13 @@ lazy from librarian.core.tree import FileTree
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ModuleStart:
     path: RepoPath
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class CodeStart:
     path: RepoPath
     line: int
@@ -52,7 +52,7 @@ type Start = ModuleStart | CodeStart
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Recording:
     test: WirePath
     content: Digest
@@ -61,7 +61,7 @@ class Recording:
     opened: FrozenOrderedSet[WirePath]
 
 
-def _holds(declaration: Declaration, line: int) -> bool:
+def _holds(declaration: Declaration, *, line: int) -> bool:
     return declaration.span.start.line <= line <= declaration.span.end.line
 
 
@@ -69,9 +69,9 @@ def _lines(declaration: Declaration) -> int:
     return declaration.span.end.line - declaration.span.start.line
 
 
-def _enclosing(found: Sequence[Declaration], start: CodeStart) -> SymbolId:
+def _enclosing(found: Sequence[Declaration], *, start: CodeStart) -> SymbolId:
     held = min(
-        (each for each in found if _holds(each, start.line)),
+        (each for each in found if _holds(each, line=start.line)),
         key=_lines,
         default=None,
     )
@@ -79,7 +79,7 @@ def _enclosing(found: Sequence[Declaration], start: CodeStart) -> SymbolId:
 
 
 def _module(
-    path: RepoPath, found: Sequence[Declaration]
+    path: RepoPath, *, found: Sequence[Declaration]
 ) -> FrozenList[SymbolId]:
     return FrozenList((
         SymbolId(path, TOPLEVEL),
@@ -88,22 +88,22 @@ def _module(
 
 
 def _file_ran(
-    path: RepoPath, found: Sequence[Declaration], starts: Sequence[Start]
+    path: RepoPath, *, found: Sequence[Declaration], starts: Sequence[Start]
 ) -> FrozenList[SymbolId]:
     if not starts:
         return FrozenList()
     return FrozenList((
         *(
-            _enclosing(found, start)
+            _enclosing(found, start=start)
             for start in starts
             if isinstance(start, CodeStart)
         ),
-        *_module(path, found),
+        *_module(path, found=found),
     ))
 
 
 def ran(
-    symbols: Sequence[Symbol], starts: Sequence[Start]
+    symbols: Sequence[Symbol], *, starts: Sequence[Start]
 ) -> FrozenOrderedSet[SymbolId]:
     started = group(FrozenList((start.path, start) for start in starts))
     return FrozenOrderedSet(
@@ -113,13 +113,15 @@ def ran(
         ).items()
         for symbol_id in _file_ran(
             path,
-            declarations(FrozenList(found)),
-            FrozenList(started.get(path, ())),
+            found=declarations(FrozenList(found)),
+            starts=FrozenList(started.get(path, ())),
         )
     )
 
 
-def _owners(ran: OrderedSet[Symbol], graph: Graph) -> FrozenOrderedSet[Class]:
+def _owners(
+    ran: OrderedSet[Symbol], *, graph: Graph
+) -> FrozenOrderedSet[Class]:
     scopes = FrozenOrderedSet(scope_of(symbol) for symbol in ran)
     return FrozenOrderedSet(
         symbol
@@ -128,74 +130,79 @@ def _owners(ran: OrderedSet[Symbol], graph: Graph) -> FrozenOrderedSet[Class]:
     )
 
 
-def _subclasses(owner: Class, tree: FileTree) -> Closure:
+def _subclasses(owner: Class, *, tree: FileTree) -> Closure:
     return Closure(
-        UsedBy(
-            One(owner),
-            Defines(Under(tree.root)),
-            FrozenOrderedSet((EdgeKind.IMPLEMENTS,)),
+        step=UsedBy(
+            of=One(symbol=owner),
+            within=Defines(of=Under(directory=tree.root)),
+            kinds=FrozenOrderedSet((EdgeKind.IMPLEMENTS,)),
         )
     )
 
 
-def _owned(owner: Class, tree: FileTree) -> FrozenList[Read]:
+def _owned(owner: Class, *, tree: FileTree) -> FrozenList[Read]:
     return FrozenList((
-        Read(One(owner), Aspect.BODY),
-        Read(One(owner), Aspect.MEMBERS),
-        Read(_subclasses(owner, tree), Aspect.MEMBERS),
+        Read(selection=One(symbol=owner), aspect=Aspect.BODY),
+        Read(selection=One(symbol=owner), aspect=Aspect.MEMBERS),
+        Read(selection=_subclasses(owner, tree=tree), aspect=Aspect.MEMBERS),
     ))
 
 
-def _opened(path: RepoPath, tree: FileTree) -> FrozenList[Read]:
+def _opened(path: RepoPath, *, tree: FileTree) -> FrozenList[Read]:
     match tree.file(path):
         case File() as file:
-            return FrozenList((Read(Exactly(file), Aspect.BODY),))
+            return FrozenList((
+                Read(selection=Exactly(file=file), aspect=Aspect.BODY),
+            ))
         case _:
             return FrozenList()
 
 
 def _recorded(
-    test: File, recording: Recording, session: KeySession
+    test: File, *, recording: Recording, session: KeySession
 ) -> FrozenList[Read]:
     graph = session.graph
     ran = FrozenOrderedSet(
         symbol for symbol in graph.symbols if symbol.id in recording.symbols
     )
     return FrozenList((
-        *(Read(One(symbol), Aspect.BODY) for symbol in ran),
+        *(
+            Read(selection=One(symbol=symbol), aspect=Aspect.BODY)
+            for symbol in ran
+        ),
         *(
             read
-            for owner in _owners(ran, graph)
-            for read in _owned(owner, session.tree)
+            for owner in _owners(ran, graph=graph)
+            for read in _owned(owner, tree=session.tree)
         ),
-        Read(Exactly(test), Aspect.BODY),
+        Read(selection=Exactly(file=test), aspect=Aspect.BODY),
         *(
             read
             for path in recording.opened
-            for read in _opened(path, session.tree)
+            for read in _opened(path, tree=session.tree)
         ),
     ))
 
 
-def _static(test: File, tree: FileTree) -> FrozenList[Read]:
+def _static(test: File, *, tree: FileTree) -> FrozenList[Read]:
     uses = Uses(
-        Defines(Exactly(test)),
-        Defines(Under(tree.root)),
-        FrozenOrderedSet(EdgeKind),
+        of=Defines(of=Exactly(file=test)),
+        within=Defines(of=Under(directory=tree.root)),
+        kinds=FrozenOrderedSet(EdgeKind),
     )
     return FrozenList((
-        Read(Exactly(test), Aspect.BODY),
-        Read(Closure(uses), Aspect.BODY),
+        Read(selection=Exactly(file=test), aspect=Aspect.BODY),
+        Read(selection=Closure(step=uses), aspect=Aspect.BODY),
     ))
 
 
 def reads_for_test(
-    test: File, recording: Recording | None, session: KeySession
+    test: File, *, recording: Recording | None, session: KeySession
 ) -> FrozenList[Read]:
     match recording:
         case Recording(content=content) if content == session.digests.get(
             test.path
         ):
-            return _recorded(test, recording, session)
+            return _recorded(test, recording=recording, session=session)
         case _:
-            return _static(test, session.tree)
+            return _static(test, tree=session.tree)

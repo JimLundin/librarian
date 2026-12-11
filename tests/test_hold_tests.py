@@ -1,7 +1,11 @@
 from hashlib import sha256
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.claims import Edit, Held, Terms
@@ -79,9 +83,9 @@ def _session() -> KeySession:
         for src, dst in CALLS
     )
     return KeySession(
-        tree,
-        Graph.of(import_graph((), tree), found, edges),
-        FrozenOrderedDict(
+        tree=tree,
+        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=edges),
+        digests=FrozenOrderedDict(
             (path, _digest(SOURCES[str(path)])) for path in paths
         ),
     )
@@ -89,13 +93,17 @@ def _session() -> KeySession:
 
 def _recorded(test: str, *ran: SymbolId) -> RecordedTest:
     return RecordedTest(
-        repo_path(test), _digest(SOURCES[test]), FrozenList(ran)
+        test=repo_path(test),
+        content=_digest(SOURCES[test]),
+        ran=FrozenList(ran),
     )
 
 
 def _named(written: SymbolId, *recorded: RecordedTest) -> FrozenList[str]:
     found = hold_tests(
-        FrozenOrderedSet((written,)), FrozenList(recorded), _session()
+        FrozenOrderedSet((written,)),
+        recorded=FrozenList(recorded),
+        session=_session(),
     )
     return FrozenList(map(str, found))
 
@@ -108,12 +116,21 @@ def test_a_body_hold_writes_its_symbol() -> None:
         if each.id == symbol("calc.py::triple")
     )
     terms = Terms(
-        FrozenList((Edit(triple, Aspect.BODY),)), FrozenList(), Intent("")
+        edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
+        reads=FrozenList(),
+        intent=Intent(""),
     )
-    held = Held(HoldId(1), AgentName("a"), terms, Key("key"), None, 0.0)
-    assert granted_writes(FrozenList((held,)), session) == FrozenOrderedSet((
-        triple.id,
-    ))
+    held = Held(
+        id=HoldId(1),
+        agent=AgentName("a"),
+        terms=terms,
+        fingerprint=Key("key"),
+        base=None,
+        expires_at=0.0,
+    )
+    assert granted_writes(
+        FrozenList((held,)), session=session
+    ) == FrozenOrderedSet((triple.id,))
 
 
 def test_a_hold_names_the_tests_that_ran_it_and_static_ones_that_reach_it() -> (

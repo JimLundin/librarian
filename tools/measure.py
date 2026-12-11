@@ -499,11 +499,15 @@ def _callers(
 
 def _reached(session: KeySession, seed: Symbol) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
-        Uses(One(seed), Defines(Under(session.tree.root)), ALL_KINDS)
+        step=Uses(
+            of=One(symbol=seed),
+            within=Defines(of=Under(directory=session.tree.root)),
+            kinds=ALL_KINDS,
+        )
     )
     return FrozenOrderedSet(
         found.id
-        for found in select(walk, session.tree, session.graph)
+        for found in select(walk, tree=session.tree, graph=session.graph)
         if isinstance(found, Function) and found.id != seed.id
     )
 

@@ -6,7 +6,11 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.claims import (
     ClaimResult,
@@ -40,9 +44,9 @@ def _session() -> KeySession:
     tree = file_tree(FrozenList((BILLING_PY,)))
     found = FrozenList(extract(BILLING_PY, BILLING.encode()).values())
     return KeySession(
-        tree,
-        Graph.of(import_graph((), tree), found, ()),
-        FrozenOrderedDict(((BILLING_PY, Digest("billing")),)),
+        tree=tree,
+        graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),
+        digests=FrozenOrderedDict(((BILLING_PY, Digest("billing")),)),
     )
 
 
@@ -61,18 +65,28 @@ def _claim(
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
 ) -> ClaimResult:
-    targets = resolve(FrozenList(symbol_ids), SESSION.graph)
-    widening = resolve(FrozenList(reads), SESSION.graph)
+    targets = resolve(FrozenList(symbol_ids), graph=SESSION.graph)
+    widening = resolve(FrozenList(reads), graph=SESSION.graph)
     assert isinstance(targets, FrozenOrderedDict)
     assert isinstance(widening, FrozenOrderedDict)
-    edits = FrozenList(Edit(target, aspect) for target in targets.values())
-    terms = Terms(edits, FrozenList(widening.values()), Intent(""))
+    edits = FrozenList(
+        Edit(target=target, aspect=aspect) for target in targets.values()
+    )
+    terms = Terms(
+        edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
+    )
     name = AgentName(agent)
-    return store.claim(name, partial(plan_claim, name, terms, SESSION), None)
+    return store.claim(
+        name,
+        lambda live, cap: plan_claim(
+            name, terms=terms, session=SESSION, live=live, cap=cap
+        ),
+        None,
+    )
 
 
 def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
-    return touching(symbol_id, store.active(), SESSION)
+    return touching(symbol_id, live=store.active(), session=SESSION)
 
 
 def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
@@ -125,7 +139,9 @@ def test_release_drops_the_named_symbols_then_the_rest(
 ) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL, VAT).ok
     assert _claim(store, "a", Aspect.BODY, reads=(INVOICE,)).ok
-    named = partial(released, FrozenOrderedSet((TOTAL,)), SESSION)
+    named = partial(
+        released, symbols=FrozenOrderedSet((TOTAL,)), session=SESSION
+    )
     assert store.release(A, named) == 1
     assert [
         [edit.aspect for edit in held.terms.edits]

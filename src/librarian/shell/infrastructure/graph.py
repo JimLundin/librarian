@@ -6,7 +6,11 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from pydantic import TypeAdapter
 
 from librarian.core.affects import RecordedTest
@@ -525,7 +529,7 @@ def _update_stats(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
 
 def _insert(db: sqlite3.Connection, files: Sequence[ReadFile]) -> None:
     found = FrozenList(
-        (path, parsed(path, file.data))
+        (path, parsed(path, data=file.data))
         for file in files
         if isinstance(path := parse_path(file.path), RepoPath)
     )
@@ -683,21 +687,23 @@ class GraphStore:
         self, present: Mapping[str, FileStat]
     ) -> FrozenOrderedDict[str, FileStat]:
         with connect(self.path) as db:
-            return to_read(_stored(db), present)
+            return to_read(_stored(db), present=present)
 
     def store(
         self, present: Mapping[str, FileStat], read: Sequence[ReadFile]
     ) -> SyncReport:
         with transaction(self.path) as db:
             stored = _stored(db)
-            gone = removed(stored, present)
-            fresh = changed(stored, read)
+            gone = removed(stored, present=present)
+            fresh = changed(stored, read=read)
             _forget(db, (*gone, *(file.path for file in fresh)))
-            _update_stats(db, touched(stored, read))
+            _update_stats(db, touched(stored, read=read))
             _insert(db, fresh)
             if fresh or gone:
                 _link_fixtures(db)
-            return SyncReport(len(present), len(fresh), len(gone))
+            return SyncReport(
+                files=len(present), parsed=len(fresh), removed=len(gone)
+            )
 
     def is_exact(self, symbol_id: SymbolId) -> bool:
         with connect(self.path) as db:
@@ -744,10 +750,10 @@ class GraphStore:
             )
         return edges_to(
             symbol_id,
-            (*scip, *self._fixture_uses(FIXTURE_USES_TO, symbol_id)),
-            names,
-            self.symbol(symbol_id),
-            kinds,
+            scip=(*scip, *self._fixture_uses(FIXTURE_USES_TO, symbol_id)),
+            names=names,
+            target=self.symbol(symbol_id),
+            kinds=kinds,
         )
 
     def _fixture_uses(self, sql: str, symbol_id: SymbolId) -> FrozenList[Edge]:
@@ -783,7 +789,7 @@ class GraphStore:
             self._scip_from(symbol_id)
             if self.is_exact(symbol_id)
             else edges_from_names(
-                symbol_id, self._named_targets(symbol_id), None
+                symbol_id, targets=self._named_targets(symbol_id), kinds=None
             )
         )
         return of_kinds(
@@ -818,7 +824,7 @@ class GraphStore:
                 (EdgeKind.CALL.value, Evidence.FIXTURE.value),
             )
         named = FrozenList(
-            NameLink(pair.src, target)
+            NameLink(src=pair.src, target=target)
             for pair in pairs
             if (target := targets.get(pair.target)) is not None
         )
@@ -838,7 +844,7 @@ class GraphStore:
                 "SELECT path, target, rooted FROM graph_imports",
             )
             files = FrozenList(_stored(db))
-        return file_imports(names, importable(imported, files))
+        return file_imports(names, reach=importable(imported, files=files))
 
     def record(self, run: str, recordings: Sequence[Recording]) -> None:
         with transaction(self.path) as db:
@@ -897,11 +903,11 @@ class GraphStore:
         match found:
             case RecordingRow(test=test_path, content=content, at=at):
                 return Recording(
-                    test_path,
-                    content,
-                    at,
-                    FrozenOrderedSet(row.symbol for row in ran),
-                    FrozenOrderedSet(row.path for row in opened),
+                    test=test_path,
+                    content=content,
+                    commit=at,
+                    symbols=FrozenOrderedSet(row.symbol for row in ran),
+                    opened=FrozenOrderedSet(row.path for row in opened),
                 )
             case _:
                 return None
@@ -923,13 +929,13 @@ class GraphStore:
         depth: int | None = None,
         kinds: Sequence[EdgeKind] | None = None,
     ) -> FrozenOrderedDict[SymbolId, int]:
-        walk = start_walk(symbol_ids, depth)
+        walk = start_walk(symbol_ids, depth=depth)
         while walk.frontier:
             walk = step(
                 walk,
-                FrozenOrderedDict(
+                uses=FrozenOrderedDict(
                     (sid, self.edges_to(sid, kinds)) for sid in walk.frontier
                 ),
-                depth,
+                depth=depth,
             )
         return walk.reached
