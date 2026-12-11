@@ -1,11 +1,11 @@
 from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
-from typing import Final, Literal, Protocol, assert_never, final
+from typing import Annotated, Final, Literal, Protocol, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from pydantic import Json, TypeAdapter
+from pydantic import Field, Json, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
@@ -408,15 +408,16 @@ class AliasRow:
         )
 
 
-type SymbolRow = (
+type SymbolRow = Annotated[
     FileRow
     | TopLevelRow
     | FunctionRow
     | ClassRow
     | ContractRow
     | ConstantRow
-    | AliasRow
-)
+    | AliasRow,
+    Field(discriminator="kind"),
+]
 
 
 @final
@@ -1036,7 +1037,10 @@ class GraphStore:
                 parameters=(DECLARATIONS,),
             )
             targets = _by_id(
-                db, symbol_ids=FrozenList(pair.target for pair in pairs)
+                db,
+                symbol_ids=FrozenList(
+                    FrozenOrderedSet(pair.target for pair in pairs)
+                ),
             )
             fixtures = _edges(
                 db,

@@ -2,7 +2,7 @@ from functools import reduce
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -32,6 +32,7 @@ SCRIPT_MODULE: Final = (
     *(f"{{}}/index{extension}" for extension in SCRIPT_EXTENSIONS),
 )
 SOURCE_ROOT: Final = "src"
+CURRENT: Final = "."
 
 
 @final
@@ -345,18 +346,45 @@ def _source_roots(
 
 
 def _resolved(
-    found: ImportedPath, *, roots: Sequence[str], files: OrderedSet[str]
+    found: ImportedPath,
+    *,
+    roots: Sequence[str],
+    files: OrderedSet[str],
+    found_under: Mapping[str, OrderedSet[str]],
 ) -> FrozenList[str]:
-    match found:
-        case ImportedPath(rooted=True):
-            candidates = (found.target,)
-        case _:
-            candidates = _under_roots(roots, target=found.target)
-    return FrozenList(path for path in candidates if path in files)
+    match found, found_under.get(found.target):
+        case ImportedPath(rooted=True), _:
+            return FrozenList((found.target,) if found.target in files else ())
+        case _, None:
+            return FrozenList()
+        case _, under:
+            return FrozenList(
+                _joined(root, target=found.target)
+                for root in roots
+                if root in under
+            )
 
 
-def _under_roots(roots: Sequence[str], *, target: str) -> FrozenList[str]:
-    return FrozenList(str(PurePosixPath(root) / target) for root in roots)
+def _joined(root: str, *, target: str) -> str:
+    return target if root == CURRENT else f"{root}/{target}"
+
+
+def _splits(path: str) -> FrozenList[tuple[str, str]]:
+    parts = path.split("/")
+    return FrozenList(
+        ("/".join(parts[:index]) or CURRENT, "/".join(parts[index:]))
+        for index in range(len(parts))
+    )
+
+
+def _roots_by_target(
+    files: Iterable[str],
+) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
+    return group(
+        FrozenList(
+            (target, root) for path in files for root, target in _splits(path)
+        )
+    )
 
 
 def importable(
@@ -376,12 +404,16 @@ def importable(
         )
     )
     by_path = group(FrozenList((found.path, found) for found in imports))
+    found_under = _roots_by_target(known)
     return FrozenOrderedDict(
         (
             path,
             FrozenOrderedSet(
                 chain.from_iterable(
-                    _resolved(found, roots=roots, files=known) for found in rows
+                    _resolved(
+                        found, roots=roots, files=known, found_under=found_under
+                    )
+                    for found in rows
                 )
             ),
         )

@@ -1,3 +1,4 @@
+from functools import lru_cache
 from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
 
@@ -30,10 +31,11 @@ from librarian.core.symbols import (
     TopLevel,
     parse_symbol_id,
 )
-from librarian.core.tree import RepoPath, parse_path
+from librarian.core.tree import InvalidPath, RepoPath, parse_path
 lazy from librarian.core.symbols import Declaration, Symbol
 
 NOT_LISTED: Final = "Listed takes exactly one item type"
+READ_CACHE: Final = 1 << 16
 
 
 @final
@@ -42,6 +44,7 @@ class InvalidSymbolIdError(ValueError):
         super().__init__(str(invalid))
 
 
+@lru_cache(maxsize=READ_CACHE)
 def read_symbol_id(text: str) -> SymbolId:
     match parse_symbol_id(text):
         case SymbolId() as found:
@@ -50,11 +53,16 @@ def read_symbol_id(text: str) -> SymbolId:
             raise InvalidSymbolIdError(invalid)
 
 
+@lru_cache(maxsize=READ_CACHE)
+def read_path(text: str) -> RepoPath | InvalidPath:
+    return parse_path(text)
+
+
 type WireId = Annotated[
     SymbolId, PlainValidator(read_symbol_id), PlainSerializer(str)
 ]
 type WirePath = Annotated[
-    InstanceOf[RepoPath], BeforeValidator(parse_path), PlainSerializer(str)
+    InstanceOf[RepoPath], BeforeValidator(read_path), PlainSerializer(str)
 ]
 
 
