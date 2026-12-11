@@ -7,6 +7,7 @@ from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import Digest
+from librarian.core.globs import Glob, parse_glob
 from librarian.core.symbols import (
     Class,
     Function,
@@ -145,6 +146,12 @@ def helper():
 def repo_path(text: str) -> RepoPath:
     parsed = parse_path(text)
     assert isinstance(parsed, RepoPath)
+    return parsed
+
+
+def glob(text: str) -> Glob:
+    parsed = parse_glob(text)
+    assert isinstance(parsed, Glob)
     return parsed
 
 

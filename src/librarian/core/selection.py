@@ -1,11 +1,12 @@
 from itertools import accumulate, chain, islice, takewhile
-from typing import Final, NewType, final
+from typing import Final, final
 lazy from collections.abc import Callable, Container, Iterable, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.globs import Glob, matches
 from librarian.core.grouping import group
 from librarian.core.tree import (
     ROOT,
@@ -21,9 +22,6 @@ from librarian.core.tree import (
 )
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.symbols import Symbol, SymbolId
-
-Suffix = NewType("Suffix", str)
-Prefix = NewType("Prefix", str)
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
 PACKAGE_INIT: Final = Segment("__init__.py")
@@ -58,23 +56,9 @@ class OfRole:
 
 @final
 @record
-class Named:
+class Matching:
     of: Selection
-    name: Segment
-
-
-@final
-@record
-class Suffixed:
-    of: Selection
-    suffix: Suffix
-
-
-@final
-@record
-class Prefixed:
-    of: Selection
-    prefix: Prefix
+    glob: Glob
 
 
 @final
@@ -155,9 +139,7 @@ type Selection = (
     | Exactly
     | OfLanguage
     | OfRole
-    | Named
-    | Suffixed
-    | Prefixed
+    | Matching
     | Imports
     | ImportedBy
     | Defines
@@ -413,28 +395,14 @@ def _leaf(selection: Under | Exactly | One) -> FrozenOrderedSet[Node]:
             return FrozenOrderedSet((selection.symbol,))
 
 
-def _named(selection: Named | Suffixed | Prefixed, *, name: Segment) -> bool:
+def _kept(selection: OfLanguage | OfRole | Matching, *, file: File) -> bool:
     match selection:
-        case Named(name=wanted):
-            return name == wanted
-        case Suffixed(suffix=suffix):
-            return name.endswith(suffix)
-        case _:
-            return name.startswith(selection.prefix)
-
-
-def _kept(
-    selection: OfLanguage | OfRole | Named | Suffixed | Prefixed, *, file: File
-) -> bool:
-    match (selection, file.path.parts):
-        case (OfLanguage(language=language), _):
+        case OfLanguage(language=language):
             return file.language is language
-        case (OfRole(role=role), _):
+        case OfRole(role=role):
             return file.role is role
-        case (Named() | Suffixed() | Prefixed() as named, [*_, name]):
-            return _named(named, name=name)
         case _:
-            return False
+            return matches(selection.glob, parts=file.path.parts)
 
 
 def _file_links(
@@ -537,7 +505,7 @@ def _select(
     match selection:
         case Under() | Exactly() | One():
             return _leaf(selection)
-        case OfLanguage() | OfRole() | Named() | Suffixed() | Prefixed():
+        case OfLanguage() | OfRole() | Matching():
             return FrozenOrderedSet(
                 file
                 for file in files_of(
