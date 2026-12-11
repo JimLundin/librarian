@@ -30,7 +30,14 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from tests.support import entry, repo_path, symbol, symbols, tracked_file
+from tests.support import (
+    entry,
+    regular,
+    repo_path,
+    symbol,
+    symbols,
+    tracked_file,
+)
 lazy from librarian.core.keys import Key
 lazy from librarian.core.tree import RepoPath
 
@@ -193,7 +200,7 @@ def _session(sources: Mapping[str, str]) -> KeySession:
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=EDGES),
         digests=FrozenOrderedDict(
-            (path, _digest(source)) for path, source in parsed.items()
+            (path, regular(_digest(source))) for path, source in parsed.items()
         ),
     )
 

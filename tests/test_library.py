@@ -29,7 +29,7 @@ from librarian.core.selection import (
 from librarian.core.tree import InvalidPath, Role, file_tree, parse_paths
 from librarian.shell.interfaces.library import Keys
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
-from tests.support import repo_path, tracked_file
+from tests.support import regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 
@@ -57,7 +57,7 @@ def _session() -> KeySession:
         tree=tree,
     )
     digests = FrozenOrderedDict(
-        (repo_path(path), Digest(digest)) for path, digest in FILES
+        (repo_path(path), regular(digest)) for path, digest in FILES
     )
     return KeySession(
         tree=tree,

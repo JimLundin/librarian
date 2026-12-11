@@ -3,7 +3,7 @@ from typing import NewType, final
 from std.collections import FrozenOrderedDict
 from std.record import record
 
-lazy from librarian.core.digests import Digest
+lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.tree import FileTree, RepoPath
 
@@ -32,4 +32,8 @@ class Scope:
 class KeySession:
     tree: FileTree
     graph: Graph
-    digests: FrozenOrderedDict[RepoPath, Digest]
+    digests: FrozenOrderedDict[RepoPath, FileDigest]
+
+    def content(self, path: RepoPath) -> Digest | None:
+        found = self.digests.get(path)
+        return found.content if found is not None else None

@@ -7,7 +7,7 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.holds import (
     Aspect,
     CheckRun,
@@ -38,6 +38,7 @@ from librarian.shell.infrastructure.checkout import Checkout
 from tests.fakes import CallLog
 from tests.support import (
     init,
+    regular,
     repo_path,
     stage,
     tracked_directory,
@@ -59,18 +60,19 @@ INPUTS: Final = FrozenOrderedDict[InputName, Digest]((
 ))
 RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=INPUTS)
 INTENT: Final = Intent("check")
-FILES: Final = FrozenOrderedDict[RepoPath, Digest]((
-    (repo_path("a.py"), Digest("1a")),
-    (repo_path("b.py"), Digest("2b")),
+FILES: Final = FrozenOrderedDict[RepoPath, FileDigest]((
+    (repo_path("a.py"), regular("1a")),
+    (repo_path("b.py"), regular("2b")),
 ))
 TREE: Final = file_tree(FrozenList(FILES))
-TRACKED: Final = FrozenOrderedDict[RepoPath, Digest]((
-    (repo_path("src/app.py"), Digest("a1")),
-    (repo_path("src/deep/inner.py"), Digest("b2")),
-    (repo_path("lib/helper.py"), Digest("c3")),
-    (repo_path("lib/other.py"), Digest("d4")),
+TRACKED: Final = FrozenOrderedDict[RepoPath, FileDigest]((
+    (repo_path("src/app.py"), regular("a1")),
+    (repo_path("src/deep/inner.py"), regular("b2")),
+    (repo_path("lib/helper.py"), regular("c3")),
+    (repo_path("lib/other.py"), regular("d4")),
 ))
 TRACKED_TREE: Final = file_tree(FrozenList(TRACKED))
+CHANGED: Final = regular("changed")
 
 
 def _claim(run: CheckRun, reads: Selection) -> Claim:
@@ -82,7 +84,7 @@ def _claim(run: CheckRun, reads: Selection) -> Claim:
     )
 
 
-def _pure(digests: Mapping[RepoPath, Digest] = FILES) -> KeySession:
+def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> KeySession:
     graph = Graph.of(import_graph((), tree=TREE), symbols=(), edges=())
     return KeySession(
         tree=TREE, graph=graph, digests=FrozenOrderedDict(digests)
@@ -93,18 +95,18 @@ def _fingerprint(run: CheckRun) -> Key:
     return fingerprint(_claim(run, Under(directory=TREE.root)), session=_pure())
 
 
-def _session(digests: Mapping[RepoPath, Digest] = TRACKED) -> KeySession:
+def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> KeySession:
     graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
     return KeySession(
         tree=TRACKED_TREE, graph=graph, digests=FrozenOrderedDict(digests)
     )
 
 
-def _edited(path: str) -> KeySession:
+def _edited(path: str, digest: FileDigest = CHANGED) -> KeySession:
     return _session(
         FrozenOrderedDict(
-            (file_path, Digest("changed") if str(file_path) == path else digest)
-            for file_path, digest in TRACKED.items()
+            (file_path, digest if str(file_path) == path else found)
+            for file_path, found in TRACKED.items()
         )
     )
 
@@ -139,7 +141,7 @@ def _checkout(root: Path) -> Checkout:
     return found
 
 
-def _digests(checkout: Checkout) -> FrozenOrderedDict[RepoPath, Digest]:
+def _digests(checkout: Checkout) -> FrozenOrderedDict[RepoPath, FileDigest]:
     tree = checkout.tree()
     assert not isinstance(tree, InvalidPath)
     return checkout.digests(tree)
@@ -203,14 +205,35 @@ def test_changing_a_listed_file_changes_the_key() -> None:
     assert _key(_edited("lib/helper.py")) != _key(_session())
 
 
+def test_content_equal_files_of_different_modes_key_differently() -> None:
+    keys = FrozenList(
+        _key(
+            _edited(
+                "lib/helper.py", FileDigest(content=Digest("c3"), mode=mode)
+            )
+        )
+        for mode in Mode
+    )
+    assert len(FrozenOrderedSet(keys)) == len(Mode)
+
+
+def test_making_a_tracked_file_executable_changes_the_key(
+    tmp_path: Path,
+) -> None:
+    checkout = _checkout(tmp_path)
+    before = _key(_session(_digests(checkout)))
+    (tmp_path / "lib/helper.py").chmod(0o755)
+    assert _key(_session(_digests(checkout))) != before
+
+
 def test_changing_an_unselected_file_keeps_the_key() -> None:
     assert _key(_edited("lib/other.py")) == _key(_session())
 
 
 def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
-    untracked = FrozenOrderedDict[RepoPath, Digest]((
+    untracked = FrozenOrderedDict[RepoPath, FileDigest]((
         *TRACKED.items(),
-        (repo_path("src/new.py"), Digest("e5")),
+        (repo_path("src/new.py"), regular("e5")),
     ))
     assert _key(_session(untracked)) == _key(_session())
 
@@ -222,7 +245,7 @@ def test_file_pin_and_input_order_do_not_change_the_key() -> None:
         pins=FrozenOrderedDict[Tool, Version](reversed(PINS.items())),
         inputs=FrozenOrderedDict[InputName, Digest](reversed(INPUTS.items())),
     )
-    files = FrozenOrderedDict[RepoPath, Digest](reversed(FILES.items()))
+    files = FrozenOrderedDict[RepoPath, FileDigest](reversed(FILES.items()))
     everything = Under(directory=TREE.root)
     assert _fingerprint(RUN) == fingerprint(
         _claim(run, everything), session=_pure(files)
@@ -276,7 +299,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 
 
 def test_a_check_key_hashes_one_canonical_document() -> None:
-    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py","1a"],["b.py","2b"]]}'
+    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]]}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,

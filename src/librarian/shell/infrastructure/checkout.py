@@ -1,5 +1,6 @@
 from os import fspath
 from pathlib import Path
+from stat import S_ISLNK, S_IXUSR
 from typing import Final, final
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import PurePath
@@ -26,7 +27,7 @@ from pygit2 import (
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.digests import Digest
+from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.sync import FileStat
 from librarian.core.tree import (
     File,
@@ -37,6 +38,7 @@ from librarian.core.tree import (
     parse_paths,
 )
 from librarian.shell.infrastructure.shared.files import (
+    lstat_optional,
     read_optional,
     stat_optional,
 )
@@ -139,7 +141,20 @@ class Checkout:
             if flags & WORKTREE_CHANGES
         )
 
-    def digests(self, tree: FileTree) -> FrozenOrderedDict[RepoPath, Digest]:
+    def _mode(self, path: str) -> Mode | None:
+        match lstat_optional(self.root / path):
+            case None:
+                return None
+            case found if S_ISLNK(found.st_mode):
+                return Mode.SYMLINK
+            case found if found.st_mode & S_IXUSR:
+                return Mode.EXECUTABLE
+            case _:
+                return Mode.REGULAR
+
+    def digests(
+        self, tree: FileTree
+    ) -> FrozenOrderedDict[RepoPath, FileDigest]:
         blob_ids = self._entries()
         changed = self._worktree_changes()
         files = FrozenList(
@@ -151,17 +166,23 @@ class Checkout:
             FrozenList(path for _, path in files if path in changed)
         )
         clean = (
-            (repo_path, Digest(str(blob_id)))
+            (repo_path, Digest(str(blob_id)), path)
             for repo_path, path in files
             if path not in changed
             and (blob_id := blob_ids.get(path)) is not None
         )
         hashed = (
-            (repo_path, Digest(str(pygit2.hash(data))))
+            (repo_path, Digest(str(pygit2.hash(data))), path)
             for repo_path, path in files
             if (data := edited.get(path)) is not None
         )
-        return FrozenOrderedDict(sorted((*clean, *hashed)))
+        return FrozenOrderedDict(
+            sorted(
+                (repo_path, FileDigest(content=content, mode=mode))
+                for repo_path, content, path in (*clean, *hashed)
+                if (mode := self._mode(path)) is not None
+            )
+        )
 
     def digest(self, path: str) -> Digest | None:
         data = self.read(path)
