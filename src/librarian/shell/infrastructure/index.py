@@ -18,7 +18,7 @@ from shlex import quote, split
 from shutil import which
 from subprocess import PIPE, run
 from sys import executable
-from typing import Final, Protocol, final
+from typing import Final, Protocol, assert_never, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
 from pydantic import TypeAdapter, ValidationError
@@ -134,6 +134,8 @@ def unwrapped[T](decoded: Decoded[T]) -> T:
             return value
         case Err(error=failure):
             raise failure
+        case _:
+            assert_never(decoded)
 
 
 @contextmanager
