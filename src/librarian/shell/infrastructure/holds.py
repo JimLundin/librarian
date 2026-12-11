@@ -1,4 +1,4 @@
-from dataclasses import dataclass, field
+from dataclasses import field
 from sqlite3 import OperationalError
 from time import time
 from typing import Final, final
@@ -6,8 +6,9 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from standards_runtime.collections import FrozenList
 from pydantic import TypeAdapter
+from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
 from librarian.core.claims import (
     DEFAULT_MAX_PER_AGENT,
@@ -67,7 +68,7 @@ TERMS: Final = TypeAdapter(Terms)
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class MetaValue:
     value: str
 
@@ -79,14 +80,16 @@ META: Final = TypeAdapter[MetaRows](MetaRows)
 def _version(db: Connection) -> str | None:
     try:
         found = first(
-            db, META, "SELECT value FROM hold_meta WHERE key = 'schema'"
+            db,
+            adapter=META,
+            sql="SELECT value FROM hold_meta WHERE key = 'schema'",
         )
     except OperationalError:
         return None
     return found.value if found is not None else None
 
 
-def _purge(db: Connection, now: float) -> None:
+def _purge(db: Connection, *, now: float) -> None:
     _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
 
 
@@ -94,7 +97,7 @@ def _terms(terms: Terms) -> str:
     return TERMS.dump_json(terms).decode()
 
 
-def _revise(db: Connection, old: Held, new: Held | None) -> int:
+def _revise(db: Connection, *, old: Held, new: Held | None) -> int:
     match new:
         case None:
             _ = db.execute("DELETE FROM holds WHERE id = ?", (old.id,))
@@ -110,7 +113,7 @@ def _revise(db: Connection, old: Held, new: Held | None) -> int:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class HoldStore:
     path: Path
     ttl: float = DEFAULT_TTL
@@ -129,16 +132,17 @@ class HoldStore:
     def claim(
         self,
         agent: AgentName,
+        *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
     ) -> ClaimResult:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now)
+            _purge(db, now=now)
             live = fetch(
                 db,
-                HOLDS,
-                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+                adapter=HOLDS,
+                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
             )
             planned = plan(live, self.max_per_agent)
             match planned.grant:
@@ -149,9 +153,9 @@ class HoldStore:
                 case grant:
                     granted = fetch(
                         db,
-                        HOLDS,
-                        "INSERT INTO holds(agent, terms, fingerprint, base, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, expires_at",
-                        (
+                        adapter=HOLDS,
+                        sql="INSERT INTO holds(agent, terms, fingerprint, base, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, expires_at",
+                        parameters=(
                             agent,
                             _terms(grant.terms),
                             grant.fingerprint,
@@ -165,53 +169,53 @@ class HoldStore:
     def renew(self, agent: AgentName) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now)
+            _purge(db, now=now)
             return db.execute(
                 "UPDATE holds SET expires_at = ? WHERE agent = ?",
                 (now + self.ttl, agent),
             ).rowcount
 
     def release(
-        self, agent: AgentName, revise: Callable[[Held], Held | None]
+        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
     ) -> int:
         with transaction(self.path) as db:
-            _purge(db, self.clock())
+            _purge(db, now=self.clock())
             mine = fetch(
                 db,
-                HOLDS,
-                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ?",
-                (agent,),
+                adapter=HOLDS,
+                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ?",
+                parameters=(agent,),
             )
-            return sum(_revise(db, held, revise(held)) for held in mine)
+            return sum(_revise(db, old=held, new=revise(held)) for held in mine)
 
     def holds_for(self, agent: AgentName) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, self.clock())
+            _purge(db, now=self.clock())
             return fetch(
                 db,
-                HOLDS,
-                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ? ORDER BY id",
-                (agent,),
+                adapter=HOLDS,
+                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds WHERE agent = ? ORDER BY id",
+                parameters=(agent,),
             )
 
     def active(self) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, self.clock())
+            _purge(db, now=self.clock())
             return fetch(
                 db,
-                HOLDS,
-                "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds ORDER BY agent, id",
+                adapter=HOLDS,
+                sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds ORDER BY agent, id",
             )
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now)
+            _purge(db, now=now)
             found = plan(
                 fetch(
                     db,
-                    HOLDS,
-                    "SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
+                    adapter=HOLDS,
+                    sql="SELECT id, agent, terms, fingerprint, base, expires_at FROM holds",
                 )
             )
             _ = db.executemany(
@@ -236,9 +240,9 @@ class HoldStore:
         with transaction(self.path) as db:
             found = fetch(
                 db,
-                NOTICES,
-                "SELECT id, hold, agent, message FROM notices WHERE agent = ? AND seen = 0 ORDER BY id",
-                (agent,),
+                adapter=NOTICES,
+                sql="SELECT id, hold, agent, message FROM notices WHERE agent = ? AND seen = 0 ORDER BY id",
+                parameters=(agent,),
             )
             _ = db.execute(
                 "UPDATE notices SET seen = 1 WHERE agent = ? AND seen = 0 AND ?",

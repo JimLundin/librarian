@@ -79,7 +79,7 @@ def _record(repo: Path, scratch: Path) -> None:
     )
     output = scratch / "index.scip"
     ProcessIndexer.beside(root / ".git" / "librarian" / "graph.db").index(
-        root, chosen, output
+        root, plan=chosen, output=output
     )
     index = output.read_bytes()
     recording: Recording = {

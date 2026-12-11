@@ -17,7 +17,14 @@ def test_rebuild_builds_the_named_repository(
 ) -> None:
     application = FakeApplication()
     opener = FakeOpener(application)
-    assert main(["rebuild", str(tmp_path)], ENVIRONMENT, opener) == OK
+    assert (
+        main(
+            ["rebuild", str(tmp_path)],
+            environment=ENVIRONMENT,
+            open_application=opener,
+        )
+        == OK
+    )
     assert opener.opened == FrozenList((call("open", tmp_path, ENVIRONMENT),))
     assert application.log.calls == FrozenList((call("build_index"),))
     assert not capsys.readouterr().err
@@ -28,7 +35,14 @@ def test_rebuild_names_each_missing_indexer(
 ) -> None:
     plan = IndexPlan(FrozenList(), FrozenList(), INDEXERS, None)
     opener = FakeOpener(FakeApplication(plan=plan))
-    assert main(["rebuild", str(tmp_path)], ENVIRONMENT, opener) == OK
+    assert (
+        main(
+            ["rebuild", str(tmp_path)],
+            environment=ENVIRONMENT,
+            open_application=opener,
+        )
+        == OK
+    )
     assert capsys.readouterr().err == "".join(map(missing_message, INDEXERS))
 
 
@@ -36,12 +50,16 @@ def test_rebuild_names_each_missing_indexer(
 def test_rebuild_needs_one_repository(arguments: Sequence[str]) -> None:
     opener = FakeOpener(FakeApplication())
     with pytest.raises(SystemExit) as stopped:
-        _ = main(arguments, ENVIRONMENT, opener)
+        _ = main(arguments, environment=ENVIRONMENT, open_application=opener)
     assert stopped.value.code == USAGE
     assert not opener.opened
 
 
 def test_rebuild_outside_a_repository_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as stopped:
-        _ = main(["rebuild", str(tmp_path)], ENVIRONMENT, FakeOpener(None))
+        _ = main(
+            ["rebuild", str(tmp_path)],
+            environment=ENVIRONMENT,
+            open_application=FakeOpener(None),
+        )
     assert stopped.value.code == NOT_A_REPOSITORY

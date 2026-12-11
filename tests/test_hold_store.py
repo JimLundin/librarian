@@ -51,7 +51,7 @@ SESSION: Final = _session()
 
 @pytest.fixture
 def store(tmp_path: Path, clock: FakeClock) -> HoldStore:
-    return HoldStore(tmp_path / "holds.db", ttl=600, clock=clock)
+    return HoldStore(path=tmp_path / "holds.db", ttl=600, clock=clock)
 
 
 def _claim(
@@ -68,7 +68,9 @@ def _claim(
     edits = FrozenList(Edit(target, aspect) for target in targets.values())
     terms = Terms(edits, FrozenList(widening.values()), Intent(""))
     name = AgentName(agent)
-    return store.claim(name, partial(plan_claim, name, terms, SESSION), None)
+    return store.claim(
+        name, plan=partial(plan_claim, name, terms, SESSION), base=None
+    )
 
 
 def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
@@ -126,12 +128,12 @@ def test_release_drops_the_named_symbols_then_the_rest(
     assert _claim(store, "a", Aspect.BODY, TOTAL, VAT).ok
     assert _claim(store, "a", Aspect.BODY, reads=(INVOICE,)).ok
     named = partial(released, FrozenOrderedSet((TOTAL,)), SESSION)
-    assert store.release(A, named) == 1
+    assert store.release(A, revise=named) == 1
     assert [
         [edit.aspect for edit in held.terms.edits]
         for held in store.holds_for(A)
     ] == [[Aspect.BODY], []]
-    assert store.release(A, dropped) == len((VAT, INVOICE))
+    assert store.release(A, revise=dropped) == len((VAT, INVOICE))
     assert not store.holds_for(A)
 
 
@@ -142,7 +144,7 @@ def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
         "CREATE TABLE leases (id INTEGER); CREATE TABLE notices (symbol_id TEXT);"
     )
     old.close()
-    _ = HoldStore(path)
+    _ = HoldStore(path=path)
     db = connect(path)
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('leases', 'holds', 'notices') ORDER BY name"

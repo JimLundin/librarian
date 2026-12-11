@@ -63,7 +63,7 @@ def _session() -> KeySession:
 
 
 def _opened(application: FakeApplication) -> Keys:
-    found = Keys.at(ROOT, FakeOpener(application))
+    found = Keys.at(ROOT, open_application=FakeOpener(application))
     assert isinstance(found, Keys)
     return found
 
@@ -94,15 +94,18 @@ def _reaching(keys: Keys) -> Selection:
 
 
 def _key(keys: Keys, selection: Selection) -> Key:
-    return keys.key(RUN, selection)
+    return keys.key(RUN, reads=selection)
 
 
 def test_keys_outside_a_repository_is_none() -> None:
-    assert Keys.at(ROOT, FakeOpener(None)) is None
+    assert Keys.at(ROOT, open_application=FakeOpener(None)) is None
 
 
 def test_keys_on_an_untracked_tree_are_refused() -> None:
-    assert Keys.at(ROOT, FakeOpener(FakeApplication())) == UNTRACKED
+    assert (
+        Keys.at(ROOT, open_application=FakeOpener(FakeApplication()))
+        == UNTRACKED
+    )
 
 
 def test_a_module_reads_what_it_imports() -> None:
@@ -120,7 +123,7 @@ def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
 def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     application = FakeApplication(session=_session())
     opener = FakeOpener(application)
-    _ = Keys.at(ROOT, opener)
+    _ = Keys.at(ROOT, open_application=opener)
     assert FrozenList(each.arguments[0] for each in opener.opened) == (
         FrozenList((ROOT,))
     )
@@ -139,7 +142,7 @@ def test_many_keys_refresh_the_graph_once() -> None:
 def _digested(keys: Keys, digest: Digest) -> Key:
     inputs = FrozenOrderedDict(((InputName("schema"), digest),))
     run = CheckRun(CHECK, SCOPE, PINS, inputs)
-    return keys.key(run, _exactly(keys, "a.py"))
+    return keys.key(run, reads=_exactly(keys, "a.py"))
 
 
 def test_an_input_digest_changes_the_key() -> None:
@@ -155,4 +158,4 @@ def test_a_scope_in_a_part_keys_apart_from_one_without() -> None:
     path = repo_path("tests")
     alone = CheckRun(CHECK, Scope(path, None), PINS)
     within = CheckRun(CHECK, Scope(path, Part(path)), PINS)
-    assert keys.key(alone, reads) != keys.key(within, reads)
+    assert keys.key(alone, reads=reads) != keys.key(within, reads=reads)

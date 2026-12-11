@@ -1,12 +1,11 @@
-import argparse
 import os
 import sys
-from dataclasses import dataclass
+from argparse import ArgumentParser
 from pathlib import Path
-from typing import Annotated, Final, Literal, final
-lazy from collections.abc import Callable, Mapping, Sequence
+from typing import Final, Literal, Protocol, final
+lazy from collections.abc import Mapping, Sequence
 
-from pydantic import Field, TypeAdapter
+from standards_runtime.records import record
 
 from librarian.core.claims import AGENT_ENV, agent_name
 from librarian.core.codemap import page, summary
@@ -20,10 +19,13 @@ OK: Final = 0
 REFUSED: Final = 1
 
 
-type Opener = Callable[[Path, Mapping[str, str]], mcp.Application | None]
+class Opener(Protocol):
+    def __call__(
+        self, start: Path, *, environment: Mapping[str, str]
+    ) -> mcp.Application | None: ...
 
 
-def _agent(value: str | None, environment: str | None) -> AgentName:
+def _agent(value: str | None, *, environment: str | None) -> AgentName:
     found = agent_name(value, environment)
     if found is None:
         raise SystemExit(NO_AGENT)
@@ -31,54 +33,58 @@ def _agent(value: str | None, environment: str | None) -> AgentName:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
+class Invocation:
+    librarian: mcp.Application
+    agent: str | None
+
+
+@final
+@record
 class HookCommand:
-    command: Literal["hook"]
     repo: str
 
     @staticmethod
-    def run(_librarian: mcp.Application, _agent: str | None) -> int:
+    def run(_invocation: Invocation) -> int:
         return hook.run()
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class GateCommand:
-    command: Literal["gate"]
     repo: str
     agent: str | None
     no_notify: bool
 
-    def run(self, librarian: mcp.Application, agent: str | None) -> int:
-        decision = librarian.gate(
-            _agent(self.agent, agent), notify=not self.no_notify
+    def run(self, invocation: Invocation) -> int:
+        decision = invocation.librarian.gate(
+            _agent(self.agent, environment=invocation.agent),
+            notify=not self.no_notify,
         )
         _ = sys.stderr.write(report(decision))
         return OK if decision.allowed else REFUSED
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class McpCommand:
-    command: Literal["mcp"]
     repo: str
 
     @staticmethod
-    def run(librarian: mcp.Application, agent: str | None) -> int:
-        mcp.build_server(librarian, agent).run()
+    def run(invocation: Invocation) -> int:
+        mcp.build_server(invocation.librarian, agent=invocation.agent).run()
         return OK
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class MapCommand:
-    command: Literal["map"]
     repo: str
     base: str | None
     summary: bool
 
-    def run(self, librarian: mcp.Application, _agent: str | None) -> int:
-        codemap = librarian.codemap(self.base)
+    def run(self, invocation: Invocation) -> int:
+        codemap = invocation.librarian.codemap(self.base)
         _ = sys.stdout.write(
             summary(codemap) if self.summary else page(codemap)
         )
@@ -87,15 +93,36 @@ class MapCommand:
 
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
-type Command = Annotated[
-    HookCommand | GateCommand | McpCommand | MapCommand,
-    Field(discriminator="command"),
-]
-COMMAND: Final = TypeAdapter[Command](Command)
+type Command = HookCommand | GateCommand | McpCommand | MapCommand
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+@final
+class Arguments:
+    command: Literal["hook", "gate", "mcp", "map"] = "mcp"
+    repo: str = "."
+    agent: str | None = None
+    no_notify: bool = False
+    base: str | None = None
+    summary: bool = False
+
+    def parsed(self) -> Command:
+        match self.command:
+            case "hook":
+                return HookCommand(repo=self.repo)
+            case "gate":
+                return GateCommand(
+                    repo=self.repo, agent=self.agent, no_notify=self.no_notify
+                )
+            case "mcp":
+                return McpCommand(repo=self.repo)
+            case _:
+                return MapCommand(
+                    repo=self.repo, base=self.base, summary=self.summary
+                )
+
+
+def build_parser() -> ArgumentParser:
+    parser = ArgumentParser(
         prog="librarian",
         description="Symbol-level holds for parallel coding agents.",
     )
@@ -128,15 +155,23 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def parse(argv: Sequence[str] | None) -> Command:
+    return build_parser().parse_args(argv, namespace=Arguments()).parsed()
+
+
 def main(
     argv: Sequence[str] | None = None,
+    *,
     environment: Mapping[str, str] = os.environ,
     open_application: Opener = Librarian.at,
 ) -> int:
-    namespace = build_parser().parse_args(argv)
-    command: Command = COMMAND.validate_python(vars(namespace))
-    match open_application(Path(command.repo), environment):
+    command = parse(argv)
+    match open_application(Path(command.repo), environment=environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
-            return command.run(librarian, environment.get(AGENT_ENV))
+            return command.run(
+                Invocation(
+                    librarian=librarian, agent=environment.get(AGENT_ENV)
+                )
+            )

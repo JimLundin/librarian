@@ -1,10 +1,10 @@
-from dataclasses import dataclass
 from pathlib import PurePath
 from typing import Final, Protocol, final
 lazy from collections.abc import Sequence
 
 from mcp.server.mcpserver import MCPServer
 from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from standards_runtime.records import record
 
 from librarian.core.claims import (
     ClaimResult,
@@ -69,11 +69,13 @@ class Application(Protocol):
         self, symbols: Sequence[SymbolId]
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
 
-    def claim(self, agent: AgentName, terms: Terms) -> ClaimResult: ...
+    def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult: ...
 
     def renew(self, agent: AgentName) -> int: ...
 
-    def release(self, agent: AgentName, symbols: Sequence[SymbolId]) -> int: ...
+    def release(
+        self, agent: AgentName, *, symbols: Sequence[SymbolId]
+    ) -> int: ...
 
     def held(self, agent: AgentName) -> FrozenList[Held]: ...
 
@@ -84,15 +86,15 @@ class Application(Protocol):
     def symbols(self, path: str) -> FrozenList[Symbol]: ...
 
     def dependents(
-        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
     ) -> FrozenList[Edge]: ...
 
     def dependencies(
-        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
     ) -> FrozenList[Edge]: ...
 
     def impact(
-        self, symbols: Sequence[SymbolId], depth: int | None
+        self, symbols: Sequence[SymbolId], *, depth: int | None
     ) -> Impact: ...
 
     def diff(self, path: str) -> FrozenList[Change]: ...
@@ -103,7 +105,7 @@ class Application(Protocol):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class WriteItem:
     symbol: str
     aspect: Aspect
@@ -116,7 +118,7 @@ class MissingAgentError(ValueError):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Tools:
     librarian: Application
     agent: str | None
@@ -138,6 +140,7 @@ class Tools:
     def _claim(
         self,
         agent: AgentName,
+        *,
         edits: Sequence[Edit],
         reads: Sequence[str],
         intent: str,
@@ -153,11 +156,12 @@ class Tools:
                     FrozenList(targets.values()),
                     Intent(intent),
                 )
-                return claim_view(self.librarian.claim(agent, terms))
+                return claim_view(self.librarian.claim(agent, terms=terms))
 
     def claim(
         self,
         writes: Sequence[WriteItem] = (),
+        *,
         reads: Sequence[str] = (),
         intent: str = "",
         agent: str | None = None,
@@ -175,17 +179,18 @@ class Tools:
                     if (target := targets.get(read_symbol_id(item.symbol)))
                     is not None
                 )
-                return self._claim(who, edits, reads, intent)
+                return self._claim(who, edits=edits, reads=reads, intent=intent)
 
     def renew(self, agent: str | None = None) -> Renewed:
         return Renewed(renewed=self.librarian.renew(self._who(agent)))
 
     def release(
-        self, symbols: Sequence[str] = (), agent: str | None = None
+        self, symbols: Sequence[str] = (), *, agent: str | None = None
     ) -> Released:
         return Released(
             released=self.librarian.release(
-                self._who(agent), FrozenList(map(read_symbol_id, symbols))
+                self._who(agent),
+                symbols=FrozenList(map(read_symbol_id, symbols)),
             )
         )
 
@@ -205,29 +210,29 @@ class Tools:
         return symbol_views(self.librarian.symbols(self._path(path)))
 
     def dependents(
-        self, symbol: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: str, *, kinds: Sequence[EdgeKind] | None = None
     ) -> Listed[EdgeView]:
         return edge_views(
-            self.librarian.dependents(read_symbol_id(symbol), kinds)
+            self.librarian.dependents(read_symbol_id(symbol), kinds=kinds)
         )
 
     def dependencies(
-        self, symbol: str, kinds: Sequence[EdgeKind] | None = None
+        self, symbol: str, *, kinds: Sequence[EdgeKind] | None = None
     ) -> Listed[EdgeView]:
         return edge_views(
-            self.librarian.dependencies(read_symbol_id(symbol), kinds)
+            self.librarian.dependencies(read_symbol_id(symbol), kinds=kinds)
         )
 
     def impact(
         self,
         symbols: Sequence[str],
-        depth: int | None = None,
         *,
+        depth: int | None = None,
         tests_only: bool = False,
     ) -> ImpactView:
         return impact_view(
             self.librarian.impact(
-                FrozenList(map(read_symbol_id, symbols)), depth
+                FrozenList(map(read_symbol_id, symbols)), depth=depth
             ),
             tests_only=tests_only,
         )
@@ -238,9 +243,9 @@ class Tools:
         )
 
 
-def build_server(librarian: Application, agent: str | None) -> MCPServer:
+def build_server(librarian: Application, *, agent: str | None) -> MCPServer:
     server = MCPServer("librarian")
-    tools = Tools(librarian, agent)
+    tools = Tools(librarian=librarian, agent=agent)
     server.add_tool(tools.claim, description=CLAIM)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)

@@ -1,5 +1,6 @@
 import sqlite3
 from contextlib import contextmanager
+from sqlite3 import Connection, Row
 from typing import Final
 lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
@@ -12,7 +13,7 @@ TIMEOUT: Final = 60
 
 
 @contextmanager
-def connect(path: Path) -> Generator[sqlite3.Connection]:
+def connect(path: Path) -> Generator[Connection]:
     db = sqlite3.connect(path, isolation_level=None, timeout=TIMEOUT)
     _ = db.execute("PRAGMA journal_mode=WAL").fetchall()
     try:
@@ -22,7 +23,7 @@ def connect(path: Path) -> Generator[sqlite3.Connection]:
 
 
 @contextmanager
-def transaction(path: Path) -> Generator[sqlite3.Connection]:
+def transaction(path: Path) -> Generator[Connection]:
     with connect(path) as db:
         _ = db.execute("BEGIN IMMEDIATE")
         try:
@@ -34,31 +35,36 @@ def transaction(path: Path) -> Generator[sqlite3.Connection]:
 
 
 def fetch[T](
-    db: sqlite3.Connection,
+    db: Connection,
+    *,
     adapter: TypeAdapter[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> FrozenList[T]:
     cursor = db.execute(sql, parameters)
-    fetched: list[Sequence[object]] = cursor.fetchall()
-    rows = (sqlite3.Row(cursor, tuple(row)) for row in fetched)
+    fetched: Sequence[Sequence[object]] = cursor.fetchall()
+    rows = (Row(cursor, FrozenList(row)) for row in fetched)
     return adapter.validate_python(FrozenList(map(dict, rows)))
 
 
 def one[T](
-    db: sqlite3.Connection,
+    db: Connection,
+    *,
     adapter: TypeAdapter[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> T:
-    (row,) = fetch(db, adapter, sql, parameters)
+    (row,) = fetch(db, adapter=adapter, sql=sql, parameters=parameters)
     return row
 
 
 def first[T](
-    db: sqlite3.Connection,
+    db: Connection,
+    *,
     adapter: TypeAdapter[FrozenList[T]],
     sql: str,
     parameters: Parameters = (),
 ) -> T | None:
-    return next(iter(fetch(db, adapter, sql, parameters)), None)
+    return next(
+        iter(fetch(db, adapter=adapter, sql=sql, parameters=parameters)), None
+    )

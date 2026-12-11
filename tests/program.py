@@ -27,7 +27,7 @@ class InProcessLaunch:
     def opened(
         self, root: Path, environment: Mapping[str, str]
     ) -> Librarian | None:
-        found = Librarian.at(root, environment)
+        found = Librarian.at(root, environment=environment)
         return self.wired(found) if found is not None else None
 
     def wired(self, found: Librarian) -> Librarian:
@@ -38,7 +38,11 @@ class InProcessLaunch:
 
     def __call__(self, detached: Detached) -> None:
         self.log.add("launch", detached)
-        _ = main(detached.arguments[2:], detached.environment, self.opened)
+        _ = main(
+            detached.arguments[2:],
+            environment=detached.environment,
+            open_application=self.opened,
+        )
 
 
 def claim(
@@ -54,7 +58,7 @@ def claim(
     assert isinstance(widening, FrozenOrderedDict)
     edits = FrozenList(Edit(target, aspect) for target in targets.values())
     terms = Terms(edits, FrozenList(widening.values()), Intent(""))
-    return found.claim(AgentName(agent), terms)
+    return found.claim(AgentName(agent), terms=terms)
 
 
 def dependents(
@@ -75,7 +79,9 @@ def write_index(repo: Path, data: bytes) -> None:
     assert isinstance(index, IndexFiles)
     _ = index.path.write_bytes(data)
     _ = index.write_meta(
-        None, (), found.checkout.contents(index.indexed_paths())
+        None,
+        commands=(),
+        sources=found.checkout.contents(index.indexed_paths()),
     )
 
 

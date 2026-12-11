@@ -22,7 +22,12 @@ from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
 from librarian.core.tree import File, InvalidPath, RepoPath, read_path
 from librarian.core.wire import Listed
-from librarian.shell.application import DB_ENV, Librarian, index_stale, record
+from librarian.shell.application import (
+    DB_ENV,
+    Librarian,
+    index_stale,
+    record_run,
+)
 from librarian.shell.interfaces.library import Keys
 from tools.replay_recorder import DUMP_ENV, RECORDER_ENV
 from tools.replay_report import (
@@ -257,7 +262,7 @@ def _in_tree(
 
 def _rebuilt(librarian: Librarian) -> float:
     started = monotonic()
-    if index_stale(librarian, ()):
+    if index_stale(librarian, staged=()):
         _ = librarian.build_index()
     return monotonic() - started
 
@@ -274,7 +279,7 @@ def _keys(
     keys: Keys, files: Sequence[File]
 ) -> FrozenOrderedDict[RepoPath, Key]:
     return FrozenOrderedDict(
-        (file.path, keys.test_key(RUN, file)) for file in files
+        (file.path, keys.test_key(RUN, test=file)) for file in files
     )
 
 
@@ -377,11 +382,13 @@ def _picked(librarian: Librarian, passed: Mapping[RepoPath, Key]) -> Picked:
 
 def _record_run(librarian: Librarian, dumps: Path, commit: str) -> None:
     dumped = _ran(dumps / commit)
-    record(
+    record_run(
         librarian,
-        commit,
-        FrozenOrderedDict((Path(each.test), each.codes) for each in dumped),
-        FrozenOrderedDict(
+        run=commit,
+        executed=FrozenOrderedDict(
+            (Path(each.test), each.codes) for each in dumped
+        ),
+        opened=FrozenOrderedDict(
             (
                 Path(each.test),
                 FrozenOrderedSet(Path(path) for path in each.opened),
@@ -503,7 +510,7 @@ def _replay(context: Context, commits: Sequence[str], replay: Replay) -> Replay:
 
 def _librarian(scratch: Scratch) -> Librarian:
     database = {DB_ENV: str(scratch.database)}
-    match Librarian.at(scratch.tree, database):
+    match Librarian.at(scratch.tree, environment=database):
         case None:
             raise SystemExit(USAGE)
         case librarian:

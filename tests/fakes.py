@@ -164,7 +164,7 @@ class FakeApplication:
         self._called("resolve", FrozenList(symbols))
         return self.targets
 
-    def claim(self, agent: AgentName, terms: Terms) -> ClaimResult:
+    def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
         self._called("claim", agent, terms)
         return self.claimed
 
@@ -172,7 +172,7 @@ class FakeApplication:
         self._called("renew", agent)
         return self.count
 
-    def release(self, agent: AgentName, symbols: Sequence[SymbolId]) -> int:
+    def release(self, agent: AgentName, *, symbols: Sequence[SymbolId]) -> int:
         self._called("release", agent, FrozenList(symbols))
         return self.count
 
@@ -193,18 +193,20 @@ class FakeApplication:
         return self.listed
 
     def dependents(
-        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
     ) -> FrozenList[Edge]:
         self._called("dependents", symbol, kinds)
         return self.edges
 
     def dependencies(
-        self, symbol: SymbolId, kinds: Sequence[EdgeKind] | None
+        self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None
     ) -> FrozenList[Edge]:
         self._called("dependencies", symbol, kinds)
         return self.edges
 
-    def impact(self, symbols: Sequence[SymbolId], depth: int | None) -> Impact:
+    def impact(
+        self, symbols: Sequence[SymbolId], *, depth: int | None
+    ) -> Impact:
         self._called("impact", FrozenList(symbols), depth)
         return self.reached
 
@@ -224,7 +226,7 @@ class FakeOpener:
         return self.log.calls
 
     def __call__(
-        self, start: Path, environment: Mapping[str, str]
+        self, start: Path, *, environment: Mapping[str, str]
     ) -> FakeApplication | None:
         self.log.add("open", start, environment)
         return self.application
@@ -271,7 +273,7 @@ class FakeWorktree:
     def read(self, path: str) -> bytes | None:
         return self._files.get(path)
 
-    def read_revision(self, path: str, revision: str = HEAD) -> bytes | None:
+    def read_revision(self, path: str, *, revision: str = HEAD) -> bytes | None:
         return self._revision(revision).get(path)
 
     def read_staged(self, path: str) -> bytes | None:
@@ -353,6 +355,7 @@ class FakeHolds:
     def claim(
         self,
         agent: AgentName,
+        *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
     ) -> ClaimResult:
@@ -378,7 +381,7 @@ class FakeHolds:
         return len(self.holds_for(agent))
 
     def release(
-        self, agent: AgentName, revise: Callable[[Held], Held | None]
+        self, agent: AgentName, *, revise: Callable[[Held], Held | None]
     ) -> int:
         kept = FrozenList(
             revised
@@ -447,7 +450,7 @@ class FakeGraph:
     def index_stamp(self) -> str | None:
         return self._stamp
 
-    def load_index(self, stamp: str, contents: IndexContents) -> None:
+    def load_index(self, stamp: str, *, contents: IndexContents) -> None:
         self._stamp = stamp
         self._edges = contents.edges
 
@@ -461,7 +464,7 @@ class FakeGraph:
         )
 
     def store(
-        self, present: Mapping[str, FileStat], read: Sequence[ReadFile]
+        self, present: Mapping[str, FileStat], *, read: Sequence[ReadFile]
     ) -> SyncReport:
         fresh = FrozenOrderedDict((file.path, file) for file in read)
         self._files = FrozenOrderedDict(
@@ -503,7 +506,7 @@ class FakeGraph:
         )
 
     def edges_to(
-        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         return FrozenList(
             edge
@@ -512,7 +515,7 @@ class FakeGraph:
         )
 
     def edges_from(
-        self, symbol_id: SymbolId, kinds: Sequence[EdgeKind] | None = None
+        self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
         return FrozenList(
             edge
@@ -529,11 +532,11 @@ class FakeGraph:
         return self._walked(step(walk, reached, depth), depth)
 
     def impact(
-        self, symbol_ids: Sequence[SymbolId], depth: int | None = None
+        self, symbol_ids: Sequence[SymbolId], *, depth: int | None = None
     ) -> FrozenOrderedDict[SymbolId, int]:
         return self._walked(start_walk(symbol_ids, depth), depth).reached
 
-    def record(self, _run: str, recordings: Sequence[Recording], /) -> None:
+    def record(self, _run: str, /, *, recordings: Sequence[Recording]) -> None:
         self._recordings = FrozenOrderedDict({
             **self._recordings,
             **{each.test: each for each in recordings},
@@ -561,7 +564,7 @@ class FakeGraph:
 class RecordedIndex:
     data: bytes
 
-    def index(self, _root: Path, _plan: IndexPlan, output: Path, /) -> None:
+    def index(self, _root: Path, /, *, output: Path, **_: object) -> None:
         _ = output.write_bytes(self.data)
 
 
@@ -588,23 +591,12 @@ class FakeIndex:
     def indexed_paths(self) -> FrozenList[str]:
         return FrozenList(self.stored.meta.snapshots())
 
-    def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
+    def rebuild(self, root: Path, /, *, environment: Mapping[str, str]) -> bool:
         self.log.add("rebuild", root, environment)
         return True
 
-    def write_meta(
-        self,
-        _commit: str | None,
-        _commands: Sequence[str],
-        _sources: Mapping[str, bytes],
-    ) -> IndexMeta:
+    def write_meta(self, _commit: str | None, /, **_: object) -> IndexMeta:
         return self.stored.meta
 
-    def build(
-        self,
-        _root: Path,
-        _plan: IndexPlan,
-        _indexer: object,
-        _record: Callable[[], IndexMeta],
-    ) -> IndexMeta | None:
+    def build(self, _root: Path, /, **_: object) -> IndexMeta | None:
         return self.built()

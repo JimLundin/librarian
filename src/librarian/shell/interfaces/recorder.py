@@ -1,5 +1,3 @@
-from dataclasses import dataclass
-from functools import partial
 from os import PathLike, environ, fspath, getpid
 from pathlib import Path
 from sys import addaudithook, monitoring
@@ -15,8 +13,9 @@ lazy from types import CodeType
 
 import pytest
 from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
-lazy from librarian.shell.application import Librarian, record
+lazy from librarian.shell.application import Librarian, record_run
 
 TOOL: Final = "librarian"
 RUN_ENV: Final = "PYTEST_XDIST_TESTRUNUID"
@@ -37,7 +36,7 @@ class NoFreeToolError(RuntimeError):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FixtureRun:
     baseid: str
     codes: FrozenList[CodeType]
@@ -126,7 +125,9 @@ class Recorder:
         before = len(current)
         found = yield
         self._fixtures.setdefault(fixturedef.argname, []).append(
-            FixtureRun(fixturedef.baseid, FrozenList(current[before:]))
+            FixtureRun(
+                baseid=fixturedef.baseid, codes=FrozenList(current[before:])
+            )
         )
         return found
 
@@ -163,10 +164,14 @@ class Recorder:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    match Librarian.at(config.rootpath, environ):
+    match Librarian.at(config.rootpath, environment=environ):
         case None:
             return
         case librarian:
             run = environ.get(RUN_ENV) or str(getpid())
-            recorder = Recorder(partial(record, librarian, run))
+            recorder = Recorder(
+                lambda executed, opened: record_run(
+                    librarian, run=run, executed=executed, opened=opened
+                )
+            )
             _ = config.pluginmanager.register(recorder, NAME)

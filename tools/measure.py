@@ -393,7 +393,7 @@ def _pytest(into: Path) -> int:
 
 
 def _index(root: Path, into: Path) -> Librarian:
-    match Librarian.at(root, {DB_ENV: str(into / "graph.db")}):
+    match Librarian.at(root, environment={DB_ENV: str(into / "graph.db")}):
         case None:
             raise SystemExit(USAGE)
         case found:
