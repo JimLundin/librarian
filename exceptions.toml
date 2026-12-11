@@ -4,12 +4,3 @@ rule = "unused"
 names = ["Renewed.renewed", "ImpactView.affected"]
 reason = "external-caller: MCP clients read these keys from the tool results"
 
-[[exception]]
-path = "src/librarian/core/languages.py"
-rule = "PUR001:tree_sitter_python"
-reason = "the Python grammar only returns the compiled language for tree-sitter, as the Rust and TypeScript grammars the standards list as pure do"
-
-[[exception]]
-path = "src/librarian/shell/interfaces/mcp.py"
-rule = "guarded-vendor-calls"
-reason = "build_server constructs MCPServer from fixed arguments; its settings model has nothing to reject, so no vendor error can reach the caller"
