@@ -1,7 +1,11 @@
 from typing import Final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.keys import Key
 from librarian.core.tree import classify, file_tree
@@ -38,16 +42,19 @@ def _replayed(
     commit: str, ran: int, failed: Sequence[str], missed: Sequence[str]
 ) -> Replayed:
     return Replayed(
-        commit,
-        4,
-        FrozenOrderedSet(f"tests/test_{each}.py" for each in range(ran)),
-        2.0,
-        10.0,
-        Timings(3.0, 1.0, 0.5),
-        FrozenOrderedSet(failed),
-        FrozenOrderedSet(missed),
-        FrozenOrderedDict((("tests/test_0.py", 1.5),)),
-        FrozenOrderedDict((("tests/test_0.py", 2.0), ("tests/test_9.py", 4.0))),
+        commit=commit,
+        tests=4,
+        ran=FrozenOrderedSet(f"tests/test_{each}.py" for each in range(ran)),
+        keyed_seconds=2.0,
+        full_seconds=10.0,
+        timings=Timings(rebuild=3.0, refresh=1.0, keying=0.5),
+        failed=FrozenOrderedSet(failed),
+        missed=FrozenOrderedSet(missed),
+        keyed_files=FrozenOrderedDict((("tests/test_0.py", 1.5),)),
+        full_files=FrozenOrderedDict((
+            ("tests/test_0.py", 2.0),
+            ("tests/test_9.py", 4.0),
+        )),
     )
 
 
@@ -81,15 +88,15 @@ def test_test_files_are_python_files_named_test() -> None:
 def test_files_run_when_their_key_differs_from_their_last_pass() -> None:
     keys = FrozenOrderedDict(((A, Key("1")), (B, Key("2")), (C, Key("3"))))
     passed = FrozenOrderedDict(((A, Key("1")), (B, Key("old"))))
-    assert chosen(keys, passed) == FrozenOrderedSet((B, C))
+    assert chosen(keys, passed=passed) == FrozenOrderedSet((B, C))
 
 
 def test_a_pass_keeps_the_new_key_and_a_failure_drops_it() -> None:
     passed = FrozenOrderedDict(((A, Key("1")), (B, Key("2"))))
     rekeyed = FrozenOrderedDict(((B, Key("new")), (C, Key("3"))))
-    assert passing(passed, rekeyed, FrozenOrderedSet(("tests/test_c.py",))) == (
-        FrozenOrderedDict(((A, Key("1")), (B, Key("new"))))
-    )
+    assert passing(
+        passed, rekeyed=rekeyed, failed=FrozenOrderedSet(("tests/test_c.py",))
+    ) == (FrozenOrderedDict(((A, Key("1")), (B, Key("new")))))
 
 
 def test_failed_files_come_from_the_short_summary() -> None:
@@ -101,15 +108,15 @@ def test_failed_files_come_from_the_short_summary() -> None:
 
 def test_summary_tallies_runs_times_and_misses() -> None:
     replay = Replay(
-        FrozenList((
+        steps=FrozenList((
             _replayed("aaaaaaaaa", 4, ("tests/test_x.py",), ()),
-            Skipped("bbbbbbbbb", "suite exited 2"),
+            Skipped(commit="bbbbbbbbb", reason="suite exited 2"),
             _replayed(
                 "ccccccccc", 1, ("tests/test_y.py",), ("tests/test_y.py",)
             ),
             _replayed("ddddddddd", 2, (), ()),
         )),
-        stopped=Stopped("out of budget before eeeeeee"),
+        stopped=Stopped(reason="out of budget before eeeeeee"),
     )
     assert summary(replay) == (
         "replayed 3 commits, skipped 1, out of budget before eeeeeee\n"
