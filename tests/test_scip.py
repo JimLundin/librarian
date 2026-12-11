@@ -27,6 +27,7 @@ from tests.scip_fixtures import (
     CALLER,
     IMPL_SRC,
     TOTAL,
+    Range,
     billing_index,
     doc,
     field_bytes,
@@ -304,10 +305,14 @@ def test_a_reference_to_a_module_links_nothing() -> None:
     data = index(
         doc(
             "mod.py",
-            occ("py . mod/", 0, 0, 0, definition=True),
-            occ("py . mod/total().", 0, 4, 9, definition=True),
+            occ("py . mod/", Range(line=0, start=0, end=0), definition=True),
+            occ(
+                "py . mod/total().",
+                Range(line=0, start=4, end=9),
+                definition=True,
+            ),
         ),
-        doc("caller.py", occ("py . mod/", 0, 5, 12)),
+        doc("caller.py", occ("py . mod/", Range(line=0, start=5, end=12))),
     )
     found = edges(
         data,
@@ -322,10 +327,12 @@ def test_a_reference_to_a_module_links_nothing() -> None:
 def test_is_implementation_relationship_links_impl_to_contract() -> None:
     base, override = "py . impl/Priced#price().", "py . impl/Book#price()."
     occurrences = (
-        occ("py . impl/Priced#", 0, 6, 12, definition=True),
-        occ(base, 1, 8, 13, definition=True),
-        occ("py . impl/Book#", 5, 6, 10, definition=True),
-        occ(override, 6, 8, 13, definition=True),
+        occ(
+            "py . impl/Priced#", Range(line=0, start=6, end=12), definition=True
+        ),
+        occ(base, Range(line=1, start=8, end=13), definition=True),
+        occ("py . impl/Book#", Range(line=5, start=6, end=10), definition=True),
+        occ(override, Range(line=6, start=8, end=13), definition=True),
     )
     document = (
         field_bytes(1, b"impl.py")
@@ -347,13 +354,19 @@ def test_rust_trait_impl_derived_from_symbol_names() -> None:
     data = index(
         doc(
             "lib.rs",
-            occ(analyzer + "Priced#", 0, 10, 16, definition=True),
-            occ(analyzer + "Priced#price().", 1, 7, 12, definition=True),
+            occ(
+                analyzer + "Priced#",
+                Range(line=0, start=10, end=16),
+                definition=True,
+            ),
+            occ(
+                analyzer + "Priced#price().",
+                Range(line=1, start=7, end=12),
+                definition=True,
+            ),
             occ(
                 analyzer + "impl#[Item][Priced]price().",
-                5,
-                7,
-                12,
+                Range(line=5, start=7, end=12),
                 definition=True,
             ),
         )

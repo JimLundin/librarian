@@ -20,6 +20,7 @@ from librarian.core.scip import (
 from librarian.core.symbols import Position
 from librarian.shell.infrastructure.index import unwrapped
 from tests.scip_fixtures import (
+    Range,
     doc,
     field_bytes,
     field_int,
@@ -323,7 +324,10 @@ def test_indexable_keeps_documents_in_known_languages() -> None:
 def _many_documents(count: int) -> bytes:
     return index(
         *(
-            doc(f"m{number}.py", occ("py . s m/f().", number, 0, 1))
+            doc(
+                f"m{number}.py",
+                occ("py . s m/f().", Range(line=number, start=0, end=1)),
+            )
             for number in range(count)
         )
     )

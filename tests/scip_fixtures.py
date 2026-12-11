@@ -1,4 +1,6 @@
-from typing import Final
+from typing import Final, final
+
+from standards_runtime.records import record
 
 
 def varint(value: int) -> bytes:
@@ -22,21 +24,26 @@ def field_int(number: int, value: int) -> bytes:
     return tag(number, 0) + varint(value)
 
 
+@final
+@record
+class Range:
+    line: int
+    start: int
+    end: int
+
+
 def occ(
-    symbol: str,
-    line: int,
-    start: int,
-    end: int,
-    *,
-    definition: bool = False,
-    typed: bool = False,
+    symbol: str, at: Range, *, definition: bool = False, typed: bool = False
 ) -> bytes:
     span = (
         field_bytes(
-            8, field_int(1, line) + field_int(2, start) + field_int(3, end)
+            8,
+            field_int(1, at.line)
+            + field_int(2, at.start)
+            + field_int(3, at.end),
         )
         if typed
-        else field_bytes(1, varint(line) + varint(start) + varint(end))
+        else field_bytes(1, varint(at.line) + varint(at.start) + varint(at.end))
     )
     roles = field_int(3, 1) if definition else b""
     return span + field_bytes(2, symbol.encode()) + roles
@@ -76,22 +83,35 @@ def billing_index(*, typed: bool = False) -> bytes:
     return index(
         doc(
             "billing.py",
-            occ(TOTAL, 5, 4, 9, definition=True, typed=typed),
-            occ(INVOICE, 9, 6, 13, definition=True, typed=typed),
-            occ(AMOUNT, 14, 8, 14, definition=True, typed=typed),
-            occ(TOTAL, 15, 15, 20, typed=typed),
-            occ(AMOUNT, 19, 20, 26, typed=typed),
-            occ("local 0", 6, 15, 16, typed=typed),
+            occ(
+                TOTAL,
+                Range(line=5, start=4, end=9),
+                definition=True,
+                typed=typed,
+            ),
+            occ(
+                INVOICE,
+                Range(line=9, start=6, end=13),
+                definition=True,
+                typed=typed,
+            ),
+            occ(
+                AMOUNT,
+                Range(line=14, start=8, end=14),
+                definition=True,
+                typed=typed,
+            ),
+            occ(TOTAL, Range(line=15, start=15, end=20), typed=typed),
+            occ(AMOUNT, Range(line=19, start=20, end=26), typed=typed),
+            occ("local 0", Range(line=6, start=15, end=16), typed=typed),
         ),
         doc(
             "caller.py",
-            occ(TOTAL, 0, 21, 26, typed=typed),
-            occ(TOTAL, 4, 11, 12, typed=typed),
+            occ(TOTAL, Range(line=0, start=21, end=26), typed=typed),
+            occ(TOTAL, Range(line=4, start=11, end=12), typed=typed),
             occ(
                 "py . shop caller/total().",
-                7,
-                4,
-                9,
+                Range(line=7, start=4, end=9),
                 definition=True,
                 typed=typed,
             ),
