@@ -88,7 +88,7 @@ class Configs:
                         path,
                         parties=parties,
                         locks=locks,
-                        modules=environment.modules,
+                        environment=environment,
                     ),
                 )
                 for path, parties in imports.items()
@@ -156,13 +156,15 @@ def _entry(parent: Named, *, name: str) -> KeyPath:
 
 
 def _locked_under(
-    party: ThirdParty, *, modules: Modules
+    party: ThirdParty, *, environment: Environment
 ) -> FrozenList[KeyPath]:
     match party.ecosystem:
+        case Ecosystem.PYTHON if not environment.listing:
+            return FrozenList((KeyPath(parts=FrozenList((PACKAGE,))),))
         case Ecosystem.PYTHON:
             return FrozenList(
                 _entry(PACKAGE, name=name)
-                for name in modules.get(party.name, ())
+                for name in environment.modules.get(party.name, ())
             )
         case Ecosystem.CARGO:
             return FrozenList(
@@ -199,11 +201,11 @@ class _Lock:
         )
 
     def entries(
-        self, party: ThirdParty, *, modules: Modules
+        self, party: ThirdParty, *, environment: Environment
     ) -> FrozenList[KeyPath]:
         return FrozenList(
             key
-            for under in _locked_under(party, modules=modules)
+            for under in _locked_under(party, environment=environment)
             for key in self._overlapping(under)
         )
 
@@ -242,7 +244,7 @@ def _locked(
     *,
     parties: Iterable[ThirdParty],
     locks: Sequence[_Lock],
-    modules: Modules,
+    environment: Environment,
 ) -> FrozenOrderedSet[LockedKey]:
     governing = FrozenList(
         (lock, party)
@@ -253,5 +255,5 @@ def _locked(
     return FrozenOrderedSet(
         (lock.path, key)
         for lock, party in governing
-        for key in lock.entries(party, modules=modules)
+        for key in lock.entries(party, environment=environment)
     )
