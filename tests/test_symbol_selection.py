@@ -22,6 +22,7 @@ from librarian.core.selection import (
     Union,
     UsedBy,
     Uses,
+    all_symbols,
     files_of,
     import_graph,
     select,
@@ -83,7 +84,7 @@ GRAPH: Final = Graph.of(
         _edge(TEST_RUN, RUN, EdgeKind.CALL),
     ),
 )
-EVERYTHING: Final = Defines(of=Under(directory=TREE.root))
+EVERYTHING: Final = all_symbols(TREE)
 
 
 def _selected(selection: Selection) -> FrozenList[Node]:
@@ -262,7 +263,7 @@ def test_a_refreshed_repo_selects_what_its_functions_call(
     graph = found.graph_of()
     uses = Uses(
         of=Defines(of=Exactly(file=tracked_file(tree, "a.py"))),
-        within=Defines(of=Under(directory=tree.root)),
+        within=all_symbols(tree),
         kinds=CALLS,
     )
     used = select(uses, tree=tree, graph=graph)

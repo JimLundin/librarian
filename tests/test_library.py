@@ -29,6 +29,7 @@ from librarian.core.selection import (
     Union,
     import_graph,
 )
+from librarian.core.settings import config_settings
 from librarian.core.symbols import extract
 from librarian.core.tree import (
     InvalidPath,
@@ -37,7 +38,9 @@ from librarian.core.tree import (
     file_tree,
     parse_paths,
 )
+from librarian.shell.interfaces import library
 from librarian.shell.interfaces.library import Keys
+from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
 from tests.support import entry, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.keys import Key
@@ -295,3 +298,92 @@ def test_a_file_the_session_has_no_content_for_is_untracked() -> None:
     gone = replace(session, digests=FrozenOrderedDict())
     assert gone.symbols_in(file) == Untracked(path=file.path)
     assert gone.owner(file, line=1) == Untracked(path=file.path)
+
+
+def _configured(ignored: str) -> Keys:
+    texts = FrozenOrderedDict((
+        (
+            "pyproject.toml",
+            f'[tool.ruff.lint.per-file-ignores]\n"a.py" = ["{ignored}"]\n',
+        ),
+        ("uv.lock", '[[package]]\nname = "b"\nversion = "1"\n'),
+    ))
+    tree = file_tree(FrozenList(map(repo_path, (*texts, "a.py", "b.py"))))
+    session = _defined()
+    graph = Graph.of(
+        import_graph((), tree=tree),
+        symbols=FrozenList(session.graph.symbols),
+        edges=(),
+        settings=FrozenOrderedDict(
+            (
+                repo_path(path),
+                config_settings(
+                    read_config(repo_path(path), text=text),
+                    content=Digest(text),
+                ),
+            )
+            for path, text in texts.items()
+        ),
+    )
+    digests = FrozenOrderedDict((
+        *session.digests.items(),
+        *((repo_path(path), regular(text)) for path, text in texts.items()),
+    ))
+    return _opened(
+        FakeApplication(
+            session=KeySession(tree=tree, graph=graph, digests=digests)
+        )
+    )
+
+
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, library.Key]:
+    file = tracked_file(keys.tree, "a.py")
+    subject = keys.owner(file, line=5)
+    assert not isinstance(subject, library.Untracked)
+    own = library.One(symbol=subject)
+    ruff_path = library.key_path("tool.ruff")
+    ignores_path = library.key_path("tool.ruff.lint.per-file-ignores")
+    assert isinstance(ruff_path, library.KeyPath)
+    assert isinstance(ignores_path, library.KeyPath)
+    pyproject = library.Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
+    ruff = library.Settings(of=pyproject, under=ruff_path)
+    ignores = library.Settings(of=pyproject, under=ignores_path)
+    reads = FrozenOrderedDict((
+        ("body", library.Read(selection=own, aspect=library.Aspect.BODY)),
+        (
+            "signatures",
+            library.Read(
+                selection=library.Uses(of=own, within=keys.all_symbols),
+                aspect=library.Aspect.SIGNATURE,
+            ),
+        ),
+        ("settings", library.Read(selection=ruff, aspect=library.Aspect.BODY)),
+        (
+            "by path",
+            library.Read(
+                selection=library.ByPath(
+                    of=ignores, files=library.Exactly(file=file)
+                ),
+                aspect=library.Aspect.BODY,
+            ),
+        ),
+        (
+            "locked",
+            library.Read(
+                selection=library.Locked(of=own), aspect=library.Aspect.BODY
+            ),
+        ),
+    ))
+    return FrozenOrderedDict(
+        (name, keys.key(RUN, reads=(read,))) for name, read in reads.items()
+    )
+
+
+def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
+    before = _claim_keys(_configured("F401"))
+    after = _claim_keys(_configured("E501"))
+    assert FrozenOrderedSet(
+        name
+        for (name, was), now in zip(before.items(), after.values(), strict=True)
+        if was != now
+    ) == FrozenOrderedSet(("settings", "by path"))

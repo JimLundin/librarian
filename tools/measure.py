@@ -26,7 +26,7 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.selection import Closure, Defines, One, Under, Uses, select
+from librarian.core.selection import Closure, One, Uses, all_symbols, select
 from librarian.core.symbols import (
     ID_SEPARATOR,
     QUALIFIER,
@@ -520,10 +520,7 @@ def _reached(
     seed: Symbol, *, session: KeySession
 ) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
-        step=Uses(
-            of=One(symbol=seed),
-            within=Defines(of=Under(directory=session.tree.root)),
-        )
+        step=Uses(of=One(symbol=seed), within=all_symbols(session.tree))
     )
     return FrozenOrderedSet(
         found.id

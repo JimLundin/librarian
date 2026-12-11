@@ -101,6 +101,10 @@ class Defines:
     of: Selection
 
 
+def all_symbols(tree: FileTree) -> Defines:
+    return Defines(of=Under(directory=tree.root))
+
+
 @final
 @record
 class DefinedIn:
