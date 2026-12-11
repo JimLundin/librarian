@@ -1,13 +1,13 @@
 import os
 from dataclasses import replace
-from typing import Protocol, final
+from typing import Final, Protocol, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.globs import parse_glob
+from librarian.core import globs
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -15,7 +15,6 @@ from librarian.core.recordings import reads_for_test
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.globs import Glob, InvalidGlob
 lazy from librarian.core.holds import CheckRun, Read
 lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Recording
@@ -41,8 +40,7 @@ class Application(Protocol):
     ) -> KeySession | InvalidPath | DuplicatePackage: ...
 
 
-def glob(text: str) -> Glob | InvalidGlob:
-    return parse_glob(text)
+parse_glob: Final = globs.parse_glob
 
 
 class Opener(Protocol):

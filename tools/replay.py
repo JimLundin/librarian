@@ -280,7 +280,7 @@ def _rebuilt(librarian: Librarian) -> float:
 
 
 def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
-    match Keys.opened(librarian) if keys is None else keys.refreshed():
+    match keys.refreshed() if keys is not None else Keys.opened(librarian):
         case InvalidPath() | DuplicatePackage() as failed:
             raise SystemExit(str(failed))
         case keys:
