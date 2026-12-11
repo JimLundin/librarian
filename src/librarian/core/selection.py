@@ -270,29 +270,23 @@ def conftests(file: File, *, tree: FileTree) -> FrozenList[RepoPath]:
             return FrozenList()
 
 
-def _with_conftests(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
-    return FrozenList(
-        (node.path, conftest)
-        for node in tree.nodes.values()
-        if isinstance(node, File)
-        for conftest in conftests(node, tree=tree)
+def _own_edges(
+    file: File, *, tree: FileTree
+) -> Iterable[tuple[RepoPath, RepoPath]]:
+    return chain(
+        ((file.path, conftest) for conftest in conftests(file, tree=tree)),
+        (
+            (file.path, init)
+            for init in package_inits(file.path, tree=tree)
+            if init != file.path
+        ),
     )
 
 
-def _with_own_packages(tree: FileTree) -> FrozenList[tuple[RepoPath, RepoPath]]:
+def import_edges(
+    imports: Sequence[FileImport], *, tree: FileTree, files: Iterable[File]
+) -> FrozenList[tuple[RepoPath, RepoPath]]:
     return FrozenList(
-        (node.path, init)
-        for node in tree.nodes.values()
-        if isinstance(node, File)
-        for init in package_inits(node.path, tree=tree)
-        if init != node.path
-    )
-
-
-def import_graph(
-    imports: Sequence[FileImport], *, tree: FileTree
-) -> ImportGraph:
-    edges = FrozenList(
         FrozenOrderedSet(
             chain(
                 chain.from_iterable(
@@ -300,11 +294,24 @@ def import_graph(
                     for use in imports
                     if (edge := _edge(use)) is not None
                 ),
-                _with_conftests(tree),
-                _with_own_packages(tree),
+                chain.from_iterable(
+                    _own_edges(file, tree=tree) for file in files
+                ),
             )
         )
     )
+
+
+def tree_files(tree: FileTree) -> FrozenList[File]:
+    return FrozenList(
+        node for node in tree.nodes.values() if isinstance(node, File)
+    )
+
+
+def import_graph(
+    imports: Sequence[FileImport], *, tree: FileTree
+) -> ImportGraph:
+    edges = import_edges(imports, tree=tree, files=tree_files(tree))
     return ImportGraph(
         imports=group(edges),
         importers=group(FrozenList((target, path) for path, target in edges)),

@@ -183,12 +183,24 @@ def test_a_body_write_to_a_called_function_does_not_conflict() -> None:
     )
 
 
+CLASHING: Final = FrozenOrderedSet(
+    FrozenOrderedSet(aspects)
+    for aspects in (
+        (Aspect.BODY,),
+        (Aspect.SIGNATURE,),
+        (Aspect.BODY, Aspect.SIGNATURE),
+        (Aspect.SIGNATURE, Aspect.MEMBERS),
+        (Aspect.PRESENCE, Aspect.MEMBERS),
+    )
+)
+
+
 @given(strategies.sampled_from(Aspect), strategies.sampled_from(Aspect))
 def test_writes_to_one_symbol_conflict_when_their_aspects_clash(
     mine: Aspect, theirs: Aspect
 ) -> None:
     held = _claim(ALICE, MODEL, theirs)
-    clash = Aspect.SIGNATURE in {mine, theirs} or mine is theirs is Aspect.BODY
+    clash = FrozenOrderedSet((mine, theirs)) in CLASHING
     expected = FrozenList((
         BothWrite(hold=_hold(held), symbol=MODEL.id, wanted=mine, held=theirs),
     ))
@@ -350,6 +362,16 @@ def test_a_body_change_changes_a_body_read_and_not_a_signature_read() -> None:
     )
     assert _keyed(Aspect.SIGNATURE, HELPER, changed) == _keyed(
         Aspect.SIGNATURE, HELPER, SESSION
+    )
+
+
+def test_a_presence_read_of_a_symbol_ignores_its_signature_and_body() -> None:
+    changed = _changed(
+        HELPER,
+        replace(HELPER, signature=Digest("edited"), body=Digest("edited")),
+    )
+    assert _keyed(Aspect.PRESENCE, HELPER, changed) == _keyed(
+        Aspect.PRESENCE, HELPER, SESSION
     )
 
 

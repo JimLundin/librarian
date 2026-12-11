@@ -1,10 +1,11 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.holds import CheckRun
+from librarian.core.holds import Aspect, CheckRun, Read
 from librarian.core.keys import (
     CheckName,
     InputName,
@@ -14,6 +15,7 @@ from librarian.core.keys import (
     Tool,
     Version,
 )
+from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -107,8 +109,12 @@ def _reaching(keys: Keys) -> Selection:
     return Union(parts=FrozenList((module, tests)))
 
 
+def _body(selection: Selection) -> FrozenList[Read]:
+    return FrozenList((Read(selection=selection, aspect=Aspect.BODY),))
+
+
 def _key(keys: Keys, selection: Selection) -> Key:
-    return keys.key(RUN, reads=selection)
+    return keys.key(RUN, reads=_body(selection))
 
 
 def test_keys_outside_a_repository_is_none() -> None:
@@ -138,6 +144,13 @@ def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
     )
 
 
+OPENING: Final = FrozenList((
+    call("refresh"),
+    call("synced"),
+    call("keys", None),
+))
+
+
 def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     application = FakeApplication(session=_session())
     opener = FakeOpener(application=application)
@@ -145,7 +158,7 @@ def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
     (opened,) = opener.opened
     start, _ = opened.arguments
     assert start == ROOT
-    assert application.log.calls == FrozenList((call("refresh"), call("keys")))
+    assert application.log.calls == OPENING
 
 
 def test_many_keys_refresh_the_graph_once() -> None:
@@ -154,13 +167,39 @@ def test_many_keys_refresh_the_graph_once() -> None:
     selection = _reaching(keys)
     for _ in range(3):
         _ = _key(keys, selection)
-    assert application.log.calls == FrozenList((call("refresh"), call("keys")))
+    assert application.log.calls == OPENING
+
+
+def _synced(digest: str) -> Synced:
+    return Synced(
+        index=None, files=FrozenOrderedDict((("a.py", digest), ("b.py", "2b")))
+    )
+
+
+def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
+    application = FakeApplication(session=_session(), stored=_synced("1a"))
+    keys = _opened(application)
+    edited = replace(application, stored=_synced("9z"))
+    refreshed = replace(keys, librarian=edited).refreshed()
+    assert application.log.calls == FrozenList((
+        *OPENING,
+        call("refresh"),
+        call("synced"),
+        call(
+            "keys",
+            Since(
+                session=keys.session,
+                changed=FrozenOrderedSet((repo_path("a.py"),)),
+            ),
+        ),
+    ))
+    assert refreshed == replace(keys, librarian=edited, synced=_synced("9z"))
 
 
 def _digested(keys: Keys, digest: Digest) -> Key:
     inputs = FrozenOrderedDict(((InputName("schema"), digest),))
     run = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=inputs)
-    return keys.key(run, reads=_exactly(keys, "a.py"))
+    return keys.key(run, reads=_body(_exactly(keys, "a.py")))
 
 
 def test_an_input_digest_changes_the_key() -> None:
@@ -172,10 +211,21 @@ def test_an_input_digest_changes_the_key() -> None:
 
 def test_a_scope_in_a_part_keys_apart_from_one_without() -> None:
     keys = _keys()
-    reads = _exactly(keys, "a.py")
+    reads = _body(_exactly(keys, "a.py"))
     path = repo_path("tests")
     alone = CheckRun(check=CHECK, scope=Scope(path=path, part=None), pins=PINS)
     within = CheckRun(
         check=CHECK, scope=Scope(path=path, part=Part(path=path)), pins=PINS
     )
     assert keys.key(alone, reads=reads) != keys.key(within, reads=reads)
+
+
+def test_refreshed_reopens_when_the_graph_holds_other_files() -> None:
+    application = FakeApplication(session=_session(), stored=_synced("1a"))
+    keys = _opened(application)
+    grown = Synced(
+        index=None,
+        files=FrozenOrderedDict((*_synced("1a").files.items(), ("c.py", "3c"))),
+    )
+    _ = replace(keys, librarian=replace(application, stored=grown)).refreshed()
+    assert application.log.calls == FrozenList((*OPENING, *OPENING))

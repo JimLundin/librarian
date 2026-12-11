@@ -1,0 +1,115 @@
+from typing import Final
+lazy from collections.abc import Mapping
+lazy from pathlib import Path
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core.resync import Rebuild, Synced, resync_paths, resynced
+from librarian.core.tree import file_tree
+from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
+from tests.support import repo_path
+
+BILLING_EDIT: Final = b"""import math
+
+RATE = 0.5
+
+
+def total(items):
+    return sum(i.price for i in items) + 1
+
+
+def discount(items):
+    return total(items) * RATE
+
+
+class Invoice:
+    currency = "SEK"
+
+    def amount(self):
+        return total(self.items)
+"""
+ROOT_FIXTURE: Final = b"""import pytest
+
+
+@pytest.fixture
+def invoice():
+    return 2
+"""
+NO_FIXTURES: Final = b"import pytest\n"
+
+
+SYNCED: Final = Synced(
+    index="stamp", files=FrozenOrderedDict((("a.py", "1a"), ("b.py", "2b")))
+)
+
+
+def _resyncs_like_a_fresh_graph(
+    tmp_path: Path,
+    *,
+    name: str,
+    start: Mapping[str, bytes],
+    edits: Mapping[str, bytes],
+) -> None:
+    graph = recorded_repo(name, tmp_path / "graph.db").graph
+    opening = FrozenOrderedDict((*repo_sources(name).items(), *start.items()))
+    _ = stored(graph, opening, mtime_ns=1)
+    repo = RecordedRepo(
+        graph=graph,
+        tree=file_tree(FrozenList(repo_path(path) for path in opening)),
+    )
+    before, opened = repo.graph_of(), graph.synced()
+    _ = stored(
+        graph, FrozenOrderedDict((*opening.items(), *edits.items())), mtime_ns=2
+    )
+    changed = resync_paths(opened, after=graph.synced())
+    assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
+    assert isinstance(changed, FrozenOrderedSet)
+    rows = graph.changed_rows(changed)
+    assert resynced(before, rows=rows, tree=repo.tree) == repo.graph_of()
+
+
+def test_an_edited_module_resyncs_to_the_graph_a_fresh_read_gives(
+    tmp_path: Path,
+) -> None:
+    _resyncs_like_a_fresh_graph(
+        tmp_path,
+        name="billing",
+        start=FrozenOrderedDict[str, bytes](),
+        edits=FrozenOrderedDict((("billing.py", BILLING_EDIT),)),
+    )
+
+
+def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
+    tmp_path: Path,
+) -> None:
+    conftest = "tests/conftest.py"
+    _resyncs_like_a_fresh_graph(
+        tmp_path,
+        name="fixtures",
+        start=FrozenOrderedDict((
+            ("conftest.py", ROOT_FIXTURE),
+            (conftest, NO_FIXTURES),
+        )),
+        edits=FrozenOrderedDict((
+            (conftest, repo_sources("fixtures")[conftest]),
+        )),
+    )
+
+
+def test_resync_lists_the_files_whose_content_changed() -> None:
+    edited = Synced(
+        index="stamp", files=FrozenOrderedDict((("a.py", "9z"), ("b.py", "2b")))
+    )
+    assert resync_paths(SYNCED, after=edited) == FrozenOrderedSet((
+        repo_path("a.py"),
+    ))
+
+
+def test_a_new_index_or_a_changed_file_set_rebuilds() -> None:
+    reindexed = Synced(index="other", files=SYNCED.files)
+    added = Synced(
+        index="stamp",
+        files=FrozenOrderedDict((*SYNCED.files.items(), ("c.py", "3c"))),
+    )
+    assert resync_paths(SYNCED, after=reindexed) == Rebuild()
+    assert resync_paths(SYNCED, after=added) == Rebuild()

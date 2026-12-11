@@ -24,6 +24,7 @@ from librarian.core.holds import HoldId
 from librarian.core.imports import imported_paths
 from librarian.core.indexers import IndexPlan
 from librarian.core.notices import Notice
+from librarian.core.resync import Synced
 from librarian.core.selection import FileImport
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import FileStat, Refresh, SyncReport
@@ -44,6 +45,7 @@ lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.recordings import Recording
+lazy from librarian.core.resync import Since
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
@@ -73,6 +75,7 @@ NO_PLAN: Final = IndexPlan(
 REFRESHED: Final = Refresh(
     files=SyncReport(files=0, parsed=0, removed=0), reindexed=False
 )
+NOTHING_SYNCED: Final = Synced(index=None, files=FrozenOrderedDict())
 HEAD: Final = "HEAD"
 INDEX_STAMP: Final = "recorded"
 UNTRACKED: Final = InvalidPath(
@@ -111,10 +114,15 @@ class CallLog:
 class FakeRecordings:
     log: CallLog
     found: Recording | None
+    stored: Synced
 
     def recording(self, test: RepoPath) -> Recording | None:
         self.log.add("recording", test)
         return self.found
+
+    def synced(self) -> Synced:
+        self.log.add("synced")
+        return self.stored
 
 
 @final
@@ -137,6 +145,7 @@ class FakeApplication:
     changes: FrozenList[Change] = field(default_factory=FrozenList["Change"])
     plan: IndexPlan = NO_PLAN
     session: KeySession | InvalidPath = UNTRACKED
+    stored: Synced = NOTHING_SYNCED
     recorded: Recording | None = None
 
     def _called(self, method: str, *arguments: object) -> None:
@@ -144,14 +153,16 @@ class FakeApplication:
 
     @property
     def graph(self) -> FakeRecordings:
-        return FakeRecordings(log=self.log, found=self.recorded)
+        return FakeRecordings(
+            log=self.log, found=self.recorded, stored=self.stored
+        )
 
     def refresh(self) -> Refresh:
         self._called("refresh")
         return REFRESHED
 
-    def keys(self) -> KeySession | InvalidPath:
-        self._called("keys")
+    def keys(self, *, since: Since | None = None) -> KeySession | InvalidPath:
+        self._called("keys", since)
         return self.session
 
     def build_index(self) -> IndexPlan:

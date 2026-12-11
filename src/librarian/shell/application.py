@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final, Protocol, final
 lazy from collections.abc import (
     Callable,
+    Collection,
     Container,
     Iterable,
     Mapping,
@@ -39,7 +40,8 @@ from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
-from librarian.core.selection import Graph, import_graph
+from librarian.core.resync import Since, resynced
+from librarian.core.selection import Graph, import_graph, tree_files
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
@@ -67,6 +69,7 @@ lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.recordings import Start
+lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import FileImport
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
@@ -201,6 +204,10 @@ class SymbolGraph(Protocol):
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
     def file_imports(self) -> FrozenList[FileImport]: ...
+
+    def changed_rows(self, paths: Collection[RepoPath]) -> ChangedRows: ...
+
+    def synced(self) -> Synced: ...
 
     def edges_to(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
@@ -501,7 +508,28 @@ class Librarian:
             reach=reach, tests=affected_tests(FrozenList(found.values()))
         )
 
-    def keys(self) -> KeySession | InvalidPath:
+    def keys(self, *, since: Since | None = None) -> KeySession | InvalidPath:
+        match since:
+            case Since(session=session, changed=changed) if self._same_files(
+                session.tree
+            ):
+                tree = session.tree
+                rows = self.graph.changed_rows(changed)
+                return KeySession(
+                    tree=tree,
+                    graph=resynced(session.graph, rows=rows, tree=tree),
+                    digests=self.checkout.digests(tree),
+                )
+            case _:
+                return self._opened()
+
+    def _same_files(self, tree: FileTree) -> bool:
+        tracked = FrozenOrderedSet(self.checkout.tracked_files())
+        return tracked == FrozenOrderedSet(
+            str(file.path) for file in tree_files(tree)
+        )
+
+    def _opened(self) -> KeySession | InvalidPath:
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
