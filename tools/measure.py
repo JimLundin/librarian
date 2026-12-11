@@ -397,7 +397,7 @@ def _pytest(into: Path) -> int:
 
 def _index(root: Path, *, into: Path) -> Librarian:
     database = FrozenOrderedDict[str, str](((DB_ENV, str(into / "graph.db")),))
-    match Librarian.at(root, database):
+    match Librarian.at(root, environment=database):
         case None:
             raise SystemExit(USAGE)
         case found:

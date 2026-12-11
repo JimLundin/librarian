@@ -24,7 +24,9 @@ def test_python_index_links_calls_between_workspace_packages(
     tmp_path: Path,
 ) -> None:
     graph = recorded_repo("workspace", tmp_path / "graph.db").graph
-    calls = graph.edges_to(symbol(f"{ALPHA_INIT}::total"), (EdgeKind.CALL,))
+    calls = graph.edges_to(
+        symbol(f"{ALPHA_INIT}::total"), kinds=(EdgeKind.CALL,)
+    )
     assert symbol(f"{BETA_INIT}::report") in FrozenOrderedSet(
         edge.src for edge in calls
     )

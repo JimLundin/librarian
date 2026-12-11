@@ -1,15 +1,10 @@
-from dataclasses import dataclass
 from os import fspath
 from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import PurePath
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+import pygit2
 from pygit2 import (
     GIT_STATUS_CONFLICTED,
     GIT_STATUS_WT_DELETED,
@@ -28,7 +23,12 @@ from pygit2 import (
     Tree,
     discover_repository,
 )
-from pygit2 import hash as blob_hash
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.digests import Digest
 from librarian.core.sync import FileStat
@@ -66,19 +66,36 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+class UnreadableRepositoryError(OSError):
+    def __init__(self, start: Path) -> None:
+        super().__init__(f"librarian can't read the git repository at {start}")
+
+
+def _repository(start: Path) -> Repository | None:
+    try:
+        found = discover_repository(str(start))
+        repository = Repository(found) if found is not None else None
+    except GitError as error:
+        raise UnreadableRepositoryError(start) from error
+    return repository
+
+
+@final
+@record
 class Checkout:
     repository: Repository
     root: Path
 
     @classmethod
     def at(cls, start: Path) -> Checkout | None:
-        match discover_repository(str(start)):
-            case str() as found:
-                repository = Repository(found)
-                return cls(repository, Path(repository.workdir).resolve())
-            case _:
+        match _repository(start):
+            case None:
                 return None
+            case repository:
+                return cls(
+                    repository=repository,
+                    root=Path(repository.workdir).resolve(),
+                )
 
     def _shared_dir(self) -> Path:
         git_dir = Path(self.repository.path)
@@ -141,7 +158,7 @@ class Checkout:
             and (blob_id := blob_ids.get(path)) is not None
         )
         hashed = (
-            (repo_path, Digest(str(blob_hash(data))))
+            (repo_path, Digest(str(pygit2.hash(data))))
             for repo_path, path in files
             if (data := edited.get(path)) is not None
         )
@@ -149,7 +166,7 @@ class Checkout:
 
     def digest(self, path: str) -> Digest | None:
         data = self.read(path)
-        return Digest(str(blob_hash(data))) if data is not None else None
+        return Digest(str(pygit2.hash(data))) if data is not None else None
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(
@@ -161,7 +178,9 @@ class Checkout:
     def has(self, path: str) -> bool:
         return (self.root / path).exists()
 
-    def read_revision(self, path: str, revision: str = "HEAD") -> bytes | None:
+    def read_revision(
+        self, path: str, *, revision: str = "HEAD"
+    ) -> bytes | None:
         try:
             found = self.repository.revparse_single(f"{revision}:{path}")
         except KeyError:

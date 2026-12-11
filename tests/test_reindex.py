@@ -14,7 +14,7 @@ BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(tmp_path / "index.scip")
+    return IndexFiles(path=tmp_path / "index.scip")
 
 
 def _source(
@@ -81,5 +81,10 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
     )
     with files.lock_path.open("ab") as other:
         flock(other, LOCK_EX)
-        assert files.build(tmp_path, plan, EMPTY_INDEX, lambda: BUILT) is None
+        assert (
+            files.build(
+                tmp_path, plan=plan, indexer=EMPTY_INDEX, record=lambda: BUILT
+            )
+            is None
+        )
     assert not files.busy()

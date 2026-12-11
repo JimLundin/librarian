@@ -2,7 +2,7 @@ import os
 import sys
 from pathlib import Path
 from typing import Final, Protocol
-lazy from collections.abc import Callable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from librarian.core.indexers import missing_message
 from librarian.shell.application import Librarian
@@ -19,13 +19,16 @@ class Application(Protocol):
     def build_index(self) -> IndexPlan: ...
 
 
-type Opener = Callable[[Path, Mapping[str, str]], Application | None]
+class Opener(Protocol):
+    def __call__(
+        self, start: Path, *, environment: Mapping[str, str]
+    ) -> Application | None: ...
 
 
 def _rebuild(
-    root: Path, environment: Mapping[str, str], open_application: Opener
+    root: Path, *, environment: Mapping[str, str], open_application: Opener
 ) -> int:
-    match open_application(root, environment):
+    match open_application(root, environment=environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)
         case librarian:
@@ -36,12 +39,17 @@ def _rebuild(
 
 def main(
     arguments: Sequence[str],
+    *,
     environment: Mapping[str, str] = os.environ,
     open_application: Opener = Librarian.at,
 ) -> int:
     match arguments:
         case [_, root]:
-            return _rebuild(Path(root), environment, open_application)
+            return _rebuild(
+                Path(root),
+                environment=environment,
+                open_application=open_application,
+            )
         case _:
             raise SystemExit(USAGE)
 

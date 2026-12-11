@@ -1,5 +1,4 @@
 from contextlib import contextmanager
-from dataclasses import dataclass
 from fcntl import LOCK_EX, LOCK_NB, flock
 from functools import partial
 from os import (
@@ -22,12 +21,13 @@ from sys import executable
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
+from pydantic import TypeAdapter, ValidationError
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
-from pydantic import TypeAdapter, ValidationError
+from standards_runtime.records import record
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -70,7 +70,7 @@ LAUNCH: Final = (
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Process:
     arguments: FrozenList[str]
     cwd: Path
@@ -79,7 +79,7 @@ class Process:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Detached:
     arguments: FrozenList[str]
     log: Path
@@ -97,7 +97,7 @@ def start_process(process: Process) -> str:
         check=True,
         stdout=PIPE if process.captured else None,
         text=True,
-        env={**environ, **process.environment},
+        env=FrozenOrderedDict(environ) | process.environment,
     )
     return finished.stdout or ""
 
@@ -106,7 +106,7 @@ def launch_detached(detached: Detached) -> None:
     launcher = posix_spawn(
         executable,
         (executable, "-I", "-S", "-c", LAUNCH, *detached.arguments),
-        {**environ, **detached.environment},
+        FrozenOrderedDict(environ) | detached.environment,
         file_actions=(
             (POSIX_SPAWN_OPEN, 0, devnull, O_RDONLY, 0),
             (POSIX_SPAWN_OPEN, 1, str(detached.log), LOG_FLAGS, LOG_MODE),
@@ -143,11 +143,13 @@ def available() -> FrozenOrderedSet[Tool]:
 
 
 class Indexer(Protocol):
-    def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None: ...
+    def index(
+        self, root: Path, /, *, plan: IndexPlan, output: Path
+    ) -> None: ...
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class ProcessIndexer:
     cache: Path
     workdir: Path
@@ -156,57 +158,60 @@ class ProcessIndexer:
     @classmethod
     def beside(cls, database: Path) -> ProcessIndexer:
         return cls(
-            database.with_name("indexers"), database.with_name("scip-python")
+            cache=database.with_name("indexers"),
+            workdir=database.with_name("scip-python"),
         )
 
     @property
     def environment(self) -> FrozenOrderedDict[str, str]:
         return FrozenOrderedDict(((NPM_CACHE, str(self.cache)),))
 
-    def _started(self, root: Path, command: str, *, captured: bool) -> str:
+    def _started(self, command: str, *, root: Path, captured: bool) -> str:
         return self.start(
             Process(
-                FrozenList(split(command)),
-                root,
-                self.environment,
+                arguments=FrozenList(split(command)),
+                cwd=root,
+                environment=self.environment,
                 captured=captured,
             )
         )
 
-    def _run(self, root: Path, output: Path, command: str, number: int) -> Path:
+    def _run(
+        self, command: str, *, root: Path, output: Path, number: int
+    ) -> Path:
         part = output.with_name(f"{output.name}.part{number}")
         _ = self._started(
-            root,
             command.format(
                 project=quote(root.name),
                 output=quote(str(part)),
                 workdir=quote(str(self.workdir.resolve())),
             ),
+            root=root,
             captured=False,
         )
         return part
 
-    def _prepare(self, root: Path, command: str) -> None:
-        _ = self._started(root, command, captured=False)
+    def _prepare(self, command: str, *, root: Path) -> None:
+        _ = self._started(command, root=root, captured=False)
 
     def _environment(
-        self, root: Path, command: str | None
+        self, command: str | None, *, root: Path
     ) -> PythonEnvironment:
         match command:
             case None:
                 return NO_ENVIRONMENT
             case _:
                 return ENVIRONMENT.validate_json(
-                    self._started(root, command, captured=True)
+                    self._started(command, root=root, captured=True)
                 )
 
-    def _configure(self, root: Path, command: str | None) -> None:
+    def _configure(self, command: str | None, *, root: Path) -> None:
         checkout = root.resolve()
         link = self.workdir / CHECKOUT_LINK
         self.workdir.mkdir(parents=True, exist_ok=True)
         link.unlink(missing_ok=True)
         link.symlink_to(checkout, target_is_directory=True)
-        environment = self._environment(root, command)
+        environment = self._environment(command, root=root)
         config = pyright_config(
             PurePosixPath(checkout), search_paths=environment.paths
         )
@@ -217,11 +222,13 @@ class ProcessIndexer:
             PACKAGES.dump_json(environment.packages)
         )
 
-    def index(self, root: Path, plan: IndexPlan, output: Path, /) -> None:
-        _ = FrozenList(self._prepare(root, command) for command in plan.setup)
-        self._configure(root, plan.environment)
+    def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
+        _ = FrozenList(
+            self._prepare(command, root=root) for command in plan.setup
+        )
+        self._configure(plan.environment, root=root)
         parts = FrozenList(
-            self._run(root, output, command, number)
+            self._run(command, root=root, output=output, number=number)
             for number, command in enumerate(plan.commands)
         )
         _ = output.write_bytes(b"".join(part.read_bytes() for part in parts))
@@ -229,15 +236,17 @@ class ProcessIndexer:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class IndexFiles:
     path: Path
     launch: Launch = launch_detached
 
     @classmethod
-    def beside(cls, database: Path, override: str | None) -> IndexFiles:
+    def beside(cls, database: Path, *, override: str | None) -> IndexFiles:
         return cls(
-            Path(override) if override else database.with_name("index.scip")
+            path=Path(override)
+            if override
+            else database.with_name("index.scip")
         )
 
     @property
@@ -281,14 +290,19 @@ class IndexFiles:
         spawn()
         return True
 
-    def rebuild(self, root: Path, environment: Mapping[str, str]) -> bool:
+    def rebuild(self, root: Path, *, environment: Mapping[str, str]) -> bool:
         return self.start(
             partial(
                 self.launch,
                 Detached(
-                    FrozenList((executable, "-m", REBUILD, str(root))),
-                    self.log_path,
-                    FrozenOrderedDict(environment),
+                    arguments=FrozenList((
+                        executable,
+                        "-m",
+                        REBUILD,
+                        str(root),
+                    )),
+                    log=self.log_path,
+                    environment=FrozenOrderedDict(environment),
                 ),
             )
         )
@@ -306,6 +320,7 @@ class IndexFiles:
     def write_meta(
         self,
         commit: str | None,
+        *,
         commands: Sequence[str],
         sources: Mapping[str, bytes],
     ) -> IndexMeta:
@@ -316,13 +331,14 @@ class IndexFiles:
     def build(
         self,
         root: Path,
+        *,
         plan: IndexPlan,
         indexer: Indexer,
         record: Callable[[], IndexMeta],
     ) -> IndexMeta | None:
         with _exclusive(self.lock_path) as free:
             return (
-                self._built(root, plan, indexer, record)
+                self._built(root, plan=plan, indexer=indexer, record=record)
                 if free and plan.commands
                 else None
             )
@@ -330,11 +346,12 @@ class IndexFiles:
     def _built(
         self,
         root: Path,
+        *,
         plan: IndexPlan,
         indexer: Indexer,
         record: Callable[[], IndexMeta],
     ) -> IndexMeta:
         staging = self.path.with_suffix(".tmp")
-        indexer.index(root, plan, staging)
+        indexer.index(root, plan=plan, output=staging)
         _ = staging.replace(self.path)
         return record()

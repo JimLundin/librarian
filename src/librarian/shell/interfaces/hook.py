@@ -26,7 +26,10 @@ class Application(Protocol):
     def check_write(self, request: WriteRequest) -> Decision | None: ...
 
 
-type Opener = Callable[[Path, Mapping[str, str]], Application | None]
+class Opener(Protocol):
+    def __call__(
+        self, start: Path, *, environment: Mapping[str, str]
+    ) -> Application | None: ...
 
 
 def _decode(text: str) -> Payload:
@@ -37,9 +40,9 @@ def _decode(text: str) -> Payload:
 
 
 def _decision(
-    request: WriteRequest, env: Mapping[str, str], open_application: Opener
+    request: WriteRequest, *, env: Mapping[str, str], open_application: Opener
 ) -> Decision | None:
-    match open_application(Path(request.cwd), env):
+    match open_application(Path(request.cwd), environment=env):
         case None:
             return None
         case librarian:
@@ -48,11 +51,12 @@ def _decision(
 
 def _judge(
     request: WriteRequest,
+    *,
     stderr: IO[str],
     env: Mapping[str, str],
     open_application: Opener,
 ) -> int:
-    match _decision(request, env, open_application):
+    match _decision(request, env=env, open_application=open_application):
         case None:
             return ALLOWED
         case decision:
@@ -61,6 +65,7 @@ def _judge(
 
 
 def run(
+    *,
     stdin: IO[str] = sys.stdin,
     stderr: IO[str] = sys.stderr,
     env: Mapping[str, str] = os.environ,
@@ -73,4 +78,9 @@ def run(
         case None:
             return ALLOWED
         case request:
-            return _judge(request, stderr, env, open_application)
+            return _judge(
+                request,
+                stderr=stderr,
+                env=env,
+                open_application=open_application,
+            )

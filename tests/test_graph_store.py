@@ -48,13 +48,15 @@ def test_exact_edges_from_a_symbol_keep_only_the_kinds_asked_for(
 ) -> None:
     graph = _indexed(tmp_path)
     assert graph.edges_from(REPORT) == FrozenList((CALLS,))
-    assert not graph.edges_from(REPORT, (EdgeKind.TYPE,))
+    assert not graph.edges_from(REPORT, kinds=(EdgeKind.TYPE,))
 
 
 def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
     tmp_path: Path,
 ) -> None:
-    assert _named(tmp_path).edges_from(TEST, (EdgeKind.CALL,)) == FrozenList((
+    assert _named(tmp_path).edges_from(
+        TEST, kinds=(EdgeKind.CALL,)
+    ) == FrozenList((
         Edge(
             TEST,
             AMOUNT,
@@ -120,7 +122,7 @@ def test_loading_an_index_replaces_the_one_before(tmp_path: Path) -> None:
     graph = _indexed(tmp_path)
     assert graph.is_exact(REPORT)
     assert CALLS in graph.edges_from(REPORT)
-    graph.load_index("empty", NO_CONTENTS)
+    graph.load_index("empty", contents=NO_CONTENTS)
     assert graph.index_stamp() == "empty"
     assert CALLS not in graph.edges_from(REPORT)
     assert not graph.is_exact(REPORT)
@@ -159,7 +161,7 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
 def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
     graph.record(
         run,
-        FrozenList((
+        recordings=FrozenList((
             Recording(
                 test=TEST_FILE,
                 content=Digest("1a"),

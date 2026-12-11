@@ -49,7 +49,16 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
     application = FakeApplication()
     opener = FakeOpener(application)
     err = StringIO()
-    assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == ALLOWED
+    assert (
+        hook.run(
+            stdin=_payload(tmp_path),
+            stderr=err,
+            env=AS_A,
+            cwd=_nowhere,
+            open_application=opener,
+        )
+        == ALLOWED
+    )
     assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
     assert application.log.calls == FrozenList((
         call(
@@ -73,7 +82,16 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
 def test_hook_blocks_with_the_refusal(tmp_path: Path) -> None:
     opener = FakeOpener(FakeApplication(checked=REFUSED))
     err = StringIO()
-    assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == BLOCKED
+    assert (
+        hook.run(
+            stdin=_payload(tmp_path),
+            stderr=err,
+            env=AS_A,
+            cwd=_nowhere,
+            open_application=opener,
+        )
+        == BLOCKED
+    )
     assert err.getvalue() == f"{REFUSED.message}\n"
 
 
@@ -82,7 +100,16 @@ def test_hook_allows_what_the_application_does_not_judge(
 ) -> None:
     opener = FakeOpener(FakeApplication(checked=None))
     err = StringIO()
-    assert hook.run(_payload(tmp_path), err, AS_A, _nowhere, opener) == ALLOWED
+    assert (
+        hook.run(
+            stdin=_payload(tmp_path),
+            stderr=err,
+            env=AS_A,
+            cwd=_nowhere,
+            open_application=opener,
+        )
+        == ALLOWED
+    )
     assert not err.getvalue()
 
 
@@ -91,14 +118,29 @@ def test_hook_ignores_other_tools() -> None:
     payload = StringIO(
         dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}})
     )
-    assert hook.run(payload, StringIO(), {}, _nowhere, opener) == ALLOWED
+    assert (
+        hook.run(
+            stdin=payload,
+            stderr=StringIO(),
+            env={},
+            cwd=_nowhere,
+            open_application=opener,
+        )
+        == ALLOWED
+    )
     assert not opener.opened
 
 
 def test_hook_ignores_malformed_payloads() -> None:
     opener = FakeOpener(FakeApplication())
     assert (
-        hook.run(StringIO("not json"), StringIO(), {}, _nowhere, opener)
+        hook.run(
+            stdin=StringIO("not json"),
+            stderr=StringIO(),
+            env={},
+            cwd=_nowhere,
+            open_application=opener,
+        )
         == ALLOWED
     )
     assert not opener.opened
@@ -119,7 +161,16 @@ def test_hook_judges_relative_paths_from_the_working_directory(
     def here() -> Path:
         return tmp_path
 
-    assert hook.run(payload, StringIO(), AS_A, here, opener) == ALLOWED
+    assert (
+        hook.run(
+            stdin=payload,
+            stderr=StringIO(),
+            env=AS_A,
+            cwd=here,
+            open_application=opener,
+        )
+        == ALLOWED
+    )
     assert opener.opened == FrozenList((call("open", tmp_path, AS_A),))
     (checked,) = application.log.calls
     (request,) = checked.arguments
@@ -130,7 +181,13 @@ def test_hook_judges_relative_paths_from_the_working_directory(
 def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
     err = StringIO()
     assert (
-        hook.run(_payload(tmp_path), err, AS_A, _nowhere, FakeOpener(None))
+        hook.run(
+            stdin=_payload(tmp_path),
+            stderr=err,
+            env=AS_A,
+            cwd=_nowhere,
+            open_application=FakeOpener(None),
+        )
         == ALLOWED
     )
     assert not err.getvalue()

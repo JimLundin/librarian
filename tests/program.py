@@ -29,9 +29,9 @@ class InProcessLaunch:
     log: CallLog = field(default_factory=CallLog)
 
     def opened(
-        self, root: Path, environment: Mapping[str, str]
+        self, start: Path, *, environment: Mapping[str, str]
     ) -> Librarian | None:
-        found = Librarian.at(root, environment)
+        found = Librarian.at(start, environment=environment)
         return self.wired(found) if found is not None else None
 
     def wired(self, found: Librarian) -> Librarian:
@@ -42,7 +42,11 @@ class InProcessLaunch:
 
     def __call__(self, detached: Detached) -> None:
         self.log.add("launch", detached)
-        _ = main(detached.arguments[2:], detached.environment, self.opened)
+        _ = main(
+            detached.arguments[2:],
+            environment=detached.environment,
+            open_application=self.opened,
+        )
 
 
 def claim(
@@ -62,7 +66,7 @@ def claim(
     terms = Terms(
         edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
     )
-    return found.claim(AgentName(agent), terms)
+    return found.claim(AgentName(agent), terms=terms)
 
 
 def dependents(
@@ -72,7 +76,9 @@ def dependents(
 
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:
-    found = InProcessLaunch(EMPTY_INDEX).opened(repo, {INDEXER_ENV: indexers})
+    found = InProcessLaunch(EMPTY_INDEX).opened(
+        repo, environment={INDEXER_ENV: indexers}
+    )
     assert found is not None
     return found
 
@@ -83,7 +89,9 @@ def write_index(repo: Path, data: bytes) -> None:
     assert isinstance(index, IndexFiles)
     _ = index.path.write_bytes(data)
     _ = index.write_meta(
-        None, (), found.checkout.contents(index.indexed_paths())
+        None,
+        commands=(),
+        sources=found.checkout.contents(index.indexed_paths()),
     )
 
 

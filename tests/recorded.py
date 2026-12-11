@@ -58,7 +58,9 @@ def stored(
     graph: GraphStore, sources: Mapping[str, bytes], mtime_ns: int = 0
 ) -> SyncReport:
     found = present(sources, mtime_ns)
-    return graph.store(found, read_files(graph.stale(found), contents=sources))
+    return graph.store(
+        found, read=read_files(graph.stale(found), contents=sources)
+    )
 
 
 @final
@@ -84,7 +86,9 @@ def recorded_repo(name: str, db: Path, *, indexed: bool = True) -> RecordedRepo:
     sources = repo_sources(name)
     graph = GraphStore.open(db)
     if indexed:
-        graph.load_index(RECORDED_STAMP, recorded_contents(name, sources))
+        graph.load_index(
+            RECORDED_STAMP, contents=recorded_contents(name, sources)
+        )
     _ = stored(graph, sources)
     return RecordedRepo(
         graph,

@@ -69,7 +69,7 @@ def named_graph(
 
 def indexed_graph(tmp_path: Path) -> GraphStore:
     graph = GraphStore.open(tmp_path / "graph.db")
-    graph.load_index("fixture", contents(billing_index(), ORIGINAL))
+    graph.load_index("fixture", contents=contents(billing_index(), ORIGINAL))
     _ = stored(graph, encoded(ORIGINAL))
     return graph
 

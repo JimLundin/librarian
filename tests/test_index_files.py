@@ -77,7 +77,7 @@ class FakeLauncher:
 
 
 def _files(tmp_path: Path) -> IndexFiles:
-    return IndexFiles(tmp_path / "out" / "index.scip")
+    return IndexFiles(path=tmp_path / "out" / "index.scip")
 
 
 def _starter(
@@ -98,7 +98,9 @@ def _indexer(
     tmp_path: Path, starter: FakeStarter | None = None
 ) -> ProcessIndexer:
     return ProcessIndexer(
-        tmp_path / "cache", tmp_path / "work", starter or _starter(tmp_path)
+        cache=tmp_path / "cache",
+        workdir=tmp_path / "work",
+        start=starter or _starter(tmp_path),
     )
 
 
@@ -119,16 +121,18 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
 
 def _recorded(files: IndexFiles) -> IndexMeta:
     assert files.path.read_bytes()
-    return files.write_meta("abc", (), {})
+    return files.write_meta("abc", commands=(), sources={})
 
 
 def _process(
     tmp_path: Path, root: Path, *arguments: str, captured: bool = False
 ) -> Process:
     return Process(
-        FrozenList(arguments),
-        root,
-        FrozenOrderedDict((("npm_config_cache", str(tmp_path / "cache")),)),
+        arguments=FrozenList(arguments),
+        cwd=root,
+        environment=FrozenOrderedDict((
+            ("npm_config_cache", str(tmp_path / "cache")),
+        )),
         captured=captured,
     )
 
@@ -139,13 +143,14 @@ def _part(tmp_path: Path, number: int) -> str:
 
 def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     database = tmp_path / "db" / "graph.db"
-    default = IndexFiles.beside(database, None)
-    assert default == IndexFiles(tmp_path / "db" / "index.scip")
-    assert IndexFiles.beside(database, "") == default
-    chosen = IndexFiles.beside(database, str(tmp_path / "x.scip"))
-    assert chosen == IndexFiles(tmp_path / "x.scip")
+    default = IndexFiles.beside(database, override=None)
+    assert default == IndexFiles(path=tmp_path / "db" / "index.scip")
+    assert IndexFiles.beside(database, override="") == default
+    chosen = IndexFiles.beside(database, override=str(tmp_path / "x.scip"))
+    assert chosen == IndexFiles(path=tmp_path / "x.scip")
     assert ProcessIndexer.beside(database) == ProcessIndexer(
-        tmp_path / "db" / "indexers", tmp_path / "db" / "scip-python"
+        cache=tmp_path / "db" / "indexers",
+        workdir=tmp_path / "db" / "scip-python",
     )
 
 
@@ -165,7 +170,9 @@ def test_an_index_needs_both_its_data_and_its_meta(tmp_path: Path) -> None:
     files.path.parent.mkdir()
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     assert files.meta() == NO_CONTENTS.meta
-    meta = files.write_meta("abc", (), {"billing.py": b"x = 1\n"})
+    meta = files.write_meta(
+        "abc", commands=(), sources={"billing.py": b"x = 1\n"}
+    )
     assert meta.commit == "abc"
     assert (files.stamp(), files.built()) == (NO_INDEX, None)
     _ = files.path.write_bytes(billing_index())
@@ -191,8 +198,8 @@ def test_contents_decode_the_index_with_its_meta(tmp_path: Path) -> None:
     _ = files.path.write_bytes(billing_index())
     meta = files.write_meta(
         "abc",
-        (),
-        {"billing.py": BILLING.encode(), "caller.py": CALLER.encode()},
+        commands=(),
+        sources={"billing.py": BILLING.encode(), "caller.py": CALLER.encode()},
     )
     assert files.indexed_paths() == ("billing.py", "caller.py")
     contents = files.contents()
@@ -226,13 +233,13 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
     )
     meta = files.build(
         root,
-        _plan(
+        plan=_plan(
             "first {project} --output {output}",
             "second --output {output}",
             setup=("setup --fast",),
         ),
-        _indexer(tmp_path, starter),
-        lambda: _recorded(files),
+        indexer=_indexer(tmp_path, starter),
+        record=lambda: _recorded(files),
     )
     assert meta is not None
     assert files.built() == meta
@@ -276,7 +283,10 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         environment="environment",
     )
     _ = files.build(
-        root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
+        root,
+        plan=chosen,
+        indexer=_indexer(tmp_path, starter),
+        record=lambda: _recorded(files),
     )
     assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
@@ -301,9 +311,9 @@ def test_a_build_without_commands_runs_and_records_nothing(
     assert (
         files.build(
             _project(tmp_path),
-            _plan(setup=("setup",)),
-            _indexer(tmp_path, starter),
-            lambda: _recorded(files),
+            plan=_plan(setup=("setup",)),
+            indexer=_indexer(tmp_path, starter),
+            record=lambda: _recorded(files),
         )
         is None
     )
@@ -317,13 +327,15 @@ def _failing(process: Process) -> str:
 
 def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
     files = _files(tmp_path)
-    indexer = ProcessIndexer(tmp_path / "cache", tmp_path / "work", _failing)
+    indexer = ProcessIndexer(
+        cache=tmp_path / "cache", workdir=tmp_path / "work", start=_failing
+    )
     with pytest.raises(ChildProcessError, match="false"):
         _ = files.build(
             _project(tmp_path),
-            _plan("false"),
-            indexer,
-            lambda: _recorded(files),
+            plan=_plan("false"),
+            indexer=indexer,
+            record=lambda: _recorded(files),
         )
     assert not files.path.exists()
 
@@ -333,7 +345,10 @@ def _built(
 ) -> bytes:
     files = _files(tmp_path)
     _ = files.build(
-        root, chosen, _indexer(tmp_path, starter), lambda: _recorded(files)
+        root,
+        plan=chosen,
+        indexer=_indexer(tmp_path, starter),
+        record=lambda: _recorded(files),
     )
     assert _all_started(starter)
     return files.path.read_bytes()
@@ -467,13 +482,13 @@ def test_a_rebuild_launches_the_rebuild_module_with_its_log(
     marker = tmp_path / "launched"
     launcher = FakeLauncher(
         Detached(
-            FrozenList((executable, "-m", REBUILD, str(root))),
-            files.log_path,
-            FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),)),
+            arguments=FrozenList((executable, "-m", REBUILD, str(root))),
+            log=files.log_path,
+            environment=FrozenOrderedDict((("LIBRARIAN_INDEXER", "index"),)),
         ),
         marker,
     )
     assert replace(files, launch=launcher).rebuild(
-        root, {"LIBRARIAN_INDEXER": "index"}
+        root, environment={"LIBRARIAN_INDEXER": "index"}
     )
     assert marker.exists()

@@ -23,7 +23,7 @@ from librarian.core.scip import (
 )
 from librarian.core.views import claim_view
 from librarian.core.writes import WRITE, WriteRequest
-from librarian.shell.application import INDEXER_ENV, Librarian, record
+from librarian.shell.application import INDEXER_ENV, Librarian, record_run
 from tests.fakes import (
     EMPTY_INDEX,
     FakeGraph,
@@ -119,12 +119,12 @@ def _librarian(
     worktree: FakeWorktree, index: FakeIndex | None = None, indexers: str = ""
 ) -> Librarian:
     return Librarian(
-        worktree,
-        FakeHolds(),
-        FakeGraph(),
-        index if index is not None else FakeIndex(_billing_contents()),
-        EMPTY_INDEX,
-        indexers,
+        checkout=worktree,
+        holds=FakeHolds(),
+        graph=FakeGraph(),
+        index=index if index is not None else FakeIndex(_billing_contents()),
+        indexer=EMPTY_INDEX,
+        indexers=indexers,
     )
 
 
@@ -150,7 +150,7 @@ def _claim(
     terms = Terms(
         edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
     )
-    return found.claim(AgentName(agent), terms)
+    return found.claim(AgentName(agent), terms=terms)
 
 
 def _read(found: Librarian, agent: str, *symbol_ids: SymbolId) -> ClaimResult:
@@ -353,15 +353,15 @@ def test_edge_kinds_filter_the_graph() -> None:
     _, found = _billing()
     assert [
         (edge.src, edge.dst, edge.kind)
-        for edge in found.dependencies(REPORT, [EdgeKind.CALL])
+        for edge in found.dependencies(REPORT, kinds=[EdgeKind.CALL])
     ] == [(REPORT, TOTAL, EdgeKind.CALL)]
     assert found.dependents(TOTAL)
-    assert not found.dependents(TOTAL, [EdgeKind.TYPE])
+    assert not found.dependents(TOTAL, kinds=[EdgeKind.TYPE])
 
 
 def test_impact_honours_depth() -> None:
     _, found = _billing()
-    impact = found.impact(FrozenList((TOTAL,)), 1)
+    impact = found.impact(FrozenList((TOTAL,)), depth=1)
     assert impact.reach == FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1)))
     assert not impact.tests
 
@@ -466,7 +466,7 @@ def _recorded(
     opened: Mapping[Path, Sequence[Path]] | None = None,
 ) -> FrozenOrderedSet[SymbolId]:
     test = ROOT / "test_calc.py"
-    record(found, run, {test: codes}, opened or {})
+    record_run(found, run=run, executed={test: codes}, opened=opened or {})
     recording = found.graph.recording(TEST_FILE)
     assert recording is not None
     return recording.symbols

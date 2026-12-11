@@ -55,7 +55,7 @@ SESSION: Final = _session()
 
 @pytest.fixture
 def store(tmp_path: Path, clock: FakeClock) -> HoldStore:
-    return HoldStore(tmp_path / "holds.db", ttl=600, clock=clock)
+    return HoldStore(path=tmp_path / "holds.db", ttl=600, clock=clock)
 
 
 def _claim(
@@ -78,10 +78,10 @@ def _claim(
     name = AgentName(agent)
     return store.claim(
         name,
-        lambda live, cap: plan_claim(
+        plan=lambda live, cap: plan_claim(
             name, terms=terms, session=SESSION, live=live, cap=cap
         ),
-        None,
+        base=None,
     )
 
 
@@ -142,12 +142,12 @@ def test_release_drops_the_named_symbols_then_the_rest(
     named = partial(
         released, symbols=FrozenOrderedSet((TOTAL,)), session=SESSION
     )
-    assert store.release(A, named) == 1
+    assert store.release(A, revise=named) == 1
     assert [
         [edit.aspect for edit in held.terms.edits]
         for held in store.holds_for(A)
     ] == [[Aspect.BODY], []]
-    assert store.release(A, dropped) == len((VAT, INVOICE))
+    assert store.release(A, revise=dropped) == len((VAT, INVOICE))
     assert not store.holds_for(A)
 
 
@@ -158,7 +158,7 @@ def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
         "CREATE TABLE leases (id INTEGER); CREATE TABLE notices (symbol_id TEXT);"
     )
     old.close()
-    _ = HoldStore(path)
+    _ = HoldStore(path=path)
     db = connect(path)
     tables = db.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('leases', 'holds', 'notices') ORDER BY name"

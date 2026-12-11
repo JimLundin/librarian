@@ -43,7 +43,7 @@ REACHED: Final = FrozenList((
 
 def test_every_tool_reaches_the_application_through_the_server() -> None:
     application = FakeApplication()
-    server = build_server(application, "a")
+    server = build_server(application, agent="a")
 
     async def scenario() -> None:
         for name, arguments in CALLS:
