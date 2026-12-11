@@ -37,7 +37,7 @@ from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
-from librarian.core.notices import by_others, since_base
+from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
@@ -474,10 +474,9 @@ class Librarian:
                 _ = self.holds.drift(
                     partial(
                         since_base,
-                        agent=agent,
+                        holder=AgentAt(agent=agent, worktree=self._worktree()),
                         session=session,
                         head=self._base(),
-                        worktree=self._worktree(),
                     )
                 )
         return self.holds.notices(agent, mark_seen=mark_seen)
@@ -586,11 +585,10 @@ class Librarian:
                 return self.holds.drift(
                     partial(
                         by_others,
-                        author=author,
+                        author=AgentAt(agent=author, worktree=self._worktree()),
                         changes=changes,
                         session=session,
                         base=self._base(),
-                        worktree=self._worktree(),
                     )
                 )
 

@@ -1,3 +1,6 @@
 [[part]]
 language = "python"
 path = "."
+
+[[e2e]]
+path = "tests/test_integration.py"

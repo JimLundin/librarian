@@ -102,21 +102,37 @@ def drift(
     )
 
 
+@final
+@record
+class AgentAt:
+    agent: AgentName
+    worktree: WorktreeRoot
+
+
+def _others_here(held: Held, *, author: AgentAt) -> bool:
+    return held.agent != author.agent and held.worktree == author.worktree
+
+
+def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
+    return (
+        held.agent == holder.agent
+        and held.worktree == holder.worktree
+        and held.base != head
+    )
+
+
 def by_others(
     live: Sequence[Held],
     *,
-    author: AgentName,
+    author: AgentAt,
     changes: Sequence[Change],
     session: KeySession,
     base: Commit | None,
-    worktree: WorktreeRoot,
 ) -> Drift:
     return drift(
-        committed(author, changes=changes),
+        committed(author.agent, changes=changes),
         considered=FrozenList(
-            held
-            for held in live
-            if held.agent != author and held.worktree == worktree
+            held for held in live if _others_here(held, author=author)
         ),
         session=session,
         base=base,
@@ -126,19 +142,14 @@ def by_others(
 def since_base(
     live: Sequence[Held],
     *,
-    agent: AgentName,
+    holder: AgentAt,
     session: KeySession,
     head: Commit | None,
-    worktree: WorktreeRoot,
 ) -> Drift:
     return drift(
         moved(head),
         considered=FrozenList(
-            held
-            for held in live
-            if held.agent == agent
-            and held.worktree == worktree
-            and held.base != head
+            held for held in live if _behind(held, holder=holder, head=head)
         ),
         session=session,
         base=head,
