@@ -436,14 +436,17 @@ def test_an_attribute_is_declared_at_its_name() -> None:
     ) == FrozenList((span(2, 4, 8), span(3, 10, 14), span(4, 13, 14)))
 
 
-def test_a_type_alias_declares_its_members_and_element_types() -> None:
+def test_a_type_alias_declares_its_parameters_members_and_element_types() -> (
+    None
+):
     source = b"type E = A | B\ntype G[T] = list[T]\ntype N = list[A]\n"
     assert FrozenList(
-        (alias.alias, shown(alias.aliased))
+        (alias.alias, shown(alias.aliased), alias.parameters)
         for alias in dispatch_of(source).aliases
     ) == FrozenList((
-        (TypeRef(span(1, 5, 6), "E"), "A | B"),
-        (TypeRef(span(3, 5, 6), "N"), "list[A]"),
+        (TypeRef(span(1, 5, 6), "E"), "A | B", FrozenList()),
+        (TypeRef(span(2, 5, 6), "G"), "list[T]", FrozenList(("T",))),
+        (TypeRef(span(3, 5, 6), "N"), "list[A]", FrozenList()),
     ))
 
 
@@ -620,7 +623,9 @@ def test_declared_types_resolve_names_through_scip() -> None:
         TypeRef(span(3, 23, 26), "int"),
     )
     alias = TypeAlias(
-        TypeRef(span(1, 5, 9), "Site"), naming(TypeRef(span(1, 12, 16), "Gate"))
+        TypeRef(span(1, 5, 9), "Site"),
+        naming(TypeRef(span(1, 12, 16), "Gate")),
+        FrozenList(),
     )
     occurrences = FrozenList((
         occurrence_at(span(1, 5, 9), SOURCE_MODULE, 1),
@@ -665,6 +670,7 @@ def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
                         FrozenList((TypeRef(ELEMENT, "Hook"),)),
                     )
                 ),
+                FrozenList(),
             ),
         )),
         FrozenList((Iteration(VARIABLE, ITERABLE),)),
@@ -807,3 +813,42 @@ def test_a_name_assigned_a_call_takes_the_type_the_callee_declares(
     callee: str, returned: str, classes: Sequence[str]
 ) -> None:
     assert assigned(callee, returned) == FrozenOrderedSet(classes)
+
+
+GENERIC_ALIASES: Final = (
+    b"type Held[T] = Sequence[T]\n"
+    b"type Keyed[T] = Mapping[str, T]\n"
+    b"def f(items: Held[Hook], keyed: Keyed[Hook]):\n"
+    b"    return [str(x) for x in items], [str(y) for y in keyed]\n"
+)
+MAPPING: Final = "scip-python python python-stdlib 3.12 typing/Mapping#"
+
+
+def generic_iteration(variable: Span) -> FrozenOrderedSet[str]:
+    occurrences = (
+        occurrence_at(span(1, 5, 9), SOURCE_MODULE, 1),
+        occurrence_at(span(1, 15, 23), SEQUENCE, 0),
+        occurrence_at(span(2, 5, 10), SOURCE_MODULE, 1),
+        occurrence_at(span(2, 16, 23), MAPPING, 0),
+        occurrence_at(span(3, 6, 11), "f().(items)", 1),
+        occurrence_at(span(3, 13, 17), SOURCE_MODULE, 0),
+        occurrence_at(span(3, 18, 22), HOOK, 0),
+        occurrence_at(span(3, 25, 30), "f().(keyed)", 1),
+        occurrence_at(span(3, 32, 37), SOURCE_MODULE, 0),
+        occurrence_at(span(3, 38, 42), HOOK, 0),
+        occurrence_at(span(4, 23, 24), "local 0", 1),
+        occurrence_at(span(4, 28, 33), "f().(items)", 0),
+        occurrence_at(span(4, 48, 49), "local 1", 1),
+        occurrence_at(span(4, 53, 58), "f().(keyed)", 0),
+    )
+    names = names_of(document_of("a.py", *occurrences))
+    types = types_of(dispatch_of(GENERIC_ALIASES), occurrences, UNION_CLASSES)
+    return types.classes_of(names.defined.get(variable, ""), UNION_CLASSES)
+
+
+def test_a_variable_over_a_generic_alias_takes_the_element_it_holds() -> None:
+    assert generic_iteration(span(4, 23, 24)) == FrozenOrderedSet((HOOK,))
+
+
+def test_a_generic_alias_that_holds_another_type_declares_no_element() -> None:
+    assert generic_iteration(span(4, 48, 49)) == FrozenOrderedSet()

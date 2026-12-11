@@ -146,6 +146,7 @@ class Declared:
 class TypeAlias:
     alias: TypeRef
     aliased: DeclaredType
+    parameters: Listed[str]
 
 
 @final
@@ -558,17 +559,38 @@ def _declared(node: Node) -> FrozenList[Declared | None]:
             return FrozenList()
 
 
+def _type_parameter(declared: Node) -> str | None:
+    match declared.named_children:
+        case [Node(type="identifier") as name, *_]:
+            return text(name)
+        case _:
+            return None
+
+
+def _parameters(generic: Node) -> FrozenList[str]:
+    return FrozenList(
+        name
+        for parameter in generic.named_children
+        if parameter.type == "type_parameter"
+        for each in parameter.named_children
+        if (name := _type_parameter(each)) is not None
+    )
+
+
 def _alias(node: Node) -> TypeAlias | None:
     if node.type != "type_alias_statement":
         return None
     left = node.child_by_field_name("left")
     match left.named_children if left is not None else ():
         case [Node(type="identifier") as name]:
-            aliased = _declared_type(node.child_by_field_name("right"))
-            alias = TypeRef(span_of(name), text(name))
-            return TypeAlias(alias, aliased) if aliased != NO_TYPE else None
+            parameters = FrozenList[str]()
+        case [Node(type="generic_type", named_children=[name, *_]) as generic]:
+            parameters = _parameters(generic)
         case _:
             return None
+    aliased = _declared_type(node.child_by_field_name("right"))
+    alias = TypeRef(span_of(name), text(name))
+    return TypeAlias(alias, aliased, parameters) if aliased != NO_TYPE else None
 
 
 def _iteration(node: Node) -> Iteration | None:

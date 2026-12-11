@@ -27,6 +27,7 @@ from librarian.core.implicit import (
     Named,
     Receiver,
     Rendering,
+    TypeAlias,
     TypeRef,
     dispatch,
     implicit_calls,
@@ -870,8 +871,40 @@ def _type_keys(
     )
 
 
+def _iterable(form: TypeRef, names: Names) -> bool:
+    return qualified_class(names.named(form.name)) in ITERABLE_FORMS
+
+
+def _holds_its_parameter(alias: TypeAlias, names: Names) -> bool:
+    match alias.parameters:
+        case [first, *_]:
+            return any(
+                _iterable(elements.form, names)
+                and FrozenList(ref.text for ref in elements.types)
+                == FrozenList((first,))
+                for elements in alias.aliased.elements
+            )
+        case _:
+            return False
+
+
+def holders(
+    dispatches: Sequence[tuple[Dispatch, Names]], classes: Classes
+) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        key
+        for each, names in dispatches
+        for alias in each.aliases
+        if _holds_its_parameter(alias, names)
+        and (key := type_key(alias.alias, names, classes)) is not None
+    )
+
+
 def resolved(
-    declared: DeclaredType, names: Names, classes: Classes
+    declared: DeclaredType,
+    names: Names,
+    classes: Classes,
+    holding: OrderedSet[str],
 ) -> Resolved:
     return Resolved(
         FrozenList(
@@ -887,8 +920,8 @@ def resolved(
         FrozenList(
             key
             for elements in declared.elements
-            if qualified_class(names.named(elements.form.name))
-            in ITERABLE_FORMS
+            if _iterable(elements.form, names)
+            or type_key(elements.form, names, classes) in holding
             for key in _type_keys(elements.types, names, classes)
         ),
     )
@@ -897,21 +930,23 @@ def resolved(
 def declared_types(
     dispatches: Sequence[tuple[Dispatch, Names]], classes: Classes
 ) -> Types:
+    holding = holders(dispatches, classes)
     found = Types(
         FrozenOrderedDict(
-            (symbol, resolved(declared.declared, names, classes))
+            (symbol, resolved(declared.declared, names, classes, holding))
             for each, names in dispatches
             for declared in each.declared
             if (symbol := names.defined.get(declared.name)) is not None
         ),
         FrozenOrderedDict(
-            (key, resolved(alias.aliased, names, classes))
+            (key, resolved(alias.aliased, names, classes, holding))
             for each, names in dispatches
             for alias in each.aliases
-            if (key := type_key(alias.alias, names, classes)) is not None
+            if not alias.parameters
+            and (key := type_key(alias.alias, names, classes)) is not None
         ),
         FrozenOrderedDict(
-            (symbol, resolved(returned.declared, names, classes))
+            (symbol, resolved(returned.declared, names, classes, holding))
             for each, names in dispatches
             for returned in each.returns
             if (symbol := names.defined.get(returned.name)) is not None
