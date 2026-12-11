@@ -30,7 +30,7 @@ def _module(path: Path) -> ModuleType:
     match spec_from_file_location(MODULE, path):
         case ModuleSpec(loader=Loader() as loader) as spec:
             module = module_from_spec(spec)
-            modules[MODULE] = module
+            modules.update(((MODULE, module),))
             loader.exec_module(module)
             return module
         case _:

@@ -69,7 +69,7 @@ class Recorder:
         self._opened = FrozenOrderedDict[Path, FrozenOrderedSet[Path]]()
         self._path: Path | None = None
         self._tool = _free_tool()
-        addaudithook(self._audit)
+        addaudithook(lambda event, args: self._audit(event, args=args))
 
     def _codes(self, path: Path | None) -> FrozenList[CodeType]:
         return (
@@ -92,7 +92,7 @@ class Recorder:
             (path, FrozenOrderedSet((*opened, *files))),
         ))
 
-    def _audit(self, event: str, args: Sequence[object]) -> None:
+    def _audit(self, event: str, *, args: Sequence[object]) -> None:
         path = self._path
         if path is None or event != OPEN:
             return
@@ -116,7 +116,7 @@ class Recorder:
         )
         monitoring.free_tool_id(self._tool)
 
-    def _started(self, code: CodeType, _offset: int) -> object:
+    def _started(self, code: CodeType, *_offset: int) -> object:
         self._add_codes(self._path, codes=(code,))
         return monitoring.DISABLE
 

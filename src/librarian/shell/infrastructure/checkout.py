@@ -1,10 +1,10 @@
+from hashlib import sha1
 from os import fspath
 from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import PurePath
 
-import pygit2
 from pygit2 import (
     GIT_STATUS_CONFLICTED,
     GIT_STATUS_WT_DELETED,
@@ -59,6 +59,11 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
         for entry in entries
         if isinstance(entry, IndexEntry)
     )
+
+
+def _blob_digest(data: bytes) -> Digest:
+    header = f"blob {len(data)}\0".encode()
+    return Digest(sha1(header + data, usedforsecurity=False).hexdigest())
 
 
 @final
@@ -157,7 +162,7 @@ class Checkout:
             and (blob_id := blob_ids.get(path)) is not None
         )
         hashed = (
-            (repo_path, Digest(str(pygit2.hash(data))))
+            (repo_path, _blob_digest(data))
             for repo_path, path in files
             if (data := edited.get(path)) is not None
         )
@@ -165,7 +170,7 @@ class Checkout:
 
     def digest(self, path: str) -> Digest | None:
         data = self.read(path)
-        return Digest(str(pygit2.hash(data))) if data is not None else None
+        return _blob_digest(data) if data is not None else None
 
     def stats(self, paths: Sequence[str]) -> FrozenOrderedDict[str, FileStat]:
         return FrozenOrderedDict(

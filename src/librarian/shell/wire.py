@@ -3,6 +3,7 @@ from types import GenericAlias
 from typing import Annotated, Final, Literal, assert_never, final, get_args
 
 from pydantic import (
+    AfterValidator,
     BeforeValidator,
     Field,
     GetCoreSchemaHandler,
@@ -80,13 +81,14 @@ class ListedSchema:
     def __call__(
         self, listed: object, handler: GetCoreSchemaHandler
     ) -> core_schema.CoreSchema:
-        return core_schema.no_info_after_validator_function(
-            FrozenList,
-            handler.generate_schema(GenericAlias(tuple, (_item(listed), ...))),
+        return handler.generate_schema(
+            GenericAlias(tuple, (_item(listed), ...))
         )
 
 
-type Listed[T] = Annotated[FrozenList[T], GetPydanticSchema(ListedSchema())]
+type Listed[T] = Annotated[
+    FrozenList[T], GetPydanticSchema(ListedSchema()), AfterValidator(FrozenList)
+]
 
 
 @final

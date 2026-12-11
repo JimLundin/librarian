@@ -133,7 +133,10 @@ class RanFile:
     opened: Listed[str]
 
 
-DUMP: Final = TypeAdapter(Listed[RanFile])
+type RanFiles = Listed[RanFile]
+
+
+DUMP: Final = TypeAdapter(RanFiles)
 
 
 @final
