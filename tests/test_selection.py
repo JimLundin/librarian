@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 
 from hypothesis import given, strategies
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.selection import (
     Closure,

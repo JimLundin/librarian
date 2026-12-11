@@ -1,7 +1,7 @@
 from itertools import groupby
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenOrderedDict, FrozenOrderedSet
 
 
 def _key[K, V](pair: tuple[K, V]) -> K:

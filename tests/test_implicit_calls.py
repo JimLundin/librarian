@@ -1,5 +1,5 @@
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
 from tests.recorded import recorded_repo

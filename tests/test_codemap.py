@@ -2,7 +2,7 @@ from json import dumps
 from typing import Final
 
 from pydantic import JsonValue, TypeAdapter
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import (
     CYTOSCAPE_INTEGRITY,

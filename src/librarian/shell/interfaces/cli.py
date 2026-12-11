@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Final, Literal, Protocol, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.records import record
+from std.record import record
 
 from librarian.core.claims import AGENT_ENV, agent_name
 from librarian.core.codemap import page, summary

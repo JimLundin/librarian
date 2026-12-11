@@ -3,8 +3,8 @@ from typing import Protocol, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
 from librarian.core.keys import KeySession

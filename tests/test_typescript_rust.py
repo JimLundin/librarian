@@ -1,11 +1,7 @@
 from typing import Final
 
 import pytest
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import proposed
 from librarian.core.diff import ChangeKind

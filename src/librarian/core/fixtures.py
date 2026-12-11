@@ -1,12 +1,8 @@
 from typing import Final, final
 lazy from collections.abc import Iterator, Mapping, Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 from tree_sitter import Node
 
 from librarian.core.edges import Edge, EdgeKind, Evidence

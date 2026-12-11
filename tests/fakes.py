@@ -4,12 +4,8 @@ from typing import Final, final
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path, PurePath
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.affects import RecordedTest
 from librarian.core.check import Decision

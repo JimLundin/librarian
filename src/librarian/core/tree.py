@@ -5,12 +5,8 @@ from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.grouping import group
 

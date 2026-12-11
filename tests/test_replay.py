@@ -1,11 +1,7 @@
 from typing import Final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.keys import Key
 from librarian.core.tree import classify, file_tree

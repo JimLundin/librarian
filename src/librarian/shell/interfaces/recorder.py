@@ -12,12 +12,8 @@ lazy from collections.abc import (
 lazy from types import CodeType
 
 import pytest
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 lazy from librarian.shell.application import Librarian, record_run
 

@@ -3,7 +3,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.indexers import IndexPlan, IndexSource, stale
 from librarian.core.scip import IndexMeta

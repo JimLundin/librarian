@@ -3,8 +3,8 @@ from typing import Final, NotRequired, Protocol, TypedDict, final
 lazy from collections.abc import Sequence
 
 from mcp.server.mcpserver import MCPServer
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
 
 from librarian.core.claims import (
     ClaimResult,

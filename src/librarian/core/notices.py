@@ -1,8 +1,8 @@
 from typing import final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.core.claims import hold_of
 from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind

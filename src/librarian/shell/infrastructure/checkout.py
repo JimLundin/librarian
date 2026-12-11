@@ -23,12 +23,8 @@ from pygit2 import (
     Tree,
     discover_repository,
 )
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.sync import FileStat

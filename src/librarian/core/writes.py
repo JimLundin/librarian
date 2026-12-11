@@ -3,8 +3,8 @@ from pathlib import PurePath
 from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenOrderedSet
-from standards_runtime.records import record
+from std.collections import FrozenOrderedSet
+from std.record import record
 
 lazy from librarian.core.check import Decision
 

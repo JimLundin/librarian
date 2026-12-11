@@ -4,7 +4,7 @@ lazy from pathlib import Path
 lazy from types import CodeType
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.shell.interfaces.recorder import Recorder
 

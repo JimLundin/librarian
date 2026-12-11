@@ -2,7 +2,7 @@ from timeit import repeat
 
 import pytest
 from hypothesis import given, strategies
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.scip import (
     Document,

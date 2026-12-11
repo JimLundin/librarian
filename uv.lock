@@ -409,7 +409,7 @@ version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "pygit2" },
-    { name = "standards-runtime" },
+    { name = "std" },
     { name = "tree-sitter" },
     { name = "tree-sitter-python" },
     { name = "tree-sitter-rust" },
@@ -439,7 +439,7 @@ dev = [
 requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "standards-runtime", git = "https://github.com/orchestra-dev/standards?subdirectory=packages%2Fruntime&rev=06a1dd78cb00d8ad98b0e48a3d550ea595f41c7e" },
+    { name = "std", git = "https://github.com/orchestra-dev/std.git?rev=74c3eb20804dee066d74cb23764f8147338c3bd6" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -950,11 +950,6 @@ wheels = [
 ]
 
 [[package]]
-name = "standards-runtime"
-version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/standards?subdirectory=packages%2Fruntime&rev=06a1dd78cb00d8ad98b0e48a3d550ea595f41c7e#06a1dd78cb00d8ad98b0e48a3d550ea595f41c7e" }
-
-[[package]]
 name = "starlette"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
@@ -964,6 +959,14 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/48/bb/3d8757f21e9a53d9035c9eb039a777047139a16bfdbedfc7a58241c3d914/starlette-1.10.0.tar.gz", hash = "sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b", size = 2734356, upload-time = "2026-10-24T15:04:12.342Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/88/2e/947cfe02def9371c07cd5bf5b6b61c829e9aecb9904db02a66cfafbc1eec/starlette-1.10.0-py3-none-any.whl", hash = "sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4", size = 80571, upload-time = "2026-10-24T15:04:10.371Z" },
+]
+
+[[package]]
+name = "std"
+version = "0.1.0"
+source = { git = "https://github.com/orchestra-dev/std.git?rev=74c3eb20804dee066d74cb23764f8147338c3bd6#74c3eb20804dee066d74cb23764f8147338c3bd6" }
+dependencies = [
+    { name = "pydantic" },
 ]
 
 [[package]]

@@ -11,8 +11,8 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.symbols import (

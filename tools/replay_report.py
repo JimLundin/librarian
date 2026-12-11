@@ -7,12 +7,8 @@ from itertools import batched
 from statistics import median
 from typing import Final, assert_never, final
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.keys import Key
 from librarian.core.tree import File, FileTree, Language, RepoPath, Role

@@ -5,7 +5,7 @@ from typing import Final
 lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 lazy from pydantic import TypeAdapter
 
 type Parameters = Sequence[str | int | float | None]

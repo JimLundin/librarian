@@ -7,8 +7,8 @@ lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
 from pydantic import Json, TypeAdapter
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.core.claims import (
     DEFAULT_MAX_PER_AGENT,

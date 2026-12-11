@@ -1,6 +1,6 @@
 from typing import Final, final
 
-from standards_runtime.records import record
+from std.record import record
 
 
 def varint(value: int) -> bytes:

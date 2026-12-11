@@ -2,13 +2,9 @@ from itertools import accumulate, chain, islice, takewhile
 from typing import Final, NewType, final
 lazy from collections.abc import Callable, Container, Iterable, Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.tree import (

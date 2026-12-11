@@ -1,11 +1,7 @@
 from typing import Final
 lazy from collections.abc import Mapping
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.fixtures import (

@@ -1,6 +1,6 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.check import (
     BLOCKED,

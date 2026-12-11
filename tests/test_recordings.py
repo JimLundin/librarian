@@ -1,6 +1,6 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.recordings import CodeStart, ModuleStart, ran
 from librarian.core.symbols import SymbolId, extract

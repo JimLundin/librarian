@@ -2,12 +2,8 @@ from enum import StrEnum, auto
 from typing import Final, final, override
 lazy from collections.abc import Mapping
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.symbols import (
     SymbolId,

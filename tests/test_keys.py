@@ -5,11 +5,7 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.holds import (

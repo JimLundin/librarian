@@ -2,13 +2,9 @@ from dataclasses import field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.holds import (
     Agent,

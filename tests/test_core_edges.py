@@ -1,9 +1,5 @@
 import pytest
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, of_kinds
 from librarian.core.grouping import group

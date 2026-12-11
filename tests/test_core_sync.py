@@ -1,7 +1,7 @@
 from hashlib import sha256
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.sync import (
     FileStat,

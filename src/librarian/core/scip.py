@@ -6,14 +6,14 @@ from itertools import accumulate, chain, takewhile
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 
-from standards_runtime.collections import (
+from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedSet,
 )
-from standards_runtime.records import error, record
-from standards_runtime.results import Err, Ok, Result, collected
+from std.record import error, record
+from std.result import Err, Ok, Result, collected
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, kind_for_target
@@ -100,15 +100,15 @@ ITERABLE_FORMS: Final = FrozenOrderedSet((
     "typing.MutableSet",
     "typing.Mapping",
     "typing.MutableMapping",
-    "standards_runtime.collections.FrozenList",
-    "standards_runtime.collections.FrozenOrderedSet",
-    "standards_runtime.collections.FrozenOrderedDict",
+    "std.collections.FrozenList",
+    "std.collections.FrozenOrderedSet",
+    "std.collections.FrozenOrderedDict",
 ))
 MAPPING_FORMS: Final = FrozenOrderedSet((
     "builtins.dict",
     "typing.Mapping",
     "typing.MutableMapping",
-    "standards_runtime.collections.FrozenOrderedDict",
+    "std.collections.FrozenOrderedDict",
 ))
 
 

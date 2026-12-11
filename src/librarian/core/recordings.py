@@ -1,9 +1,9 @@
 from typing import final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-from standards_runtime.records import record
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind

@@ -2,7 +2,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 
 from hypothesis import given, strategies
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import (
     CYTOSCAPE,

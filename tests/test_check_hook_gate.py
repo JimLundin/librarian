@@ -3,7 +3,7 @@ from json import dumps
 from pathlib import Path, PurePath
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import Decision
 from librarian.core.writes import (

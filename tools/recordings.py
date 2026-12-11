@@ -5,8 +5,8 @@ lazy from collections.abc import Callable
 
 from pydantic import TypeAdapter
 from pygit2 import Repository, discover_repository
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.shell.wire import Listed
 

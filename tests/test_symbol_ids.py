@@ -4,7 +4,7 @@ lazy from collections.abc import Sequence
 import pytest
 from hypothesis import example, given, strategies
 from pydantic import TypeAdapter
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.symbols import (
     MODULE,

@@ -6,7 +6,7 @@ from typing import Final
 lazy from collections.abc import Sequence
 
 from pygit2 import Signature, init_repository
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.indexers import plan
 from librarian.core.scip import fields

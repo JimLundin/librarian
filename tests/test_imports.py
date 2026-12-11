@@ -1,10 +1,6 @@
 from typing import Final
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import ImportedPath, importable, imported_paths

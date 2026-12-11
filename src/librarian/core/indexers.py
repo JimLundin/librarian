@@ -3,9 +3,9 @@ from pathlib import PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-from standards_runtime.records import record
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedSet
 
 lazy from librarian.core.scip import IndexMeta
 

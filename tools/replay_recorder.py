@@ -10,8 +10,8 @@ lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from types import CodeType, ModuleType
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
 
 RECORDER_ENV: Final = "LIBRARIAN_REPLAY_RECORDER"
 DUMP_ENV: Final = "LIBRARIAN_REPLAY_DUMP"

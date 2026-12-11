@@ -1,6 +1,6 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import proposed
 from librarian.core.diff import ChangeKind

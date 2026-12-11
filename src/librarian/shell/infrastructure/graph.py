@@ -6,12 +6,8 @@ lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from pydantic import Json, TypeAdapter
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.affects import RecordedTest
 from librarian.core.digests import Digest

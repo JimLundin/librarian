@@ -4,14 +4,10 @@ from pathlib import PurePosixPath
 from typing import Final, assert_never, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 from tree_sitter import Node
-lazy from standards_runtime.collections import OrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.languages import (

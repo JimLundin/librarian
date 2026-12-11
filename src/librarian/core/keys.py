@@ -1,7 +1,7 @@
 from typing import NewType, final
 
-from standards_runtime.collections import FrozenOrderedDict
-from standards_runtime.records import record
+from std.collections import FrozenOrderedDict
+from std.record import record
 
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.selection import Graph

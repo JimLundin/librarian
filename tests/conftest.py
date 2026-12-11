@@ -5,7 +5,7 @@ lazy from pathlib import Path
 
 import pytest
 from hypothesis import settings
-from standards_runtime.collections import FrozenOrderedSet
+from std.collections import FrozenOrderedSet
 
 from tests.support import BILLING, FakeClock, commit, init, stage
 

@@ -4,9 +4,9 @@ from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-from standards_runtime.records import record
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.diff import ChangeKind
 from librarian.core.graph import affected_tests, nearest_first

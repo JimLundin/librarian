@@ -2,7 +2,7 @@ from asyncio import run
 from collections.abc import Mapping
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.shell.interfaces.mcp import build_server
 from tests.fakes import FakeApplication

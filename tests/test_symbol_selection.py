@@ -4,8 +4,8 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 from hypothesis import given, strategies
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-lazy from standards_runtime.collections import OrderedSet
+from std.collections import FrozenList, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind

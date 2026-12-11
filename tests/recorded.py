@@ -2,12 +2,8 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.scip import (
     IndexContents,

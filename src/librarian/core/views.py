@@ -1,7 +1,7 @@
 from typing import TypedDict
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList
+from std.collections import FrozenList
 
 from librarian.core.edges import Edge, Evidence
 

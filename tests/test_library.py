@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.digests import Digest
 from librarian.core.holds import CheckRun

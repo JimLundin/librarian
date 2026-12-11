@@ -10,9 +10,9 @@ from tempfile import mkdtemp
 from time import monotonic
 from typing import Final, assert_never, final
 
+import std.record
 from pydantic import TypeAdapter
-from standards_runtime import records
-from standards_runtime.collections import (
+from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
@@ -118,7 +118,7 @@ class CommandError(RuntimeError):
 
 
 @final
-@records.record
+@std.record.record
 class RanCode:
     co_filename: str
     co_name: str
@@ -126,7 +126,7 @@ class RanCode:
 
 
 @final
-@records.record
+@std.record.record
 class RanFile:
     test: str
     codes: Listed[RanCode]
@@ -137,7 +137,7 @@ DUMP: Final = TypeAdapter(Listed[RanFile])
 
 
 @final
-@records.record
+@std.record.record
 class Finished:
     status: int
     output: str
@@ -145,13 +145,13 @@ class Finished:
 
 
 @final
-@records.record
+@std.record.record
 class OutOfTime:
     pass
 
 
 @final
-@records.record
+@std.record.record
 class Scratch:
     root: Path
     tree: Path
@@ -161,7 +161,7 @@ class Scratch:
 
 
 @final
-@records.record
+@std.record.record
 class Context:
     project: Path
     scratch: Scratch
@@ -172,7 +172,7 @@ class Context:
 
 
 @final
-@records.record
+@std.record.record
 class Launch:
     command: FrozenList[str]
     cwd: Path
@@ -181,7 +181,7 @@ class Launch:
 
 
 @final
-@records.record
+@std.record.record
 class Runs:
     keyed: Finished
     full: Finished
@@ -189,7 +189,7 @@ class Runs:
 
 
 @final
-@records.record
+@std.record.record
 class Picked:
     keys: Keys
     files: FrozenList[File]

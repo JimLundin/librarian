@@ -8,12 +8,8 @@ lazy from collections.abc import Iterator
 import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 from tree_sitter import Language, Node, Parser, Tree
 
 

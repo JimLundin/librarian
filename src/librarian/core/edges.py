@@ -2,8 +2,8 @@ from enum import StrEnum, auto
 from typing import assert_never, final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedSet
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
 
 from librarian.core.symbols import (
     Alias,

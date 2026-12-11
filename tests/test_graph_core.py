@@ -1,10 +1,6 @@
 from pathlib import PurePosixPath
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.edges import Edge, EdgeKind, Evidence, kind_for_target
 from librarian.core.graph import edges_from_names, is_test, start_walk, step

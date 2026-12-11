@@ -3,8 +3,8 @@ lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 from pygit2 import Repository, Signature, init_repository
-from standards_runtime.collections import FrozenList
-from standards_runtime.records import record
+from std.collections import FrozenList
+from std.record import record
 
 from librarian.core.digests import Digest
 from librarian.core.symbols import (

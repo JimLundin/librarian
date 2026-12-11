@@ -3,12 +3,8 @@ from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
-from standards_runtime.collections import (
-    FrozenList,
-    FrozenOrderedDict,
-    FrozenOrderedSet,
-)
-from standards_runtime.records import record
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from std.record import record
 from tree_sitter import Node
 
 from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
