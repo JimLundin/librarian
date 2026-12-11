@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Final, NewType, final, override
 lazy from collections.abc import Sequence
 
-from pydantic import PlainSerializer, PlainValidator
+from pydantic import BeforeValidator, InstanceOf, PlainSerializer
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -206,22 +206,8 @@ def parse_path(text: str) -> RepoPath | InvalidPath:
             )
 
 
-@final
-class InvalidPathError(ValueError):
-    def __init__(self, invalid: InvalidPath) -> None:
-        super().__init__(str(invalid))
-
-
-def read_path(text: str) -> RepoPath:
-    match parse_path(text):
-        case RepoPath() as found:
-            return found
-        case invalid:
-            raise InvalidPathError(invalid)
-
-
 type WirePath = Annotated[
-    RepoPath, PlainValidator(read_path), PlainSerializer(str)
+    InstanceOf[RepoPath], BeforeValidator(parse_path), PlainSerializer(str)
 ]
 
 
