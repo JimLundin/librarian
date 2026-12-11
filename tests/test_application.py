@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.claims import ClaimResult, Edit, Terms
-from librarian.core.diff import ChangeKind
+from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Intent
 from librarian.core.scip import (
@@ -371,7 +371,9 @@ def test_impact_honours_depth() -> None:
 def test_a_diff_lists_the_changed_symbols() -> None:
     worktree, found = _billing()
     worktree.write(P, BODY_EDIT)
-    assert [str(change) for change in found.diff(P)] == [f"body      {TOTAL}"]
+    assert [change_line(change) for change in found.diff(P)] == [
+        f"body      {TOTAL}"
+    ]
 
 
 def test_the_map_marks_committed_changes_and_their_tests() -> None:
@@ -383,14 +385,14 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     codemap = found.codemap(base)
     assert (
         FrozenList(
-            (change.symbol_id, change.kind) for change in codemap.changes
+            (change.symbol_id, type(change)) for change in codemap.changes
         ),
         codemap.impact.tests,
         AMOUNT in codemap.impact.reach,
         FrozenOrderedSet(target.id for target in codemap.symbols)
         >= FrozenOrderedSet((TOTAL, REPORT)),
     ) == (
-        FrozenList(((TOTAL, ChangeKind.SIGNATURE),)),
+        FrozenList(((TOTAL, SignatureChanged),)),
         FrozenList((TEST_AMOUNT,)),
         True,
         True,

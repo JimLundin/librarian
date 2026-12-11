@@ -15,6 +15,7 @@ from librarian.core.claims import (
     describe,
     target_id,
 )
+from librarian.core.diff import change_line
 from librarian.core.graph import nearest_first
 from librarian.core.holds import Aspect, Intent
 from librarian.core.symbols import declarations, kind_of
@@ -335,7 +336,8 @@ class Tools:
 
     def preview(self, path: str) -> Listed[str]:
         return FrozenList(
-            str(change) for change in self.librarian.diff(self._path(path))
+            change_line(change)
+            for change in self.librarian.diff(self._path(path))
         )
 
 

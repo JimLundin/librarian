@@ -6,7 +6,15 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.claims import Edit, Module, describe
-from librarian.core.diff import Change, ChangeKind, diff_symbols, source_symbols
+from librarian.core.diff import (
+    BodyChanged,
+    Change,
+    SignatureChanged,
+    SymbolAdded,
+    SymbolRemoved,
+    diff_symbols,
+    source_symbols,
+)
 from librarian.core.holds import Aspect, Intent
 from librarian.core.symbols import File, TopLevel, scope_of
 lazy from librarian.core.claims import ClaimResult, Target
@@ -59,23 +67,19 @@ def required(
     before: Mapping[SymbolId, Symbol],
     after: Mapping[SymbolId, Symbol],
 ) -> FrozenList[Edit]:
-    match (
-        change.kind,
-        before.get(change.symbol_id),
-        after.get(change.symbol_id),
-    ):
-        case ChangeKind.ADDED, _, added if added is not None:
+    match (change, before.get(change.symbol_id), after.get(change.symbol_id)):
+        case SymbolAdded(), _, added if added is not None:
             return FrozenList((
                 Edit(
                     target=_scope(added, symbols=after), aspect=Aspect.MEMBERS
                 ),
                 Edit(target=added, aspect=_outline(added)),
             ))
-        case ChangeKind.REMOVED, removed, _ if removed is not None:
+        case SymbolRemoved(), removed, _ if removed is not None:
             return FrozenList((Edit(target=removed, aspect=_outline(removed)),))
-        case ChangeKind.SIGNATURE, _, changed if changed is not None:
+        case SignatureChanged(), _, changed if changed is not None:
             return FrozenList((Edit(target=changed, aspect=Aspect.SIGNATURE),))
-        case ChangeKind.BODY, _, changed if changed is not None:
+        case BodyChanged(), _, changed if changed is not None:
             return FrozenList((Edit(target=changed, aspect=Aspect.BODY),))
         case _:
             return FrozenList()

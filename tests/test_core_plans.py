@@ -2,7 +2,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.diff import Change, ChangeKind, diff_symbols
+from librarian.core.diff import BodyChanged, SymbolRemoved, diff_symbols
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import NameUse, edges_to
@@ -35,8 +35,8 @@ def test_changes_carry_the_parent_of_their_symbol() -> None:
     old = FrozenOrderedDict({F: _symbol(F, OLD, "1"), G: _symbol(G, GONE, "1")})
     new = FrozenOrderedDict({F: _symbol(F, NEW, "2")})
     assert diff_symbols(old, new=new) == FrozenList((
-        Change(symbol_id=F, kind=ChangeKind.BODY, parent=NEW),
-        Change(symbol_id=G, kind=ChangeKind.REMOVED, parent=GONE),
+        BodyChanged(symbol_id=F, parent=NEW),
+        SymbolRemoved(symbol_id=G, parent=GONE),
     ))
 
 

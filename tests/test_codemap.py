@@ -18,7 +18,7 @@ from librarian.core.codemap import (
     page,
     summary,
 )
-from librarian.core.diff import Change, ChangeKind
+from librarian.core.diff import SignatureChanged
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import Impact
 from librarian.core.views import Hop, edge_views
@@ -47,11 +47,7 @@ CHANGED: Final = CodeMap(
     symbols=FrozenList((TOTAL, TEST)),
     edges=FrozenList((CALL, CALL, NAMED, STRAY, SELF)),
     changes=FrozenList((
-        Change(
-            symbol_id=TOTAL.id,
-            kind=ChangeKind.SIGNATURE,
-            parent=symbol("a/b.py::"),
-        ),
+        SignatureChanged(symbol_id=TOTAL.id, parent=symbol("a/b.py::")),
     )),
     impact=Impact(
         reach=FrozenOrderedDict({TEST.id: 1}), tests=FrozenList((TEST.id,))

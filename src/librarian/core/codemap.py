@@ -8,7 +8,7 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.diff import ChangeKind
+from librarian.core.diff import BodyChanged, SignatureChanged, change_label
 from librarian.core.graph import affected_tests, nearest_first
 from librarian.core.symbols import kind_of
 from librarian.core.views import EdgeView, Hop, edge_views
@@ -235,7 +235,7 @@ def map_data(codemap: CodeMap) -> MapData:
         symbols=_symbols(symbols),
         edges=edge_views(drawn_edges(symbols, edges=codemap.edges)),
         changes=FrozenList(
-            MapChange(symbol=str(change.symbol_id), kind=change.kind.value)
+            MapChange(symbol=str(change.symbol_id), kind=change_label(change))
             for change in codemap.changes
         ),
         dependents=_dependents(codemap.impact),
@@ -282,13 +282,13 @@ def _section(title: str, *, entries: Sequence[str]) -> str:
 
 
 def _changed(change: Change) -> str:
-    match change.kind:
-        case ChangeKind.SIGNATURE:
+    match change:
+        case SignatureChanged():
             return f"{_code(str(change.symbol_id))}: signature changed"
-        case ChangeKind.BODY:
+        case BodyChanged():
             return f"{_code(str(change.symbol_id))}: body changed"
         case _:
-            return f"{_code(str(change.symbol_id))}: {change.kind.value}"
+            return f"{_code(str(change.symbol_id))}: {change_label(change)}"
 
 
 def _hop(symbol_id: SymbolId, *, hops: int) -> str:

@@ -5,7 +5,7 @@ from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.claims import hold_of
-from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind
+from librarian.core.diff import CONTRACT_CHANGES, Change, SymbolRemoved
 from librarian.core.holds import drifted, fingerprint
 lazy from librarian.core.claims import Held
 lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
@@ -46,13 +46,13 @@ class Drift:
 
 def contract_changes(changes: Sequence[Change]) -> FrozenList[Change]:
     return FrozenList(
-        change for change in changes if change.kind in CONTRACT_CHANGES
+        change for change in changes if isinstance(change, CONTRACT_CHANGES)
     )
 
 
 def _verb(change: Change) -> str:
-    match change.kind:
-        case ChangeKind.REMOVED:
+    match change:
+        case SymbolRemoved():
             return "removed"
         case _:
             return "changed the signature of"

@@ -18,7 +18,7 @@ from librarian.core.codemap import (
     page,
     summary,
 )
-from librarian.core.diff import Change, ChangeKind
+from librarian.core.diff import BodyChanged, Change, SymbolAdded, SymbolRemoved
 from librarian.core.graph import Impact
 from librarian.core.symbols import Class, Name, QualName, SymbolId
 from tests.support import class_named, function_named, repo_path, symbol
@@ -145,21 +145,9 @@ def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
 def test_the_summary_names_each_kind_of_change() -> None:
     assert summary(
         _changed(
-            Change(
-                symbol_id=symbol("a/b.py::`odd`"),
-                kind=ChangeKind.BODY,
-                parent=MODULE,
-            ),
-            Change(
-                symbol_id=symbol("a/b.py::new"),
-                kind=ChangeKind.ADDED,
-                parent=MODULE,
-            ),
-            Change(
-                symbol_id=symbol("a/b.py::old"),
-                kind=ChangeKind.REMOVED,
-                parent=MODULE,
-            ),
+            BodyChanged(symbol_id=symbol("a/b.py::`odd`"), parent=MODULE),
+            SymbolAdded(symbol_id=symbol("a/b.py::new"), parent=MODULE),
+            SymbolRemoved(symbol_id=symbol("a/b.py::old"), parent=MODULE),
         )
     ) == (
         "## Codebase map: changes since main\n\n1 symbols in 1 files, 0 edges.\n"

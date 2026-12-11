@@ -6,7 +6,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.claims import Terms, UnknownSymbol
-from librarian.core.diff import Change, ChangeKind
+from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
 from librarian.core.holds import AgentName, Aspect, HoldId, Intent
@@ -177,9 +177,7 @@ def test_impact_honours_depth_and_lists_the_affected() -> None:
 
 
 def test_preview_lists_the_changed_symbols() -> None:
-    changes = FrozenList((
-        Change(symbol_id=TOTAL, kind=ChangeKind.BODY, parent=TOTAL),
-    ))
+    changes = FrozenList((BodyChanged(symbol_id=TOTAL, parent=TOTAL),))
     application = FakeApplication(changes=changes)
     assert Tools(librarian=application, agent="a").preview(
         "/repo/billing.py"

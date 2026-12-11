@@ -1,5 +1,4 @@
-from enum import StrEnum, auto
-from typing import Final, final, override
+from typing import Final, assert_never, final
 lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -16,46 +15,64 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 
 
-class ChangeKind(StrEnum):
-    ADDED = auto()
-    REMOVED = auto()
-    SIGNATURE = auto()
-    BODY = auto()
-
-
-CONTRACT_CHANGES: Final = FrozenOrderedSet((
-    ChangeKind.SIGNATURE,
-    ChangeKind.REMOVED,
-))
+@final
+@record
+class SymbolAdded:
+    symbol_id: SymbolId
+    parent: SymbolId
 
 
 @final
 @record
-class Change:
+class SymbolRemoved:
     symbol_id: SymbolId
-    kind: ChangeKind
     parent: SymbolId
 
-    @override
-    def __str__(self) -> str:
-        return f"{self.kind.value:<9} {self.symbol_id}"
+
+@final
+@record
+class SignatureChanged:
+    symbol_id: SymbolId
+    parent: SymbolId
 
 
-def _modification(before: Symbol, *, after: Symbol) -> ChangeKind | None:
-    if signature_of(before) != signature_of(after):
-        return ChangeKind.SIGNATURE
-    if body_of(before) != body_of(after):
-        return ChangeKind.BODY
-    return None
+@final
+@record
+class BodyChanged:
+    symbol_id: SymbolId
+    parent: SymbolId
+
+
+type Change = SymbolAdded | SymbolRemoved | SignatureChanged | BodyChanged
+
+CONTRACT_CHANGES: Final = (SignatureChanged, SymbolRemoved)
+
+
+def change_label(change: Change) -> str:
+    match change:
+        case SymbolAdded():
+            return "added"
+        case SymbolRemoved():
+            return "removed"
+        case SignatureChanged():
+            return "signature"
+        case BodyChanged():
+            return "body"
+        case _:
+            assert_never(change)
+
+
+def change_line(change: Change) -> str:
+    return f"{change_label(change):<9} {change.symbol_id}"
 
 
 def _modified(sid: SymbolId, *, before: Symbol, after: Symbol) -> Change | None:
-    kind = _modification(before, after=after)
-    return (
-        Change(symbol_id=sid, kind=kind, parent=scope_of(after))
-        if kind is not None
-        else None
-    )
+    parent = scope_of(after)
+    if signature_of(before) != signature_of(after):
+        return SignatureChanged(symbol_id=sid, parent=parent)
+    if body_of(before) != body_of(after):
+        return BodyChanged(symbol_id=sid, parent=parent)
+    return None
 
 
 def _change(
@@ -65,13 +82,9 @@ def _change(
         case None, None:
             return None
         case None, added:
-            return Change(
-                symbol_id=sid, kind=ChangeKind.ADDED, parent=scope_of(added)
-            )
+            return SymbolAdded(symbol_id=sid, parent=scope_of(added))
         case removed, None:
-            return Change(
-                symbol_id=sid, kind=ChangeKind.REMOVED, parent=scope_of(removed)
-            )
+            return SymbolRemoved(symbol_id=sid, parent=scope_of(removed))
         case _, _:
             return _modified(sid, before=before, after=after)
 
@@ -86,7 +99,7 @@ def diff_symbols(
     return FrozenList(
         sorted(
             (change for change in changes if change is not None),
-            key=lambda change: (change.symbol_id, change.kind.value),
+            key=lambda change: change.symbol_id,
         )
     )
 

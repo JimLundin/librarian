@@ -13,7 +13,12 @@ from librarian.core.check import (
     proposed,
 )
 from librarian.core.claims import ClaimResult, Edit, Module, target_id
-from librarian.core.diff import Change, ChangeKind
+from librarian.core.diff import (
+    BodyChanged,
+    SignatureChanged,
+    SymbolAdded,
+    SymbolRemoved,
+)
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -31,6 +36,12 @@ from tests.support import repo_path, symbol
 A: Final = repo_path("a.py")
 F: Final = symbol("a.py::f")
 SCOPE: Final = symbol("a.py::")
+EVERY_CHANGE: Final = FrozenList((
+    SymbolAdded(symbol_id=F, parent=SCOPE),
+    SymbolRemoved(symbol_id=F, parent=SCOPE),
+    SignatureChanged(symbol_id=F, parent=SCOPE),
+    BodyChanged(symbol_id=F, parent=SCOPE),
+))
 SOURCE: Final = b"def f():\n    return 1\n\n\nclass C:\n    def m(self):\n        return 1\n"
 OTHER: Final = Hold(
     id=HoldId(1),
@@ -102,7 +113,7 @@ def test_an_unchanged_source_proposes_nothing() -> None:
 
 def test_combined_proposals_keep_each_edit_once() -> None:
     edit = Edit(target=Module(path=A), aspect=Aspect.MEMBERS)
-    change = Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE)
+    change = BodyChanged(symbol_id=F, parent=SCOPE)
     part = Proposed(changes=FrozenList((change,)), edits=FrozenList((edit,)))
     assert combined((part, part)) == Proposed(
         changes=FrozenList((change, change)), edits=FrozenList((edit,))
@@ -110,9 +121,7 @@ def test_combined_proposals_keep_each_edit_once() -> None:
 
 
 def test_a_granted_claim_allows_the_changes() -> None:
-    changes = FrozenList((
-        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
-    ))
+    changes = FrozenList((BodyChanged(symbol_id=F, parent=SCOPE),))
     decision = decide(
         changes,
         result=ClaimResult(
@@ -140,9 +149,7 @@ def test_an_error_blocks_with_the_error() -> None:
 
 
 def test_conflicts_block_with_each_holder_listed() -> None:
-    changes = FrozenList((
-        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
-    ))
+    changes = FrozenList((BodyChanged(symbol_id=F, parent=SCOPE),))
     conflicts = FrozenList((
         BothWrite(hold=OTHER, symbol=F, wanted=Aspect.BODY, held=Aspect.BODY),
     ))
@@ -165,24 +172,16 @@ def test_conflicts_block_with_each_holder_listed() -> None:
 
 
 def test_only_signature_and_removal_are_contract_changes() -> None:
-    changes = FrozenList(
-        Change(symbol_id=F, kind=kind, parent=SCOPE) for kind in ChangeKind
-    )
-    assert contract_changes(changes) == FrozenList((
-        Change(symbol_id=F, kind=ChangeKind.REMOVED, parent=SCOPE),
-        Change(symbol_id=F, kind=ChangeKind.SIGNATURE, parent=SCOPE),
+    assert contract_changes(EVERY_CHANGE) == FrozenList((
+        SymbolRemoved(symbol_id=F, parent=SCOPE),
+        SignatureChanged(symbol_id=F, parent=SCOPE),
     ))
 
 
 def test_a_commit_names_its_contract_changes() -> None:
     me = AgentName("me")
-    changes = FrozenList(
-        Change(symbol_id=F, kind=kind, parent=SCOPE) for kind in ChangeKind
-    )
-    assert committed(me, changes=changes) == (
+    assert committed(me, changes=EVERY_CHANGE) == (
         f"me removed {F}; changed the signature of {F}"
     )
-    body = FrozenList((
-        Change(symbol_id=F, kind=ChangeKind.BODY, parent=SCOPE),
-    ))
+    body = FrozenList((BodyChanged(symbol_id=F, parent=SCOPE),))
     assert committed(me, changes=body) == "me changed code"
