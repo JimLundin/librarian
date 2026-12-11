@@ -91,9 +91,11 @@ def test_a_closer_fixture_resyncs_to_the_graph_a_fresh_read_gives(
             ("conftest.py", ROOT_FIXTURE),
             (conftest, NO_FIXTURES),
         )),
-        edits=FrozenOrderedDict((
-            (conftest, repo_sources("fixtures")[conftest]),
-        )),
+        edits=FrozenOrderedDict(
+            (path, source)
+            for path, source in repo_sources("fixtures").items()
+            if path == conftest
+        ),
     )
 
 

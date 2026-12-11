@@ -12,8 +12,8 @@ lazy from collections.abc import (
 lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.check import (

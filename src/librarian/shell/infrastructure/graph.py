@@ -7,8 +7,8 @@ lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from std.collections import OrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest
 from librarian.core.digests import Digest

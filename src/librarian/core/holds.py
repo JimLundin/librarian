@@ -366,7 +366,11 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     document = _Document(
         holder=_holder(claim.holder),
         symbols=FrozenList(sorted(symbols)),
-        files=FrozenList((path, files[path]) for path in sorted(files)),
+        files=FrozenList(
+            (path, digest)
+            for path in sorted(files)
+            if (digest := files.get(path)) is not None
+        ),
         present=FrozenList(sorted(present)),
     )
     encoded = dumps(asdict(document), separators=(",", ":")).encode()

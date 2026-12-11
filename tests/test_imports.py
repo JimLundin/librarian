@@ -38,6 +38,15 @@ use self::x;
 use util::e::k;
 extern crate std;
 """
+APP: Final = "packages/app/a.ts"
+APP_SOURCE: Final = """\
+import { f } from "@w/core";
+import "@w/shell";
+import "@w/ui";
+import "@w/ui/widgets";
+import "kit/sub";
+import "effect";
+"""
 WORKSPACE: Final = FrozenOrderedDict({
     "package.json": '{"name": "root", "workspaces": ["packages/*"]}',
     "packages/core/package.json": '{"name": "@w/core", "exports": "./src/index.ts"}',
@@ -49,14 +58,7 @@ WORKSPACE: Final = FrozenOrderedDict({
     "packages/ui/widgets/index.tsx": "",
     "packages/kit/package.json": '{"name": "kit", "exports": {"./sub": {"import": "./lib/sub.js"}}}',
     "packages/kit/lib/sub.js": "",
-    "packages/app/a.ts": """\
-import { f } from "@w/core";
-import "@w/shell";
-import "@w/ui";
-import "@w/ui/widgets";
-import "kit/sub";
-import "effect";
-""",
+    APP: APP_SOURCE,
 })
 
 
@@ -151,14 +153,13 @@ def _workspace() -> PackageGraph:
 
 
 def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
-    path = "packages/app/a.ts"
     found = importable(
-        imported_paths(path, source=WORKSPACE[path].encode()),
+        imported_paths(APP, source=APP_SOURCE.encode()),
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     )
     assert found == FrozenOrderedDict({
-        path: FrozenOrderedSet((
+        APP: FrozenOrderedSet((
             "packages/core/src/index.ts",
             "packages/shell/main.ts",
             "packages/ui/src/index.ts",

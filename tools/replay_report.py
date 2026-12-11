@@ -12,6 +12,7 @@ from std.record import record
 
 from librarian.core.keys import Key
 from librarian.core.tree import File, FileTree, Language, RepoPath, Role
+lazy from librarian.shell.interfaces.library import Keys
 
 COMMITS: Final = "--commits"
 
@@ -128,6 +129,7 @@ class Replay:
     )
     stopped: Stopped | None = None
     longest: float = 0.0
+    keys: Keys | None = None
 
 
 def _flag(pair: Sequence[str]) -> tuple[str, str] | None:

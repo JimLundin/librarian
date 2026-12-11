@@ -2,7 +2,7 @@ from fnmatch import fnmatchcase
 from typing import Final, NewType, final
 lazy from collections.abc import Sequence
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.tree import (
@@ -15,7 +15,7 @@ from librarian.core.tree import (
 SegmentPattern = NewType("SegmentPattern", str)
 
 ANY_DEPTH: Final = "**"
-WILDCARDS: Final = frozenset("*?[")
+WILDCARDS: Final = FrozenOrderedSet("*?[")
 
 
 @final

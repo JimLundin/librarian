@@ -26,6 +26,7 @@ from std.record import record
 from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
 from librarian.core.keys import KeySession
+from librarian.core.packages import DuplicatePackage
 from librarian.core.selection import Closure, Defines, One, Under, Uses, select
 from librarian.core.symbols import (
     ID_SEPARATOR,
@@ -583,8 +584,8 @@ def _runs(
 
 def _session(librarian: Librarian) -> KeySession:
     match librarian.keys():
-        case InvalidPath() as invalid:
-            raise SystemExit(str(invalid))
+        case InvalidPath() | DuplicatePackage() as failed:
+            raise SystemExit(str(failed))
         case session:
             return session
 

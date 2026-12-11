@@ -1,5 +1,6 @@
 from enum import StrEnum, auto
 from fnmatch import fnmatchcase
+from functools import reduce
 from itertools import dropwhile, islice
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
@@ -127,8 +128,34 @@ class RepoPath:
     def child(self, name: Segment) -> RepoPath:
         return RepoPath(parts=FrozenList((*self.parts, name)))
 
+    @property
+    def name(self) -> Segment | None:
+        match self.parts:
+            case [*_, last]:
+                return last
+            case _:
+                return None
+
 
 ROOT: Final = RepoPath(parts=FrozenList())
+
+
+def _step(parts: Sequence[str], part: str) -> FrozenList[str]:
+    match (part, parts):
+        case ("." | "", _):
+            return FrozenList(parts)
+        case ("..", [*parent, _]):
+            return FrozenList(parent)
+        case ("..", _):
+            return FrozenList(parts)
+        case _:
+            return FrozenList((*parts, part))
+
+
+def normalized(path: str) -> str:
+    return SEPARATOR.join(
+        reduce(_step, path.split(SEPARATOR), FrozenList[str]())
+    )
 
 
 @final

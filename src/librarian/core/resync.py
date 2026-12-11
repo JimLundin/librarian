@@ -78,8 +78,8 @@ def _files(rows: ChangedRows, *, graph: Graph, tree: FileTree) -> ImportGraph:
         imports=regrouped(graph.files.imports, removed=old, added=edges),
         importers=regrouped(
             graph.files.importers,
-            removed=((target, path) for path, target in old),
-            added=((target, path) for path, target in edges),
+            removed=FrozenList((target, path) for path, target in old),
+            added=FrozenList((target, path) for path, target in edges),
         ),
     )
 
@@ -116,12 +116,12 @@ def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
     edges = FrozenList(chain(rows.touching, rows.fixtures))
     defines = regrouped(
         graph.defines,
-        removed=(
+        removed=FrozenList(
             (path, symbol)
             for path in rows.paths
             for symbol in graph.defines.get(path, ())
         ),
-        added=((symbol.id.path, symbol) for symbol in rows.symbols),
+        added=FrozenList((symbol.id.path, symbol) for symbol in rows.symbols),
     )
     return replace(
         graph,
@@ -130,12 +130,12 @@ def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
         defines=defines,
         uses=regrouped(
             graph.uses,
-            removed=((edge.src, edge) for edge in stale),
-            added=((edge.src, edge) for edge in edges),
+            removed=FrozenList((edge.src, edge) for edge in stale),
+            added=FrozenList((edge.src, edge) for edge in edges),
         ),
         users=regrouped(
             graph.users,
-            removed=((edge.dst, edge) for edge in stale),
-            added=((edge.dst, edge) for edge in edges),
+            removed=FrozenList((edge.dst, edge) for edge in stale),
+            added=FrozenList((edge.dst, edge) for edge in edges),
         ),
     )

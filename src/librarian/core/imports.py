@@ -1,5 +1,4 @@
 from enum import StrEnum, auto
-from functools import reduce
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
@@ -20,7 +19,7 @@ from librarian.core.languages import (
     text,
 )
 from librarian.core.packages import Package, PackageGraph, PackageName
-from librarian.core.tree import Directory
+from librarian.core.tree import Directory, normalized
 
 PYTHON_MODULE: Final = ("{}.py", "{}/__init__.py")
 PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
@@ -73,21 +72,6 @@ def _under(base: PurePosixPath, *, targets: Sequence[str]) -> FrozenList[str]:
 def _climb(path: str, *, levels: int) -> PurePosixPath:
     parents = PurePosixPath(path).parents
     return next(islice(parents, levels, None), PurePosixPath())
-
-
-def _step(parts: Sequence[str], part: str) -> FrozenList[str]:
-    match part:
-        case "." | "":
-            return FrozenList(parts)
-        case "..":
-            return FrozenList(_parent(parts))
-        case _:
-            return FrozenList((*parts, part))
-
-
-def _normalized(path: str) -> str:
-    parts = reduce(_step, path.split("/"), FrozenList[str]())
-    return "/".join(parts)
 
 
 def _dotted(node: Node) -> FrozenList[str]:
@@ -180,7 +164,7 @@ def _script(path: str, *, node: Node) -> FrozenList[ImportedPath]:
         return FrozenList((
             ImportedPath(path=path, target=spec, anchor=Anchor.PACKAGE),
         ))
-    target = _normalized(f"{PurePosixPath(path).parent}/{spec}")
+    target = normalized(f"{PurePosixPath(path).parent}/{spec}")
     return FrozenList(
         ImportedPath(path=path, target=found, anchor=Anchor.REPO)
         for found in _script_targets(target)
@@ -375,7 +359,7 @@ def _named(specifier: str) -> tuple[PackageName, str]:
 def _existing(
     root: Directory, *, candidate: str, files: OrderedSet[str]
 ) -> FrozenList[str]:
-    targets = _script_targets(_normalized(f"{root.path}/{candidate}"))
+    targets = _script_targets(normalized(f"{root.path}/{candidate}"))
     return FrozenList(target for target in targets if target in files)
 
 

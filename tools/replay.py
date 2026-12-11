@@ -279,8 +279,8 @@ def _rebuilt(librarian: Librarian) -> float:
     return monotonic() - started
 
 
-def _refreshed(librarian: Librarian) -> Keys:
-    match Keys.opened(librarian):
+def _refreshed(librarian: Librarian, *, keys: Keys | None) -> Keys:
+    match Keys.opened(librarian) if keys is None else keys.refreshed():
         case InvalidPath() | DuplicatePackage() as failed:
             raise SystemExit(str(failed))
         case keys:
@@ -384,12 +384,12 @@ def _replayed(
     )
 
 
-def _picked(librarian: Librarian, *, passed: Mapping[RepoPath, Key]) -> Picked:
+def _picked(librarian: Librarian, *, replay: Replay) -> Picked:
     refreshing = monotonic()
-    keys = _refreshed(librarian)
+    keys = _refreshed(librarian, keys=replay.keys)
     files = suite_files(keys.tree)
     keying = monotonic()
-    selected = chosen(_keys(keys, files=files), passed=passed)
+    selected = chosen(_keys(keys, files=files), passed=replay.passed)
     keyed = monotonic()
     return Picked(
         keys=keys,
@@ -424,7 +424,7 @@ def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
 def _by_keys(
     replay: Replay, *, context: Context, commit: str, full: Finished
 ) -> Replay:
-    picked = _picked(context.librarian, passed=replay.passed)
+    picked = _picked(context.librarian, replay=replay)
     keys, files, selected = picked.keys, picked.files, picked.selected
     keyed = _outcome(
         _keyed(context, commit=commit, paths=FrozenList(selected)),
@@ -436,7 +436,7 @@ def _by_keys(
         case Stopped():
             return replace(replay, stopped=keyed)
         case Skipped():
-            return _then(replay, step=keyed)
+            return _then(replace(replay, keys=keys), step=keyed)
         case Finished():
             pass
         case _:
@@ -461,6 +461,7 @@ def _by_keys(
     )
     return replace(
         _then(replay, step=step),
+        keys=keys,
         passed=passing(
             replay.passed, rekeyed=rekeyed, failed=failed_files(keyed.output)
         ),

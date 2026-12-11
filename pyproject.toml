@@ -109,6 +109,9 @@ type = "independence"
 modules = ["librarian.shell.infrastructure.*"]
 ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**"]
 
+[tool.standards]
+interfaces = ["librarian.shell.interfaces.library"]
+
 [tool.pytest]
 strict = true
 testpaths = ["tests"]

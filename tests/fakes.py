@@ -6,6 +6,7 @@ lazy from pathlib import Path, PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
 from librarian.core.affects import RecordedTest
 from librarian.core.check import Decision
@@ -24,7 +25,7 @@ from librarian.core.holds import HoldId
 from librarian.core.imports import importable, imported_paths
 from librarian.core.indexers import IndexPlan
 from librarian.core.notices import Notice
-from librarian.core.resync import Synced
+from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import FileImport
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import FileStat, Refresh, SyncReport
@@ -549,6 +550,36 @@ class FakeGraph:
             FileImport(path=path, target=target)
             for path, targets in reach.items()
             for target in targets
+        )
+
+    def synced(self) -> Synced:
+        return Synced(
+            index=self._stamp,
+            files=FrozenOrderedDict(
+                (path, file.hash) for path, file in self._files.items()
+            ),
+        )
+
+    def changed_rows(
+        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+    ) -> ChangedRows:
+        named = FrozenOrderedSet(str(path) for path in paths)
+        return ChangedRows(
+            paths=FrozenOrderedSet(paths),
+            imports=FrozenList(
+                each
+                for each in self.file_imports(packages)
+                if each.path in named
+            ),
+            symbols=FrozenList(
+                symbol for symbol in self.symbols() if symbol.id.path in paths
+            ),
+            touching=FrozenList(
+                edge
+                for edge in self._edges
+                if edge.src.path in paths or edge.dst.path in paths
+            ),
+            fixtures=FrozenList(),
         )
 
     def edges_to(

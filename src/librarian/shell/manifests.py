@@ -166,7 +166,9 @@ def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
     targets = toml.get("target", EMPTY).values()
     return Manifest(
         path=path,
-        name=PackageName(package["name"]) if "name" in package else None,
+        name=None
+        if (name := package.get("name")) is None
+        else PackageName(name),
         requires=FrozenList(
             found
             for tables in (toml, *targets)
@@ -301,7 +303,7 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
     )
     return Manifest(
         path=path,
-        name=PackageName(json["name"]) if "name" in json else None,
+        name=None if (name := json.get("name")) is None else PackageName(name),
         requires=FrozenList(
             ByName(name=PackageName(name)) for table in tables for name in table
         ),
@@ -321,7 +323,7 @@ def _converted[T](
 
 
 def read_manifest(path: RepoPath, *, text: str) -> Manifest | None:
-    match path.parts[-1]:
+    match path.name:
         case "Cargo.toml":
             decoded = decode_toml(text, schema=CargoToml)
             return _converted(decoded, convert=partial(_cargo, path=path))

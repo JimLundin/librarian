@@ -1,6 +1,5 @@
 from fnmatch import fnmatchcase
 from itertools import accumulate
-from posixpath import join, normpath
 from typing import Final, NewType, final
 lazy from collections.abc import Mapping, Sequence
 
@@ -10,11 +9,13 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.tree import (
     ROOT,
+    SEPARATOR,
     Directory,
     File,
     FileTree,
     RepoPath,
     Segment,
+    normalized,
     parse_path,
 )
 
@@ -101,7 +102,7 @@ def manifest_paths(tree: FileTree) -> FrozenList[RepoPath]:
     return FrozenList(
         node.path
         for node in tree.nodes.values()
-        if isinstance(node, File) and node.path.parts[-1] in MANIFESTS
+        if isinstance(node, File) and node.path.name in MANIFESTS
     )
 
 
@@ -110,7 +111,10 @@ def _directory_of(path: RepoPath) -> RepoPath:
 
 
 def _globbed(parts: Sequence[str], *, base: str, globs: Sequence[str]) -> bool:
-    patterns = (normpath(join(base, glob)).split("/") for glob in globs)
+    patterns = (
+        normalized(f"{base}{SEPARATOR}{glob}").split(SEPARATOR)
+        for glob in globs
+    )
     return any(
         len(pattern) == len(parts)
         and all(map(fnmatchcase, parts, pattern, strict=True))
@@ -123,7 +127,7 @@ def _declares(root: Manifest, *, member: Manifest) -> bool:
     parts = _directory_of(member.path).parts
     match root.workspace:
         case Workspace(members=members, exclude=exclude) if (
-            member.path.parts[-1] == root.path.parts[-1]
+            member.path.name == root.path.name
         ):
             return member == root or (
                 _globbed(parts, base=base, globs=members)
@@ -134,12 +138,12 @@ def _declares(root: Manifest, *, member: Manifest) -> bool:
 
 
 def _joined(directory: RepoPath, *, relative: str) -> RepoPath | None:
-    text = normpath(join(str(directory), relative))
+    text = normalized(f"{directory}{SEPARATOR}{relative}")
     match parse_path(text):
         case RepoPath() as found:
             return found
         case _:
-            return ROOT if text == "." else None
+            return ROOT if not text else None
 
 
 def _resolve(
@@ -229,7 +233,9 @@ def _owners(
     path: RepoPath, *, roots: Mapping[RepoPath, FrozenOrderedSet[PackageName]]
 ) -> FrozenOrderedSet[PackageName]:
     enclosing = accumulate(path.parts[:-1], RepoPath.child, initial=ROOT)
-    match FrozenList(roots[found] for found in enclosing if found in roots):
+    match FrozenList(
+        owned for found in enclosing if (owned := roots.get(found)) is not None
+    ):
         case [*_, nearest]:
             return nearest
         case _:

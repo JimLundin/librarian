@@ -290,7 +290,7 @@ def _own_edges(
 
 
 def import_edges(
-    imports: Sequence[FileImport], *, tree: FileTree, files: Iterable[File]
+    imports: Sequence[FileImport], *, tree: FileTree, files: Sequence[File]
 ) -> FrozenList[tuple[RepoPath, RepoPath]]:
     return FrozenList(
         FrozenOrderedSet(

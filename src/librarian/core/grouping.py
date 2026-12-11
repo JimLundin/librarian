@@ -1,5 +1,5 @@
 from itertools import chain, groupby
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
@@ -24,8 +24,8 @@ def group[K, V](
 def regrouped[K, V](
     groups: Mapping[K, FrozenOrderedSet[V]],
     *,
-    removed: Iterable[tuple[K, V]],
-    added: Iterable[tuple[K, V]],
+    removed: Sequence[tuple[K, V]],
+    added: Sequence[tuple[K, V]],
 ) -> FrozenOrderedDict[K, FrozenOrderedSet[V]]:
     before, after = FrozenOrderedSet(removed), FrozenOrderedSet(added)
     gone = group(FrozenList(pair for pair in before if pair not in after))

@@ -23,12 +23,13 @@ from librarian.core.tree import (
     Untracked,
     classify,
     file_tree,
+    normalized,
     parse_path,
     parse_paths,
     parse_segment,
 )
 from librarian.shell.infrastructure.checkout import Checkout
-from tests.support import init, stage
+from tests.support import init, repo_path, stage
 
 TRACKED: Final = FrozenList((
     "checks/src/checks/cli.py",
@@ -88,6 +89,26 @@ def test_a_path_names_its_invalid_segment() -> None:
 
 def test_an_invalid_path_names_its_text_and_fault() -> None:
     assert str(parse_path("a//b")) == "'a//b' has a bad segment '' (empty)"
+
+
+@pytest.mark.parametrize(
+    ("text", "path"),
+    FrozenList((
+        ("a/./b//c", "a/b/c"),
+        ("a/b/../c", "a/c"),
+        ("../a", "a"),
+        ("a/..", ""),
+    )),
+)
+def test_normalizing_drops_current_and_climbs_parent_segments(
+    text: str, path: str
+) -> None:
+    assert normalized(text) == path
+
+
+def test_a_path_is_named_by_its_last_segment() -> None:
+    assert repo_path("a/b.py").name == "b.py"
+    assert ROOT.name is None
 
 
 @pytest.mark.parametrize(

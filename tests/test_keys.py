@@ -230,7 +230,7 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
     assert _key(_edited("lib/other.py")) == _key(_session())
 
 
-def _listed(digests: Mapping[RepoPath, Digest]) -> KeySession:
+def _listed(digests: Mapping[RepoPath, FileDigest]) -> KeySession:
     tree = file_tree(FrozenList(digests))
     graph = Graph.of(import_graph((), tree=tree), symbols=(), edges=())
     return KeySession(
@@ -258,7 +258,7 @@ def test_a_presence_read_keys_which_files_exist_and_not_their_content() -> None:
     assert _present(_edited("src/app.py")) == before
     added = FrozenOrderedDict((
         *TRACKED.items(),
-        (repo_path("new.py"), Digest("e5")),
+        (repo_path("new.py"), regular("e5")),
     ))
     assert _present(_listed(added)) != before
     removed = FrozenOrderedDict(
