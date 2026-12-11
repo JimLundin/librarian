@@ -66,6 +66,21 @@ def _blob_ids(entries: Iterable[object]) -> FrozenOrderedDict[str, Oid]:
 
 
 @final
+class UnreadableRepositoryError(OSError):
+    def __init__(self, start: Path) -> None:
+        super().__init__(f"librarian can't read the git repository at {start}")
+
+
+def _repository(start: Path) -> Repository | None:
+    try:
+        found = discover_repository(str(start))
+        repository = Repository(found) if found is not None else None
+    except GitError as error:
+        raise UnreadableRepositoryError(start) from error
+    return repository
+
+
+@final
 @record
 class Checkout:
     repository: Repository
@@ -73,15 +88,14 @@ class Checkout:
 
     @classmethod
     def at(cls, start: Path) -> Checkout | None:
-        match discover_repository(str(start)):
-            case str() as found:
-                repository = Repository(found)
+        match _repository(start):
+            case None:
+                return None
+            case repository:
                 return cls(
                     repository=repository,
                     root=Path(repository.workdir).resolve(),
                 )
-            case _:
-                return None
 
     def _shared_dir(self) -> Path:
         git_dir = Path(self.repository.path)
