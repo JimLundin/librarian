@@ -1,40 +1,18 @@
-from importlib.abc import Loader
-from importlib.machinery import ModuleSpec
-from importlib.util import module_from_spec, spec_from_file_location
 from json import dumps
 from os import environ, getpid
 from pathlib import Path
-from sys import modules
 from typing import Final, final
 lazy from collections.abc import Iterable, Mapping, Sequence
-lazy from types import CodeType, ModuleType
+lazy from types import CodeType
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
-RECORDER_ENV: Final = "LIBRARIAN_REPLAY_RECORDER"
+from librarian.shell.interfaces.recorder import Recorder
+
 DUMP_ENV: Final = "LIBRARIAN_REPLAY_DUMP"
-MODULE: Final = "librarian_replay_recorder"
 NAME: Final = "librarian-replay-recorder"
-RECORDER: Final = "Recorder"
-
-
-@final
-class NotARecorderError(RuntimeError):
-    def __init__(self, path: Path) -> None:
-        super().__init__(f"{path} has no Recorder to load")
-
-
-def _module(path: Path) -> ModuleType:
-    match spec_from_file_location(MODULE, path):
-        case ModuleSpec(loader=Loader() as loader) as spec:
-            module = module_from_spec(spec)
-            modules.update(((MODULE, module),))
-            loader.exec_module(module)
-            return module
-        case _:
-            raise NotARecorderError(path)
 
 
 def _code(code: CodeType) -> FrozenOrderedDict[str, str | int]:
@@ -80,10 +58,5 @@ def _setting(name: str) -> Path:
 
 
 def pytest_configure(config: pytest.Config) -> None:
-    path = _setting(RECORDER_ENV)
-    match getattr(_module(path), RECORDER, None):
-        case recorder if callable(recorder):
-            plugin = recorder(Dump(into=_setting(DUMP_ENV)))
-            _ = config.pluginmanager.register(plugin, NAME)
-        case _:
-            raise NotARecorderError(path)
+    plugin = Recorder(Dump(into=_setting(DUMP_ENV)))
+    _ = config.pluginmanager.register(plugin, NAME)

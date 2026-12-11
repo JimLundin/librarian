@@ -31,7 +31,7 @@ from librarian.shell.application import (
 )
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.wire import Listed
-from tools.replay_recorder import DUMP_ENV, RECORDER_ENV
+from tools.replay_recorder import DUMP_ENV
 from tools.replay_report import (
     HEADER,
     Options,
@@ -82,15 +82,6 @@ PYTEST: Final = FrozenList((
 
 
 RECORDING: Final = FrozenList(("-p", "replay_recorder"))
-
-
-RECORDER_FILE: Final = FrozenList((
-    "src",
-    "librarian",
-    "shell",
-    "interfaces",
-    "recorder.py",
-))
 
 
 SYNC: Final = FrozenList(("uv", "sync", "--frozen", "-q"))
@@ -310,14 +301,12 @@ def _keyed(
         return Finished(status=0, output="", seconds=0.0)
     dumps = context.scratch.dumps / commit
     dumps.mkdir(parents=True)
-    recorder = context.project.joinpath(*RECORDER_FILE)
     return _in_tree(
         (*PYTEST, *RECORDING, *(str(path) for path in paths)),
         context=context,
         log=f"{commit}-keyed.log",
         extra=FrozenOrderedDict((
             ("PYTHONPATH", str(context.project / "tools")),
-            (RECORDER_ENV, str(recorder)),
             (DUMP_ENV, str(dumps)),
         )),
     )
