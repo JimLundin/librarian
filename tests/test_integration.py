@@ -6,10 +6,19 @@ from librarian.core.holds import AgentName, Aspect
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
 from tests.program import claim, dependents, holds_path, librarian_at, make_repo
-from tests.support import BILLING, stage, symbol
+from tests.support import (
+    BILLING,
+    add_worktree,
+    commit,
+    stage,
+    symbol,
+    write_file,
+)
 
 TOTAL: Final = symbol("billing.py::total")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
+CALLER: Final = symbol("a.py::caller")
+ONLY_IN_WT: Final = symbol("a.py::only_in_wt")
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
@@ -58,3 +67,36 @@ def test_a_signature_change_under_a_dependent_hold_is_refused(
     assert "billing.py::total: you change its signature, which b reads" in (
         decision.message
     )
+
+
+def test_worktrees_keep_their_own_graph_and_hear_only_their_own_drift(
+    repo: Path, tmp_path: Path
+) -> None:
+    write_file(
+        repo,
+        "a.py",
+        "def shared(x: int) -> int:\n    return x\n\n\ndef caller() -> int:\n    return shared(1)\n",
+    )
+    stage(repo)
+    commit(repo, "a")
+    other = tmp_path / "wt"
+    add_worktree(repo, "wt", other)
+    write_file(
+        other,
+        "a.py",
+        "def shared(x: int, y: int) -> int:\n    return x + y\n\n\ndef only_in_wt() -> int:\n    return shared(1, 2)\n",
+    )
+    stage(other)
+    commit(other, "wt")
+    main, branch = librarian_at(repo), librarian_at(other)
+    _ = main.refresh()
+    _ = branch.refresh()
+    stored = main.graph.stored_symbols()
+    assert CALLER in (each.id for each in stored)
+    assert ONLY_IN_WT not in (each.id for each in stored)
+    assert claim(main, "a", Aspect.BODY, CALLER).ok
+    write_file(other, "b.py", "def unrelated() -> int:\n    return 1\n")
+    stage(other)
+    for _ in range(2):
+        assert branch.gate(AgentName("b"), notify=True).allowed
+        assert main.notices(AgentName("a")) == ()

@@ -2,7 +2,7 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from pygit2 import Repository, Signature, init_repository
+from pygit2 import Commit, Repository, Signature, init_repository
 from std.collections import FrozenList
 from std.record import record
 
@@ -77,6 +77,14 @@ def commit(root: Path, message: str) -> None:
     _ = repository.create_commit(
         "HEAD", author, author, message, repository.index.write_tree(), parents
     )
+
+
+def add_worktree(root: Path, name: str, path: Path) -> None:
+    repository = Repository(root)
+    branch = repository.branches.local.create(
+        name, repository.head.peel(Commit)
+    )
+    _ = repository.add_worktree(name, str(path), branch)
 
 
 def entry[K, V](mapping: Mapping[K, V], key: K) -> V:

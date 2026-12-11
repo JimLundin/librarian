@@ -76,6 +76,12 @@ def _repository(start: Path) -> Repository | None:
     return repository
 
 
+def _database(git_dir: Path, *, override: str | None) -> Path:
+    path = Path(override) if override else git_dir / STATE_DIR / DATABASE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 @final
 @record
 class Checkout:
@@ -100,14 +106,11 @@ class Checkout:
             (git_dir / common.decode().strip()).resolve() if common else git_dir
         )
 
-    def database(self, override: str | None) -> Path:
-        path = (
-            Path(override)
-            if override
-            else self._shared_dir() / STATE_DIR / DATABASE
-        )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        return path
+    def holds_database(self, override: str | None) -> Path:
+        return _database(self._shared_dir(), override=override)
+
+    def graph_database(self, override: str | None) -> Path:
+        return _database(Path(self.repository.path), override=override)
 
     def relative(self, path: PurePath) -> str | None:
         try:

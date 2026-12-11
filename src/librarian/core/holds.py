@@ -46,6 +46,7 @@ AgentName = NewType("AgentName", str)
 Intent = NewType("Intent", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
+WorktreeRoot = NewType("WorktreeRoot", str)
 
 
 class Aspect(StrEnum):

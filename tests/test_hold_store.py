@@ -20,7 +20,7 @@ from librarian.core.claims import (
     touching,
 )
 from librarian.core.digests import Digest
-from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.holds import AgentName, Aspect, Intent, WorktreeRoot
 from librarian.core.keys import KeySession
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
@@ -80,6 +80,7 @@ def _claim(
             name, terms=terms, session=SESSION, live=live, cap=cap
         ),
         base=None,
+        worktree=WorktreeRoot("repo"),
     )
 
 

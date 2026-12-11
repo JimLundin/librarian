@@ -40,7 +40,7 @@ from librarian.core.tree import (
 lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.holds import AgentName, Commit
+lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.recordings import Recording
@@ -373,6 +373,7 @@ class FakeHolds:
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
+        worktree: WorktreeRoot,
     ) -> ClaimResult:
         planned = plan(self._holds, DEFAULT_MAX_PER_AGENT)
         match planned.grant:
@@ -389,6 +390,7 @@ class FakeHolds:
                     terms=grant.terms,
                     fingerprint=grant.fingerprint,
                     base=base,
+                    worktree=worktree,
                     expires_at=DEFAULT_TTL,
                 )
                 self._holds = FrozenList((*self._holds, held))

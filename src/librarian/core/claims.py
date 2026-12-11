@@ -43,6 +43,7 @@ lazy from librarian.core.holds import (
     Holder,
     HoldId,
     Intent,
+    WorktreeRoot,
     Written,
 )
 lazy from librarian.core.keys import Key, KeySession
@@ -91,6 +92,7 @@ class Held:
     terms: Terms
     fingerprint: Key
     base: Commit | None
+    worktree: WorktreeRoot
     expires_at: float
 
 
