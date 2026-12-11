@@ -26,7 +26,7 @@ from librarian.core.graph import (
     step,
 )
 from librarian.core.holds import Commit
-from librarian.core.imports import ImportedPath, importable
+from librarian.core.imports import ImportedPath, importable, third_party
 from librarian.core.recordings import Recording
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.scip import (
@@ -36,7 +36,7 @@ from librarian.core.scip import (
     indexed_hashes,
     symbol_hashes,
 )
-from librarian.core.selection import FileImport
+from librarian.core.selection import ImportRows
 from librarian.core.symbols import (
     ID_SEPARATOR,
     Alias,
@@ -927,23 +927,32 @@ def _fixture_uses(db: Connection) -> FrozenList[Edge]:
 
 def _file_imports(
     db: Connection, *, within: str | None, packages: PackageGraph
-) -> FrozenList[FileImport]:
+) -> ImportRows:
+    imported = _imported(db, within=within)
+    files = FrozenList(_stored(db))
     names = fetch(
         db,
         adapter=SYMBOL_IMPORTS,
         sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND (? IS NULL OR n.path IN (SELECT value FROM json_each(?)))",
         parameters=(DECLARATIONS, within, within),
     )
-    imported = fetch(
+    return ImportRows(
+        files=file_imports(
+            FrozenList(row.symbol_import for row in names),
+            reach=importable(imported, files=files, packages=packages),
+        ),
+        third_party=third_party(imported, files=files, packages=packages),
+    )
+
+
+def _imported(
+    db: Connection, *, within: str | None
+) -> FrozenList[ImportedPath]:
+    return fetch(
         db,
         adapter=IMPORTED_PATHS,
         sql="SELECT path, target, anchor FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
         parameters=(within, within),
-    )
-    files = FrozenList(_stored(db))
-    return file_imports(
-        FrozenList(row.symbol_import for row in names),
-        reach=importable(imported, files=files, packages=packages),
     )
 
 
@@ -1135,7 +1144,7 @@ class GraphStore:
                 chain(_touching(db, within=None), _fixture_uses(db))
             )
 
-    def file_imports(self, packages: PackageGraph) -> FrozenList[FileImport]:
+    def file_imports(self, packages: PackageGraph) -> ImportRows:
         with connect(self.path) as db:
             return _file_imports(db, within=None, packages=packages)
 

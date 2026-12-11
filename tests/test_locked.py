@@ -1,0 +1,265 @@
+from dataclasses import replace
+from typing import Final
+lazy from collections.abc import Mapping
+
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+
+from librarian.core.digests import Digest
+from librarian.core.holds import (
+    Aspect,
+    CheckRun,
+    Claim,
+    Intent,
+    Read,
+    fingerprint,
+)
+from librarian.core.imports import (
+    Ecosystem,
+    ThirdParty,
+    imported_paths,
+    third_party,
+)
+from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.lockfiles import (
+    Distribution,
+    ThirdPartyGraph,
+    module_distributions,
+    third_party_paths,
+)
+from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
+from librarian.core.selection import (
+    Exactly,
+    Graph,
+    Locked,
+    import_graph,
+    select,
+)
+from librarian.core.settings import Setting, config_settings
+from librarian.core.tree import ROOT, file_tree
+from librarian.shell.manifests import read_config, read_manifest
+from tests.support import regular, repo_path, tracked_file
+lazy from librarian.core.keys import Key
+
+UV_LOCK: Final = """\
+[[package]]
+name = "pydantic"
+version = "2.0"
+
+[[package]]
+name = "ruff"
+version = "0.1"
+
+[[package]]
+name = "zope-interface"
+version = "6.0"
+"""
+BUMPED: Final = UV_LOCK.replace('version = "0.1"', 'version = "0.2"')
+CARGO_LOCK: Final = """\
+[[package]]
+name = "serde-json"
+version = "1.0"
+
+[[package]]
+name = "anyhow"
+version = "1.0"
+"""
+NPM_LOCK: Final = """\
+{"packages": {
+  "": {"name": "app"},
+  "node_modules/left-pad": {"version": "1.0"},
+  "node_modules/@w/ui": {"link": true}
+}}
+"""
+SOURCES: Final = FrozenOrderedDict({
+    "pkg/src/pkg/__init__.py": "",
+    "pkg/src/pkg/models.py": (
+        "import os\nfrom pydantic import BaseModel\nfrom pkg import lint\n"
+    ),
+    "pkg/src/pkg/lint.py": "import ruff.api\nimport zope.interface\n",
+    "pkg/src/pkg/plain.py": "import yaml\n",
+    "crate/src/lib.rs": "use serde_json::Value;\nuse crate::inner;\n",
+    "crate/src/inner.rs": "",
+    "web/package.json": '{"name": "app", "workspaces": ["ui"]}',
+    "web/ui/package.json": '{"name": "@w/ui"}',
+    "web/ui/src/index.ts": "",
+    "web/main.ts": 'import pad from "left-pad";\nimport { w } from "@w/ui";\n',
+})
+LOCKFILES: Final = FrozenOrderedDict({
+    "pkg/uv.lock": UV_LOCK,
+    "crate/Cargo.lock": CARGO_LOCK,
+    "web/package-lock.json": NPM_LOCK,
+})
+TREE: Final = file_tree(FrozenList(map(repo_path, (*SOURCES, *LOCKFILES))))
+INSTALLED: Final = FrozenList((
+    Distribution(
+        name="Pydantic", top_level=FrozenList(("pydantic",)), files=FrozenList()
+    ),
+    Distribution(
+        name="ruff",
+        top_level=None,
+        files=FrozenList((
+            "ruff/__init__.py",
+            "ruff/api.py",
+            "ruff-0.1.dist-info/RECORD",
+            "../../../bin/ruff",
+        )),
+    ),
+    Distribution(
+        name="zope.interface",
+        top_level=None,
+        files=FrozenList((
+            "zope/interface/__init__.py",
+            "zope.interface-6.0-nspkg.pth",
+            "__pycache__/x.cpython-315.pyc",
+        )),
+    ),
+    Distribution(
+        name="six",
+        top_level=None,
+        files=FrozenList(("six.py", "_speedups.cpython-315.so")),
+    ),
+))
+RUN: Final = CheckRun(
+    check=CheckName("lint"),
+    scope=Scope(path=ROOT, part=None),
+    pins=FrozenOrderedDict(),
+)
+
+
+def _packages() -> PackageGraph:
+    found = (
+        read_manifest(repo_path(path), text=text)
+        for path, text in SOURCES.items()
+        if path.endswith("package.json")
+    )
+    match package_graph(
+        FrozenList(manifest for manifest in found if manifest is not None),
+        tree=TREE,
+    ):
+        case PackageGraph() as packages:
+            return packages
+        case _:
+            return NO_PACKAGES
+
+
+def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
+    return third_party(
+        FrozenList(
+            found
+            for path, text in SOURCES.items()
+            for found in imported_paths(path, source=text.encode())
+        ),
+        files=FrozenList(SOURCES),
+        packages=_packages(),
+    )
+
+
+def _session(locks: Mapping[str, str]) -> KeySession:
+    graph = Graph.of(
+        import_graph((), tree=TREE),
+        symbols=(),
+        edges=(),
+        settings=FrozenOrderedDict(
+            (
+                repo_path(path),
+                config_settings(
+                    read_config(repo_path(path), text=text),
+                    content=Digest(path),
+                ),
+            )
+            for path, text in locks.items()
+        ),
+    )
+    return KeySession(
+        tree=TREE,
+        graph=replace(
+            graph,
+            third_party=ThirdPartyGraph(
+                imports=third_party_paths(_third_party()),
+                modules=module_distributions(INSTALLED),
+            ),
+        ),
+        digests=FrozenOrderedDict(
+            (repo_path(path), regular(text)) for path, text in locks.items()
+        ),
+    )
+
+
+def _locked(path: str) -> Locked:
+    return Locked(of=Exactly(file=tracked_file(TREE, path)))
+
+
+def _selected(path: str) -> FrozenOrderedSet[str]:
+    session = _session(LOCKFILES)
+    found = select(_locked(path), tree=session.tree, graph=session.graph)
+    return FrozenOrderedSet(
+        f"{setting.file.path}:{setting.path}"
+        for setting in found
+        if isinstance(setting, Setting)
+    )
+
+
+def _key(path: str, *, locks: Mapping[str, str]) -> Key:
+    claim = Claim(
+        holder=RUN,
+        writes=FrozenList(),
+        reads=FrozenList((Read(selection=_locked(path), aspect=Aspect.BODY),)),
+        intent=Intent("check"),
+    )
+    return fingerprint(claim, session=_session(locks))
+
+
+def _party(ecosystem: Ecosystem, *names: str) -> FrozenOrderedSet[ThirdParty]:
+    return FrozenOrderedSet(
+        ThirdParty(ecosystem=ecosystem, name=name) for name in names
+    )
+
+
+def test_only_imports_resolving_to_no_tracked_file_are_third_party() -> None:
+    assert _third_party() == FrozenOrderedDict({
+        "pkg/src/pkg/models.py": _party(Ecosystem.PYTHON, "os", "pydantic"),
+        "pkg/src/pkg/lint.py": _party(Ecosystem.PYTHON, "ruff", "zope"),
+        "pkg/src/pkg/plain.py": _party(Ecosystem.PYTHON, "yaml"),
+        "crate/src/lib.rs": _party(Ecosystem.CARGO, "serde_json"),
+        "web/main.ts": _party(Ecosystem.NPM, "left-pad"),
+    })
+
+
+def test_modules_map_to_distributions_from_top_level_or_record() -> None:
+    assert module_distributions(INSTALLED) == FrozenOrderedDict({
+        "pydantic": FrozenOrderedSet(("pydantic",)),
+        "ruff": FrozenOrderedSet(("ruff",)),
+        "zope": FrozenOrderedSet(("zope-interface",)),
+        "six": FrozenOrderedSet(("six",)),
+        "_speedups": FrozenOrderedSet(("six",)),
+    })
+
+
+def test_locked_selects_the_lock_entries_of_imported_distributions() -> None:
+    assert _selected("pkg/src/pkg/lint.py") == FrozenOrderedSet((
+        "pkg/uv.lock:package[ruff].name",
+        "pkg/uv.lock:package[ruff].version",
+        "pkg/uv.lock:package[zope-interface].name",
+        "pkg/uv.lock:package[zope-interface].version",
+    ))
+
+
+def test_crates_and_npm_packages_lock_by_name() -> None:
+    assert _selected("crate/src/lib.rs") == FrozenOrderedSet((
+        "crate/Cargo.lock:package[serde-json].name",
+        "crate/Cargo.lock:package[serde-json].version",
+    ))
+    assert _selected("web/main.ts") == FrozenOrderedSet((
+        'web/package-lock.json:packages."node_modules/left-pad".version',
+    ))
+
+
+def test_an_import_of_no_installed_distribution_reads_nothing() -> None:
+    assert _selected("pkg/src/pkg/plain.py") == FrozenOrderedSet[str]()
+
+
+def test_bumping_a_package_changes_only_keys_of_files_importing_it() -> None:
+    bumped = FrozenOrderedDict({**LOCKFILES, "pkg/uv.lock": BUMPED})
+    lint, models = "pkg/src/pkg/lint.py", "pkg/src/pkg/models.py"
+    assert _key(lint, locks=LOCKFILES) != _key(lint, locks=bumped)
+    assert _key(models, locks=LOCKFILES) == _key(models, locks=bumped)

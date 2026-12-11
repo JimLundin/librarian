@@ -13,6 +13,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.grouping import group
+from librarian.core.lockfiles import NO_THIRD_PARTY, locked_keys
 from librarian.core.packages import (
     NO_NAMES,
     NO_PACKAGES,
@@ -35,6 +36,8 @@ from librarian.core.tree import (
 )
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge, EdgeKind
+lazy from librarian.core.imports import ThirdParty
+lazy from librarian.core.lockfiles import ThirdPartyGraph
 lazy from librarian.core.settings import KeyPath, SettingDigests
 lazy from librarian.core.symbols import Symbol, SymbolId
 
@@ -150,6 +153,12 @@ class Settings:
 
 @final
 @record
+class Locked:
+    of: Selection
+
+
+@final
+@record
 class Union:
     parts: FrozenList[Selection]
 
@@ -177,6 +186,7 @@ type Selection = (
     | Closure
     | One
     | Settings
+    | Locked
     | Union
     | Minus
 )
@@ -189,6 +199,13 @@ type Node = File | Symbol | Setting
 class FileImport:
     path: str
     target: str
+
+
+@final
+@record
+class ImportRows:
+    files: FrozenList[FileImport]
+    third_party: FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]
 
 
 @final
@@ -208,6 +225,7 @@ class Graph:
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     packages: PackageGraph
     settings: FrozenOrderedDict[RepoPath, SettingDigests]
+    third_party: ThirdPartyGraph
 
     @classmethod
     def of(
@@ -223,6 +241,7 @@ class Graph:
             files=files,
             packages=packages,
             settings=FrozenOrderedDict(settings),
+            third_party=NO_THIRD_PARTY,
             symbols=FrozenOrderedSet(symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
@@ -361,6 +380,28 @@ def _settings(
         for file in files_of(_select(selection.of, tree=tree, graph=graph))
         for path in graph.settings.get(file.path, ())
         if path.overlaps(selection.under)
+    )
+
+
+def _paths(nodes: OrderedSet[Node]) -> FrozenOrderedSet[RepoPath]:
+    return FrozenOrderedSet(
+        chain(
+            (file.path for file in files_of(nodes)),
+            (symbol.id.path for symbol in symbols_of(nodes)),
+        )
+    )
+
+
+def _locked(
+    selection: Locked, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    return FrozenOrderedSet(
+        Setting(file=lockfile, path=key)
+        for path in _paths(_select(selection.of, tree=tree, graph=graph))
+        for found, key in locked_keys(
+            path, third_party=graph.third_party, settings=graph.settings
+        )
+        if isinstance(lockfile := tree.file(found), File)
     )
 
 
@@ -505,7 +546,10 @@ def _defined_in(
 
 
 def _attached(
-    selection: Defines | DefinedIn | Settings, *, tree: FileTree, graph: Graph
+    selection: Defines | DefinedIn | Settings | Locked,
+    *,
+    tree: FileTree,
+    graph: Graph,
 ) -> FrozenOrderedSet[Node]:
     match selection:
         case Defines(of=of):
@@ -516,6 +560,8 @@ def _attached(
             )
         case Settings():
             return _settings(selection, tree=tree, graph=graph)
+        case Locked():
+            return _locked(selection, tree=tree, graph=graph)
         case _:
             return _defined_in(
                 symbols_of(_select(selection.of, tree=tree, graph=graph)),
@@ -634,7 +680,7 @@ def _select(
             | Closure()
         ):
             return _walked(selection, tree=tree, graph=graph)
-        case Defines() | DefinedIn() | Settings():
+        case Defines() | DefinedIn() | Settings() | Locked():
             return _attached(selection, tree=tree, graph=graph)
         case Union(parts=parts):
             return FrozenOrderedSet(
