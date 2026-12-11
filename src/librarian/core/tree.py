@@ -1,6 +1,6 @@
 from enum import StrEnum, auto
 from fnmatch import fnmatchcase
-from itertools import islice
+from itertools import dropwhile, islice
 from pathlib import PurePosixPath
 from typing import Final, NewType, final, override
 lazy from collections.abc import Sequence
@@ -26,6 +26,7 @@ class Language(StrEnum):
     PYTHON = auto()
     RUST = auto()
     TYPESCRIPT = auto()
+    JAVASCRIPT = auto()
     MARKDOWN = auto()
     TOML = auto()
     OTHER = auto()
@@ -34,6 +35,7 @@ class Language(StrEnum):
 class Role(StrEnum):
     SOURCE = auto()
     TEST = auto()
+    DATA = auto()
     DOC = auto()
     CONFIG = auto()
 
@@ -51,6 +53,10 @@ LANGUAGES: Final = FrozenOrderedDict[str, Language]((
     (".tsx", Language.TYPESCRIPT),
     (".mts", Language.TYPESCRIPT),
     (".cts", Language.TYPESCRIPT),
+    (".js", Language.JAVASCRIPT),
+    (".jsx", Language.JAVASCRIPT),
+    (".mjs", Language.JAVASCRIPT),
+    (".cjs", Language.JAVASCRIPT),
     (".md", Language.MARKDOWN),
     (".toml", Language.TOML),
 ))
@@ -58,21 +64,30 @@ CODE: Final = FrozenOrderedSet((
     Language.PYTHON,
     Language.RUST,
     Language.TYPESCRIPT,
+    Language.JAVASCRIPT,
 ))
 TEST_NAMES: Final = FrozenList((
     "test_*.py",
     "*_test.py",
     "conftest.py",
     "*_test.rs",
+    "tests.rs",
+    "*_tests.rs",
     "*.test.ts",
     "*.test.tsx",
     "*.spec.ts",
     "*.spec.tsx",
+    "*.test.js",
+    "*.spec.js",
 ))
 TEST_DIRECTORIES: Final = FrozenOrderedSet((
     Segment("tests"),
     Segment("test"),
     Segment("__tests__"),
+))
+DATA_DIRECTORIES: Final = FrozenOrderedSet((
+    Segment("data"),
+    Segment("fixtures"),
 ))
 DOC_DIRECTORIES: Final = FrozenOrderedSet((Segment("docs"), Segment("doc")))
 SOURCE_DIRECTORIES: Final = FrozenOrderedSet((Segment("src"),))
@@ -222,8 +237,15 @@ def _test_name(name: Segment) -> bool:
     return any(fnmatchcase(name, pattern) for pattern in TEST_NAMES)
 
 
+def _test_data(directories: Sequence[Segment]) -> bool:
+    below = dropwhile(lambda name: name not in TEST_DIRECTORIES, directories)
+    return not DATA_DIRECTORIES.isdisjoint(islice(below, 1, None))
+
+
 def role_of(path: RepoPath, *, language: Language) -> Role:
     match path.parts:
+        case [*directories, _] if _test_data(directories):
+            return Role.DATA
         case [*directories, name] if _test_name(
             name
         ) or not TEST_DIRECTORIES.isdisjoint(directories):

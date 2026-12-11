@@ -11,7 +11,7 @@ from librarian.core.digests import Digest
 from librarian.core.holds import written
 from librarian.core.recordings import reads_for_test
 from librarian.core.selection import select, symbols_of
-from librarian.core.tree import File, Language
+from librarian.core.tree import File, Language, Role
 lazy from librarian.core.claims import Held
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.symbols import SymbolId
@@ -43,7 +43,9 @@ def granted_writes(
 
 def _pytest_file(file: File) -> bool:
     match file.path.parts:
-        case [*_, name] if file.language is Language.PYTHON:
+        case [*_, name] if (
+            file.language is Language.PYTHON and file.role is Role.TEST
+        ):
             return any(fnmatchcase(name, pattern) for pattern in PYTEST_NAMES)
         case _:
             return False
