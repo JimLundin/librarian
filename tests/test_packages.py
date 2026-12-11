@@ -164,6 +164,14 @@ def test_two_members_with_one_name_are_a_duplicate() -> None:
     )
 
 
+def test_a_member_star_reaches_one_folder_deep() -> None:
+    sources = FrozenOrderedDict({
+        **SOURCES,
+        "crates/app/vendored/Cargo.toml": '[package]\nname = "core"\n',
+    })
+    assert isinstance(_packages(sources), PackageGraph)
+
+
 def test_closure_of_dependencies_gives_every_package_it_reaches() -> None:
     assert _selected(
         Closure(step=Dependencies(of=_of("crates/app/Cargo.toml")))

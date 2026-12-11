@@ -302,12 +302,19 @@ select = ["E"]
 "__init__.py" = ["F401"]
 """
 TESTS_EDITED: Final = IGNORES.replace('["S101"]', '["S101", "D"]')
+WIDE: Final = """\
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101"]
+"!src/**" = ["D"]
+"""
+WIDE_EDITED: Final = WIDE.replace('["S101"]', '["S101", "D"]')
 NESTED: Final = "packages/demo/pyproject.toml"
 FILES: Final = FrozenList((
     "src/a.py",
     "src/x/gen_b.py",
     "src/x/__init__.py",
     "tests/test_a.py",
+    "tests/a/b.py",
     "packages/demo/tests/test_b.py",
 ))
 IGNORED_TREE: Final = file_tree(
@@ -397,3 +404,19 @@ def test_editing_a_path_entry_changes_only_keys_of_files_it_matches() -> None:
     assert _ignores_key("src/a.py", session=before) == _ignores_key(
         "src/a.py", session=after
     )
+
+
+def test_editing_a_star_entry_changes_keys_of_files_in_nested_folders() -> None:
+    before, after = _ignores_session(WIDE), _ignores_session(WIDE_EDITED)
+    assert _ignores_key("tests/a/b.py", session=before) != _ignores_key(
+        "tests/a/b.py", session=after
+    )
+    assert _ignores_key("src/a.py", session=before) == _ignores_key(
+        "src/a.py", session=after
+    )
+
+
+@pytest.mark.parametrize("file", FILES)
+def test_a_negated_entry_applies_to_every_file(file: str) -> None:
+    found = _entries(_by_path(file), session=_ignores_session(WIDE))
+    assert 'tool.ruff.lint.per-file-ignores."!src/**"' in found

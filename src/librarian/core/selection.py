@@ -12,7 +12,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.globs import globbed
+from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
 from librarian.core.lockfiles import NO_THIRD_PARTY, locked_keys
 from librarian.core.packages import (
@@ -25,7 +25,6 @@ from librarian.core.packages import (
 from librarian.core.settings import NO_SETTINGS, Named, Setting
 from librarian.core.tree import (
     ROOT,
-    SEPARATOR,
     Directory,
     File,
     FileTree,
@@ -393,21 +392,19 @@ def _settings(
     )
 
 
-def _globs(glob: str) -> FrozenList[str]:
-    if SEPARATOR in glob:
-        return FrozenList((glob,))
-    return FrozenList((glob, f"**{SEPARATOR}{glob}"))
-
-
 def _applies(
     setting: Setting, *, under: KeyPath, files: Sequence[File]
 ) -> bool:
     match setting.path.parts[len(under.parts) :]:
         case [Named(name=glob), *_]:
             base = str(RepoPath(parts=FrozenList(setting.file.path.parts[:-1])))
-            globs = _globs(glob)
             return any(
-                globbed(file.path.parts, base=base, globs=globs)
+                globbed(
+                    file.path.parts,
+                    base=base,
+                    globs=(glob,),
+                    reading=Reading.WIDE,
+                )
                 for file in files
             )
         case _:

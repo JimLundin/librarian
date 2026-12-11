@@ -5,7 +5,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.globs import globbed
+from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
 from librarian.core.tree import (
     ROOT,
@@ -118,8 +118,12 @@ def _declares(root: Manifest, *, member: Manifest) -> bool:
             member.path.name == root.path.name
         ):
             return member == root or (
-                globbed(parts, base=base, globs=members)
-                and not globbed(parts, base=base, globs=exclude)
+                globbed(
+                    parts, base=base, globs=members, reading=Reading.SEGMENTS
+                )
+                and not globbed(
+                    parts, base=base, globs=exclude, reading=Reading.SEGMENTS
+                )
             )
         case _:
             return False
