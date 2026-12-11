@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Mapping
 
@@ -17,12 +16,14 @@ from librarian.core.imports import (
     Ecosystem,
     ThirdParty,
     imported_paths,
-    third_party,
+    resolved,
 )
 from librarian.core.keys import CheckName, KeySession, Scope
 from librarian.core.lockfiles import (
+    NO_ENVIRONMENT,
+    Configs,
     Distribution,
-    ThirdPartyGraph,
+    Environment,
     module_distributions,
     third_party_paths,
 )
@@ -36,8 +37,8 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import Setting, config_settings
 from librarian.core.tree import ROOT, file_tree
-from librarian.shell.manifests import read_config, read_manifest
-from tests.support import regular, repo_path, tracked_file
+from librarian.shell.manifests import read_config
+from tests.support import manifest_of, regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
 
 UV_LOCK: Final = """\
@@ -90,7 +91,7 @@ LOCKFILES: Final = FrozenOrderedDict({
     "web/package-lock.json": NPM_LOCK,
 })
 TREE: Final = file_tree(FrozenList(map(repo_path, (*SOURCES, *LOCKFILES))))
-INSTALLED: Final = FrozenList((
+DISTRIBUTIONS: Final = FrozenList((
     Distribution(
         name="Pydantic", top_level=FrozenList(("pydantic",)), files=FrozenList()
     ),
@@ -119,6 +120,10 @@ INSTALLED: Final = FrozenList((
         files=FrozenList(("six.py", "_speedups.cpython-315.so")),
     ),
 ))
+INSTALLED: Final = Environment(
+    listing=FrozenList(("site-packages",)),
+    modules=module_distributions(DISTRIBUTIONS),
+)
 RUN: Final = CheckRun(
     check=CheckName("lint"),
     scope=Scope(path=ROOT, part=None),
@@ -128,7 +133,7 @@ RUN: Final = CheckRun(
 
 def _packages() -> PackageGraph:
     found = (
-        read_manifest(repo_path(path), text=text)
+        manifest_of(path, text=text)
         for path, text in SOURCES.items()
         if path.endswith("package.json")
     )
@@ -143,7 +148,7 @@ def _packages() -> PackageGraph:
 
 
 def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
-    return third_party(
+    return resolved(
         FrozenList(
             found
             for path, text in SOURCES.items()
@@ -151,32 +156,31 @@ def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
         ),
         files=FrozenList(SOURCES),
         packages=_packages(),
-    )
+    ).third_party
 
 
-def _session(locks: Mapping[str, str]) -> KeySession:
-    graph = Graph.of(
-        import_graph((), tree=TREE),
-        symbols=(),
-        edges=(),
-        settings=FrozenOrderedDict(
-            (
-                repo_path(path),
-                config_settings(
-                    read_config(repo_path(path), text=text),
-                    content=Digest(path),
-                ),
-            )
-            for path, text in locks.items()
-        ),
-    )
+def _session(
+    locks: Mapping[str, str], *, environment: Environment = INSTALLED
+) -> KeySession:
     return KeySession(
         tree=TREE,
-        graph=replace(
-            graph,
-            third_party=ThirdPartyGraph(
+        graph=Graph.of(
+            import_graph((), tree=TREE),
+            symbols=(),
+            edges=(),
+            configs=Configs.of(
+                FrozenOrderedDict(
+                    (
+                        repo_path(path),
+                        config_settings(
+                            read_config(repo_path(path), text=text),
+                            content=Digest(path),
+                        ),
+                    )
+                    for path, text in locks.items()
+                ),
                 imports=third_party_paths(_third_party()),
-                modules=module_distributions(INSTALLED),
+                environment=environment,
             ),
         ),
         digests=FrozenOrderedDict(
@@ -189,8 +193,10 @@ def _locked(path: str) -> Locked:
     return Locked(of=Exactly(file=tracked_file(TREE, path)))
 
 
-def _selected(path: str) -> FrozenOrderedSet[str]:
-    session = _session(LOCKFILES)
+def _selected(
+    path: str, *, environment: Environment = INSTALLED
+) -> FrozenOrderedSet[str]:
+    session = _session(LOCKFILES, environment=environment)
     found = select(_locked(path), tree=session.tree, graph=session.graph)
     return FrozenOrderedSet(
         f"{setting.file.path}:{setting.path}"
@@ -199,14 +205,16 @@ def _selected(path: str) -> FrozenOrderedSet[str]:
     )
 
 
-def _key(path: str, *, locks: Mapping[str, str]) -> Key:
+def _key(
+    path: str, *, locks: Mapping[str, str], environment: Environment = INSTALLED
+) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=_locked(path), aspect=Aspect.BODY),)),
         intent=Intent("check"),
     )
-    return fingerprint(claim, session=_session(locks))
+    return fingerprint(claim, session=_session(locks, environment=environment))
 
 
 def _party(ecosystem: Ecosystem, *names: str) -> FrozenOrderedSet[ThirdParty]:
@@ -226,7 +234,7 @@ def test_only_imports_resolving_to_no_tracked_file_are_third_party() -> None:
 
 
 def test_modules_map_to_distributions_from_top_level_or_record() -> None:
-    assert module_distributions(INSTALLED) == FrozenOrderedDict({
+    assert module_distributions(DISTRIBUTIONS) == FrozenOrderedDict({
         "pydantic": FrozenOrderedSet(("pydantic",)),
         "ruff": FrozenOrderedSet(("ruff",)),
         "zope": FrozenOrderedSet(("zope-interface",)),
@@ -263,3 +271,16 @@ def test_bumping_a_package_changes_only_keys_of_files_importing_it() -> None:
     lint, models = "pkg/src/pkg/lint.py", "pkg/src/pkg/models.py"
     assert _key(lint, locks=LOCKFILES) != _key(lint, locks=bumped)
     assert _key(models, locks=LOCKFILES) == _key(models, locks=bumped)
+
+
+def test_without_an_environment_python_imports_read_every_lock_entry() -> None:
+    bumped = FrozenOrderedDict({**LOCKFILES, "pkg/uv.lock": BUMPED})
+    plain = "pkg/src/pkg/plain.py"
+    assert _selected(plain, environment=NO_ENVIRONMENT) == FrozenOrderedSet(
+        f"pkg/uv.lock:package[{name}].{field}"
+        for name in ("pydantic", "ruff", "zope-interface")
+        for field in ("name", "version")
+    )
+    assert _key(plain, locks=LOCKFILES, environment=NO_ENVIRONMENT) != _key(
+        plain, locks=bumped, environment=NO_ENVIRONMENT
+    )

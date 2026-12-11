@@ -13,8 +13,11 @@ from librarian.core.edges import (
     kind_for_target,
     of_kinds,
 )
-from librarian.core.selection import FileImport
+from librarian.core.imports import resolved
+from librarian.core.selection import FileImport, ImportRows
 from librarian.core.symbols import Function, SymbolId
+lazy from librarian.core.imports import ImportedPath
+lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 
@@ -198,6 +201,20 @@ def nearest_first(
 
 def _file_import(use: SymbolImport) -> FileImport:
     return FileImport(path=str(use.path), target=str(use.target.path))
+
+
+def import_rows(
+    imports: Sequence[ImportedPath],
+    *,
+    names: Sequence[SymbolImport],
+    files: Sequence[str],
+    packages: PackageGraph,
+) -> ImportRows:
+    found = resolved(imports, files=files, packages=packages)
+    return ImportRows(
+        files=file_imports(names, reach=found.reach),
+        third_party=found.third_party,
+    )
 
 
 def file_imports(

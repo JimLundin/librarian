@@ -1,18 +1,21 @@
 from dataclasses import replace
 from itertools import chain
 from typing import final
-lazy from collections.abc import Container
+lazy from collections.abc import Container, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
-from librarian.core.lockfiles import third_party_paths
+from librarian.core.keys import KeySession
+from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.selection import ImportGraph, import_edges
+from librarian.core.settings import ConfigFiles, config_paths
 from librarian.core.tree import File, InvalidPath, parse_paths
+lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge
-lazy from librarian.core.keys import KeySession
+lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree, RepoPath
@@ -112,7 +115,63 @@ def _stale_edges(
     )
 
 
-def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
+def stale_configs(
+    session: KeySession, *, digests: Mapping[RepoPath, FileDigest]
+) -> FrozenList[RepoPath]:
+    return FrozenList(
+        path
+        for path in config_paths(session.tree)
+        if (digest := digests.get(path)) is not None
+        and session.digests.get(path) != digest
+    )
+
+
+def _carried[T](
+    paths: Sequence[RepoPath],
+    *,
+    fresh: Mapping[RepoPath, T],
+    decoded: Container[RepoPath],
+    kept: Mapping[RepoPath, T],
+) -> FrozenOrderedDict[RepoPath, T]:
+    return FrozenOrderedDict(
+        (path, found)
+        for path in paths
+        if (found := (fresh if path in decoded else kept).get(path)) is not None
+    )
+
+
+def carried(session: KeySession, *, fresh: ConfigFiles) -> ConfigFiles:
+    paths = config_paths(session.tree)
+    decoded = FrozenOrderedSet(fresh.settings)
+    return ConfigFiles(
+        settings=_carried(
+            paths,
+            fresh=fresh.settings,
+            decoded=decoded,
+            kept=session.graph.configs.settings,
+        ),
+        manifests=_carried(
+            paths,
+            fresh=fresh.manifests,
+            decoded=decoded,
+            kept=session.manifests,
+        ),
+    )
+
+
+def current(environment: Environment, *, listing: Sequence[str]) -> bool:
+    return environment.listing == listing
+
+
+def resynced(
+    session: KeySession,
+    *,
+    rows: ChangedRows,
+    digests: Mapping[RepoPath, FileDigest],
+    configs: ConfigFiles,
+    environment: Environment,
+) -> KeySession:
+    graph, tree = session.graph, session.tree
     stale = _stale_edges(graph, paths=rows.paths)
     edges = FrozenList(chain(rows.touching, rows.fixtures))
     defines = regrouped(
@@ -124,32 +183,37 @@ def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
         ),
         added=FrozenList((symbol.id.path, symbol) for symbol in rows.symbols),
     )
-    return replace(
-        graph,
-        files=_files(rows, graph=graph, tree=tree),
-        third_party=replace(
-            graph.third_party,
-            imports=FrozenOrderedDict(
-                chain(
-                    (
-                        (path, parties)
-                        for path, parties in graph.third_party.imports.items()
-                        if path not in rows.paths
-                    ),
-                    third_party_paths(rows.imports.third_party).items(),
-                )
+    imports = FrozenOrderedDict(
+        chain(
+            (
+                (path, parties)
+                for path, parties in graph.configs.imports.items()
+                if path not in rows.paths
+            ),
+            third_party_paths(rows.imports.third_party).items(),
+        )
+    )
+    return KeySession(
+        tree=tree,
+        graph=replace(
+            graph,
+            files=_files(rows, graph=graph, tree=tree),
+            configs=Configs.of(
+                configs.settings, imports=imports, environment=environment
+            ),
+            symbols=FrozenOrderedSet(chain.from_iterable(defines.values())),
+            defines=defines,
+            uses=regrouped(
+                graph.uses,
+                removed=FrozenList((edge.src, edge) for edge in stale),
+                added=FrozenList((edge.src, edge) for edge in edges),
+            ),
+            users=regrouped(
+                graph.users,
+                removed=FrozenList((edge.dst, edge) for edge in stale),
+                added=FrozenList((edge.dst, edge) for edge in edges),
             ),
         ),
-        symbols=FrozenOrderedSet(chain.from_iterable(defines.values())),
-        defines=defines,
-        uses=regrouped(
-            graph.uses,
-            removed=FrozenList((edge.src, edge) for edge in stale),
-            added=FrozenList((edge.src, edge) for edge in edges),
-        ),
-        users=regrouped(
-            graph.users,
-            removed=FrozenList((edge.dst, edge) for edge in stale),
-            added=FrozenList((edge.dst, edge) for edge in edges),
-        ),
+        digests=FrozenOrderedDict(digests),
+        manifests=configs.manifests,
     )

@@ -4,9 +4,11 @@ from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
 
 from librarian.core import symbols
+from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
 from librarian.core.tree import Untracked
 lazy from librarian.core.digests import Digest, FileDigest
+lazy from librarian.core.packages import Manifest
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File, FileTree, RepoPath
@@ -37,6 +39,7 @@ class KeySession:
     tree: FileTree
     graph: Graph
     digests: FrozenOrderedDict[RepoPath, FileDigest]
+    manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
 
     def content(self, path: RepoPath) -> Digest | None:
         found = self.digests.get(path)

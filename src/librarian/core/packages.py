@@ -1,9 +1,10 @@
 from itertools import accumulate
 from typing import Final, NewType, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedCollection
 
 from librarian.core.globs import Reading, globbed
 from librarian.core.grouping import group
@@ -14,16 +15,12 @@ from librarian.core.tree import (
     File,
     FileTree,
     RepoPath,
-    Segment,
     normalized,
     parse_path,
 )
 
 PackageName = NewType("PackageName", str)
 
-MANIFESTS: Final = FrozenOrderedSet(
-    map(Segment, ("Cargo.toml", "pyproject.toml", "package.json"))
-)
 NO_NAMES: Final = FrozenOrderedSet[PackageName]()
 
 type Entries = FrozenOrderedDict[str, FrozenList[str]]
@@ -91,19 +88,14 @@ class Manifest:
     entries: Entries
 
 
+NO_MANIFESTS: Final = FrozenOrderedDict[RepoPath, Manifest]()
+
+
 @final
 @record
 class DuplicatePackage:
     name: PackageName
     manifests: FrozenList[RepoPath]
-
-
-def manifest_paths(tree: FileTree) -> FrozenList[RepoPath]:
-    return FrozenList(
-        node.path
-        for node in tree.nodes.values()
-        if isinstance(node, File) and node.path.name in MANIFESTS
-    )
 
 
 def _directory_of(path: RepoPath) -> RepoPath:
@@ -194,7 +186,7 @@ def _depends(
 
 
 def package_graph(
-    manifests: Sequence[Manifest], *, tree: FileTree
+    manifests: OrderedCollection[Manifest], *, tree: FileTree
 ) -> PackageGraph | DuplicatePackage:
     members = FrozenOrderedDict(
         (package, (manifest, root))

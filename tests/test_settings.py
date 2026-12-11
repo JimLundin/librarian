@@ -1,6 +1,6 @@
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Sequence
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -15,6 +15,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import (
@@ -37,8 +38,9 @@ from librarian.core.settings import (
     config_settings,
     key_path,
 )
-from librarian.core.tree import ROOT, file_tree
+from librarian.core.tree import ROOT, RepoPath, file_tree
 from librarian.shell.application import Librarian
+from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import (
     EMPTY_INDEX,
@@ -49,6 +51,7 @@ from tests.fakes import (
 )
 from tests.support import regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
+lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.settings import SettingDigests
 
 PYPROJECT: Final = "pyproject.toml"
@@ -111,6 +114,10 @@ def _settings(text: str, path: str = PYPROJECT) -> SettingDigests:
     )
 
 
+def _configs(settings: Iterable[tuple[RepoPath, SettingDigests]]) -> Configs:
+    return Configs.of(FrozenOrderedDict(settings))
+
+
 def _session(text: str) -> KeySession:
     return KeySession(
         tree=TREE,
@@ -118,9 +125,7 @@ def _session(text: str) -> KeySession:
             import_graph((), tree=TREE),
             symbols=(),
             edges=(),
-            settings=FrozenOrderedDict((
-                (repo_path(PYPROJECT), _settings(text)),
-            )),
+            configs=_configs(((repo_path(PYPROJECT), _settings(text)),)),
         ),
         digests=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
     )
@@ -288,8 +293,100 @@ def test_refreshed_keys_read_the_edited_config() -> None:
             session=before, changed=FrozenOrderedSet((repo_path(PYPROJECT),))
         ),
     )
-    assert after.graph.settings == _session(LINTER_EDITED).graph.settings
-    assert before.graph.settings == _session(CONFIG).graph.settings
+    assert after.graph.configs == _session(LINTER_EDITED).graph.configs
+    assert before.graph.configs == _session(CONFIG).graph.configs
+
+
+def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            (PYPROJECT, CONFIG),
+            ("a.py", ""),
+            ("b.json", "{}"),
+        )),
+    )
+    librarian = _librarian(worktree)
+    before = _opened(librarian)
+    opened = worktree.read_paths
+    worktree.write("a.py", b"x = 1\n")
+    worktree.stage()
+    after = _opened(
+        librarian,
+        since=Since(
+            session=before, changed=FrozenOrderedSet((repo_path("a.py"),))
+        ),
+    )
+    assert sorted(opened) == ["b.json", PYPROJECT]
+    assert worktree.read_paths == opened
+    assert FrozenList(after.manifests) == FrozenList((repo_path(PYPROJECT),))
+    assert after.manifests == before.manifests
+    assert after.graph.packages == before.graph.packages
+
+
+WORKSPACE: Final = FrozenOrderedDict({
+    "web/package.json": '{"name": "app", "workspaces": []}',
+    "web/ui/package.json": '{"name": "@w/ui"}',
+    "web/ui/src/index.ts": "export const w = 1;\n",
+    "web/main.ts": 'import { w } from "@w/ui";\n',
+})
+
+
+def _keys(worktree: FakeWorktree) -> Keys:
+    found = Keys.opened(_librarian(worktree))
+    assert isinstance(found, Keys)
+    return found
+
+
+def _refreshed(keys: Keys) -> Keys:
+    found = keys.refreshed()
+    assert isinstance(found, Keys)
+    return found
+
+
+def test_a_workspace_edit_refreshes_to_the_keys_a_fresh_open_gives() -> None:
+    worktree = FakeWorktree(Path("/repo"), WORKSPACE)
+    keys = _keys(worktree)
+    worktree.write("web/package.json", b'{"name": "app", "workspaces": ["ui"]}')
+    worktree.stage()
+    refreshed = _refreshed(keys)
+    assert refreshed.session == _keys(worktree).session
+    assert refreshed.session.graph.packages != keys.session.graph.packages
+
+
+def _installed(root: Path, name: str, *, top_level: str) -> Path:
+    found = root / f".venv/lib/python3.15/site-packages/{name}-1.0.dist-info"
+    found.mkdir(parents=True)
+    _ = (found / "METADATA").write_text(f"Name: {name}\n")
+    _ = (found / "top_level.txt").write_text(top_level)
+    return found
+
+
+def _modules(keys: Keys) -> Modules:
+    return keys.session.graph.configs.environment.modules
+
+
+def test_the_environment_is_reread_only_when_its_listing_changes(
+    tmp_path: Path,
+) -> None:
+    ruff = _installed(tmp_path, "ruff", top_level="ruff\n")
+    worktree = FakeWorktree(
+        tmp_path, FrozenOrderedDict({"a.py": "import ruff\n"})
+    )
+    keys = _keys(worktree)
+    _ = (ruff / "top_level.txt").write_text("other\n")
+    worktree.write("a.py", b"import ruff\nimport os\n")
+    worktree.stage()
+    edited = _refreshed(keys)
+    _ = _installed(tmp_path, "six", top_level="six\n")
+    grown = _refreshed(edited)
+    assert _modules(edited) == FrozenOrderedDict({
+        "ruff": FrozenOrderedSet(("ruff",))
+    })
+    assert _modules(grown) == FrozenOrderedDict({
+        "other": FrozenOrderedSet(("ruff",)),
+        "six": FrozenOrderedSet(("six",)),
+    })
 
 
 IGNORES: Final = """\
@@ -329,7 +426,7 @@ def _ignores_session(text: str) -> KeySession:
             import_graph((), tree=IGNORED_TREE),
             symbols=(),
             edges=(),
-            settings=FrozenOrderedDict(
+            configs=_configs(
                 (repo_path(path), _settings(text, path))
                 for path in (PYPROJECT, NESTED)
             ),

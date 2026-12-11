@@ -15,8 +15,9 @@ from std.schema import JsonValue, TomlValue
 
 from librarian.core.digests import Digest
 from librarian.core.grouping import group
+from librarian.core.imports import Ecosystem
 from librarian.core.tree import File, RepoPath
-lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 ConfigKey = NewType("ConfigKey", str)
@@ -38,11 +39,13 @@ class ConfigFormat(StrEnum):
 FORMATS: Final = FrozenOrderedDict[str, ConfigFormat]((
     (".toml", ConfigFormat.TOML),
     (".json", ConfigFormat.JSON),
+    (".lock", ConfigFormat.TOML),
 ))
-LOCKFILES: Final = FrozenOrderedDict[str, ConfigFormat]((
-    ("uv.lock", ConfigFormat.TOML),
-    ("Cargo.lock", ConfigFormat.TOML),
-    ("poetry.lock", ConfigFormat.TOML),
+LOCKFILES: Final = FrozenOrderedDict[str, Ecosystem]((
+    ("uv.lock", Ecosystem.PYTHON),
+    ("poetry.lock", Ecosystem.PYTHON),
+    ("Cargo.lock", Ecosystem.CARGO),
+    ("package-lock.json", Ecosystem.NPM),
 ))
 
 type ConfigValue = TomlValue | JsonValue
@@ -117,6 +120,13 @@ type SettingDigests = FrozenOrderedDict[KeyPath, Digest]
 NO_SETTINGS: Final = FrozenOrderedDict[RepoPath, SettingDigests]()
 
 
+@final
+@record
+class ConfigFiles:
+    settings: FrozenOrderedDict[RepoPath, SettingDigests]
+    manifests: FrozenOrderedDict[RepoPath, Manifest]
+
+
 def _part(found: Match[str]) -> KeyPart:
     match found.lastgroup:
         case "item":
@@ -137,7 +147,11 @@ def key_path(text: str) -> KeyPath | InvalidKeyPath:
 
 def config_format(path: RepoPath) -> ConfigFormat | None:
     found = PurePosixPath(*path.parts)
-    return LOCKFILES.get(found.name) or FORMATS.get(found.suffix)
+    match found.suffix:
+        case ".lock" if found.name not in LOCKFILES:
+            return None
+        case suffix:
+            return FORMATS.get(suffix)
 
 
 def config_paths(tree: FileTree) -> FrozenList[RepoPath]:
@@ -242,17 +256,3 @@ def config_settings(
             return FrozenOrderedDict(((ROOT_KEY, content),))
         case _:
             return FrozenOrderedDict(_below(ROOT_KEY, value=value))
-
-
-def unchanged(
-    settings: Mapping[RepoPath, SettingDigests],
-    *,
-    before: Mapping[RepoPath, FileDigest],
-    after: Mapping[RepoPath, FileDigest],
-) -> FrozenOrderedDict[RepoPath, SettingDigests]:
-    return FrozenOrderedDict(
-        (path, found)
-        for path, found in settings.items()
-        if (digest := after.get(path)) is not None
-        and before.get(path) == digest
-    )

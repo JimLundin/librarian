@@ -1,7 +1,8 @@
 import re
+from itertools import chain
 from pathlib import PurePosixPath
 from typing import Final, TypeIs, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -9,23 +10,24 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem, ThirdParty
 from librarian.core.packages import PackageName
-from librarian.core.settings import ConfigKey, Item, KeyPath, Named
-from librarian.core.tree import RepoPath, Segment, parse_path
-lazy from librarian.core.settings import SettingDigests
+from librarian.core.settings import (
+    LOCKFILES,
+    NO_SETTINGS,
+    ConfigKey,
+    Item,
+    KeyPath,
+    Named,
+)
+from librarian.core.tree import RepoPath, parse_path
+lazy from librarian.core.digests import Digest
+lazy from librarian.core.settings import Setting, SettingDigests
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
 MODULE_SUFFIXES: Final = FrozenOrderedSet((".py", ".so"))
 BYTECODE: Final = "__pycache__"
 PACKAGE: Final = Named(name=ConfigKey("package"))
 NPM_PACKAGES: Final = Named(name=ConfigKey("packages"))
-LOCKFILES: Final = FrozenOrderedDict[Ecosystem, FrozenOrderedSet[Segment]]((
-    (
-        Ecosystem.PYTHON,
-        FrozenOrderedSet(map(Segment, ("uv.lock", "poetry.lock"))),
-    ),
-    (Ecosystem.CARGO, FrozenOrderedSet((Segment("Cargo.lock"),))),
-    (Ecosystem.NPM, FrozenOrderedSet((Segment("package-lock.json"),))),
-))
+ENTRY_DEPTH: Final = 2
 
 type Modules = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]
 
@@ -43,12 +45,62 @@ class Distribution:
 
 @final
 @record
-class ThirdPartyGraph:
-    imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[ThirdParty]]
+class Environment:
+    listing: FrozenList[str]
     modules: Modules
 
 
-NO_THIRD_PARTY: Final = ThirdPartyGraph(imports=NO_IMPORTS, modules=NO_MODULES)
+NO_ENVIRONMENT: Final = Environment(listing=FrozenList(), modules=NO_MODULES)
+
+
+type LockedKey = tuple[RepoPath, KeyPath]
+
+
+@final
+@record
+class Configs:
+    settings: FrozenOrderedDict[RepoPath, SettingDigests]
+    imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[ThirdParty]]
+    environment: Environment
+    locked: FrozenOrderedDict[RepoPath, FrozenOrderedSet[LockedKey]]
+
+    @classmethod
+    def of(
+        cls,
+        settings: Mapping[RepoPath, SettingDigests],
+        *,
+        imports: Mapping[RepoPath, FrozenOrderedSet[ThirdParty]] = NO_IMPORTS,
+        environment: Environment = NO_ENVIRONMENT,
+    ) -> Configs:
+        locks = FrozenList(
+            _lock(path, ecosystem=ecosystem, keys=keys)
+            for path, keys in settings.items()
+            if (ecosystem := LOCKFILES.get(path.name or "")) is not None
+        )
+        return cls(
+            settings=FrozenOrderedDict(settings),
+            imports=FrozenOrderedDict(imports),
+            environment=environment,
+            locked=FrozenOrderedDict(
+                (
+                    path,
+                    _locked(
+                        path,
+                        parties=parties,
+                        locks=locks,
+                        environment=environment,
+                    ),
+                )
+                for path, parties in imports.items()
+            ),
+        )
+
+    def digest_of(self, setting: Setting) -> Digest | None:
+        found = self.settings.get(setting.file.path)
+        return found.get(setting.path) if found is not None else None
+
+
+NO_CONFIGS: Final = Configs.of(NO_SETTINGS)
 
 
 def third_party_paths(
@@ -104,13 +156,15 @@ def _entry(parent: Named, *, name: str) -> KeyPath:
 
 
 def _locked_under(
-    party: ThirdParty, *, modules: Modules
+    party: ThirdParty, *, environment: Environment
 ) -> FrozenList[KeyPath]:
     match party.ecosystem:
+        case Ecosystem.PYTHON if not environment.listing:
+            return FrozenList((KeyPath(parts=FrozenList((PACKAGE,))),))
         case Ecosystem.PYTHON:
             return FrozenList(
                 _entry(PACKAGE, name=name)
-                for name in modules.get(party.name, ())
+                for name in environment.modules.get(party.name, ())
             )
         case Ecosystem.CARGO:
             return FrozenList(
@@ -131,41 +185,75 @@ def _locked_under(
             ))
 
 
-def _locks(lockfile: RepoPath, *, party: ThirdParty, path: RepoPath) -> bool:
-    directory = lockfile.parts[:-1]
-    return (
-        lockfile.name in LOCKFILES.get(party.ecosystem, ())
-        and path.parts[: len(directory)] == directory
-    )
+@final
+@record
+class _Lock:
+    path: RepoPath
+    ecosystem: Ecosystem
+    keys: SettingDigests
+    below: FrozenOrderedDict[KeyPath, FrozenOrderedSet[KeyPath]]
 
-
-def _keys_of(
-    party: ThirdParty,
-    *,
-    path: RepoPath,
-    settings: Mapping[RepoPath, SettingDigests],
-    modules: Modules,
-) -> FrozenList[tuple[RepoPath, KeyPath]]:
-    unders = _locked_under(party, modules=modules)
-    return FrozenList(
-        (found, key)
-        for found, keys in settings.items()
-        if _locks(found, party=party, path=path)
-        for key in keys
-        if any(key.overlaps(under) for under in unders)
-    )
-
-
-def locked_keys(
-    path: RepoPath,
-    *,
-    third_party: ThirdPartyGraph,
-    settings: Mapping[RepoPath, SettingDigests],
-) -> FrozenList[tuple[RepoPath, KeyPath]]:
-    return FrozenList(
-        found
-        for party in third_party.imports.get(path, ())
-        for found in _keys_of(
-            party, path=path, settings=settings, modules=third_party.modules
+    def governs(self, path: RepoPath, *, party: ThirdParty) -> bool:
+        directory = self.path.parts[:-1]
+        return (
+            self.ecosystem is party.ecosystem
+            and path.parts[: len(directory)] == directory
         )
+
+    def entries(
+        self, party: ThirdParty, *, environment: Environment
+    ) -> FrozenList[KeyPath]:
+        return FrozenList(
+            key
+            for under in _locked_under(party, environment=environment)
+            for key in self._overlapping(under)
+        )
+
+    def _overlapping(self, under: KeyPath) -> FrozenList[KeyPath]:
+        above = (
+            KeyPath(parts=FrozenList(under.parts[:depth]))
+            for depth in range(len(under.parts))
+        )
+        return FrozenList(
+            chain(
+                (key for key in above if key in self.keys),
+                self.below.get(under, ()),
+            )
+        )
+
+
+def _lock(
+    path: RepoPath, *, ecosystem: Ecosystem, keys: SettingDigests
+) -> _Lock:
+    return _Lock(
+        path=path,
+        ecosystem=ecosystem,
+        keys=keys,
+        below=group(
+            FrozenList(
+                (KeyPath(parts=FrozenList(key.parts[:depth])), key)
+                for key in keys
+                for depth in range(min(len(key.parts), ENTRY_DEPTH) + 1)
+            )
+        ),
+    )
+
+
+def _locked(
+    path: RepoPath,
+    *,
+    parties: Iterable[ThirdParty],
+    locks: Sequence[_Lock],
+    environment: Environment,
+) -> FrozenOrderedSet[LockedKey]:
+    governing = FrozenList(
+        (lock, party)
+        for party in parties
+        for lock in locks
+        if lock.governs(path, party=party)
+    )
+    return FrozenOrderedSet(
+        (lock.path, key)
+        for lock, party in governing
+        for key in lock.entries(party, environment=environment)
     )

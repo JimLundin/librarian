@@ -377,7 +377,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
         )
         for _, nodes in found
         for setting in settings_of(nodes)
-        if (digest := graph.digest_of(setting)) is not None
+        if (digest := graph.configs.digest_of(setting)) is not None
     )
     document = _Document(
         holder=_holder(claim.holder),

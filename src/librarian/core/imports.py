@@ -481,23 +481,6 @@ def _resolutions(
     )
 
 
-def importable(
-    imports: Sequence[ImportedPath],
-    *,
-    files: Sequence[str],
-    packages: PackageGraph,
-) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
-    return group(
-        FrozenList(
-            (found.path, target)
-            for found, targets in _resolutions(
-                imports, files=files, packages=packages
-            )
-            for target in targets
-        )
-    )
-
-
 def _top_level(target: str) -> str:
     first, _, _ = target.partition("/")
     return first.removesuffix(".py")
@@ -528,22 +511,39 @@ def _third_party(
             return None
 
 
-def third_party(
+@final
+@record
+class Resolved:
+    reach: FrozenOrderedDict[str, FrozenOrderedSet[str]]
+    third_party: FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]
+
+
+def resolved(
     imports: Sequence[ImportedPath],
     *,
     files: Sequence[str],
     packages: PackageGraph,
-) -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
+) -> Resolved:
+    resolutions = _resolutions(imports, files=files, packages=packages)
     candidates = FrozenList(
         ((found.path, party), bool(targets))
-        for found, targets in _resolutions(
-            imports, files=files, packages=packages
-        )
+        for found, targets in resolutions
         if (party := _third_party(found, packages=packages)) is not None
     )
     local = FrozenOrderedSet(key for key, hit in candidates if hit)
-    return group(
-        FrozenList(
-            FrozenOrderedSet(key for key, _ in candidates if key not in local)
-        )
+    return Resolved(
+        reach=group(
+            FrozenList(
+                (found.path, target)
+                for found, targets in resolutions
+                for target in targets
+            )
+        ),
+        third_party=group(
+            FrozenList(
+                FrozenOrderedSet(
+                    key for key, _ in candidates if key not in local
+                )
+            )
+        ),
     )
