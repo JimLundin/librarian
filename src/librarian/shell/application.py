@@ -38,28 +38,19 @@ from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
-from librarian.core.lockfiles import (
-    Configs,
-    ThirdPartyGraph,
-    module_distributions,
-    third_party_paths,
-)
+from librarian.core.lockfiles import NO_ENVIRONMENT, Configs, third_party_paths
 from librarian.core.notices import AgentAt, by_others, since_base
-from librarian.core.packages import (
-    NO_MANIFESTS,
-    NO_PACKAGES,
-    DuplicatePackage,
-    package_graph,
-)
+from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
-from librarian.core.resync import Since, resynced
-from librarian.core.selection import Graph, import_graph, tree_files
-from librarian.core.settings import (
-    NO_SETTINGS,
-    config_paths,
-    config_settings,
-    unchanged,
+from librarian.core.resync import (
+    Since,
+    carried,
+    current,
+    resynced,
+    stale_configs,
 )
+from librarian.core.selection import Graph, import_graph, tree_files
+from librarian.core.settings import ConfigFiles, config_paths, config_settings
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
@@ -70,7 +61,7 @@ from librarian.core.tree import (
     parse_path,
 )
 from librarian.core.writes import WriteRequest, new_content
-from librarian.shell.environment import installed
+from librarian.shell.environment import dist_infos, environment
 from librarian.shell.infrastructure.checkout import Checkout
 from librarian.shell.infrastructure.graph import GraphStore
 from librarian.shell.infrastructure.holds import HoldStore
@@ -87,14 +78,14 @@ lazy from librarian.core.diff import Change
 lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
-lazy from librarian.core.lockfiles import Modules
+lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
-lazy from librarian.core.packages import Manifest, PackageGraph
+lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
-lazy from librarian.core.settings import ConfigValue, SettingDigests
+lazy from librarian.core.settings import ConfigValue
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
 lazy from librarian.core.tree import FileTree
 
@@ -120,14 +111,6 @@ def _config(path: RepoPath, *, data: bytes | None) -> ConfigValue | None:
         if data is not None
         else None
     )
-
-
-@final
-@record
-class Decoded:
-    digests: FrozenOrderedDict[RepoPath, FileDigest]
-    settings: FrozenOrderedDict[RepoPath, SettingDigests]
-    manifests: FrozenOrderedDict[RepoPath, Manifest]
 
 
 def _diff(
@@ -424,8 +407,13 @@ class Librarian:
             case InvalidPath() as invalid:
                 return invalid
             case tree:
+                digests = self.checkout.digests(tree)
                 return self._keyed(
-                    tree, packages=NO_PACKAGES, decoded=self._decoded(tree)
+                    tree,
+                    packages=NO_PACKAGES,
+                    digests=digests,
+                    configs=self._decoded(config_paths(tree), digests=digests),
+                    environment=self._environment(NO_ENVIRONMENT),
                 )
 
     def resolve(
@@ -556,7 +544,13 @@ class Librarian:
         )
 
     def _keyed(
-        self, tree: FileTree, *, packages: PackageGraph, decoded: Decoded
+        self,
+        tree: FileTree,
+        *,
+        packages: PackageGraph,
+        digests: Mapping[RepoPath, FileDigest],
+        configs: ConfigFiles,
+        environment: Environment,
     ) -> KeySession:
         rows = self.graph.file_imports(packages)
         return KeySession(
@@ -566,16 +560,14 @@ class Librarian:
                 symbols=self.graph.stored_symbols(),
                 edges=self.graph.symbol_edges(),
                 packages=packages,
-                configs=Configs(
-                    settings=decoded.settings,
-                    third_party=ThirdPartyGraph(
-                        imports=third_party_paths(rows.third_party),
-                        modules=_modules(self.checkout),
-                    ),
+                configs=Configs.of(
+                    configs.settings,
+                    imports=third_party_paths(rows.third_party),
+                    environment=environment,
                 ),
             ),
-            digests=decoded.digests,
-            manifests=decoded.manifests,
+            digests=FrozenOrderedDict(digests),
+            manifests=configs.manifests,
         )
 
     def keys(
@@ -594,39 +586,27 @@ class Librarian:
     ) -> KeySession | DuplicatePackage:
         tree = session.tree
         digests = self.checkout.digests(tree)
-        decoded = self._decoded(
-            tree,
-            digests=digests,
-            settings=unchanged(
-                session.graph.configs.settings,
-                before=session.digests,
-                after=digests,
-            ),
-            manifests=unchanged(
-                session.manifests, before=session.digests, after=digests
-            ),
-        )
-        match package_graph(decoded.manifests.values(), tree=tree):
+        stale = stale_configs(session, digests=digests)
+        configs = carried(session, fresh=self._decoded(stale, digests=digests))
+        environment = self._environment(session.graph.configs.environment)
+        match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
-            case packages:
-                rows = self.graph.changed_rows(changed, packages=packages)
-                graph = resynced(session.graph, rows=rows, tree=tree)
-                return KeySession(
-                    tree=tree,
-                    graph=replace(
-                        graph,
-                        packages=packages,
-                        configs=Configs(
-                            settings=decoded.settings,
-                            third_party=replace(
-                                graph.configs.third_party,
-                                modules=_modules(self.checkout),
-                            ),
-                        ),
-                    ),
+            case packages if packages != session.graph.packages:
+                return self._keyed(
+                    tree,
+                    packages=packages,
                     digests=digests,
-                    manifests=decoded.manifests,
+                    configs=configs,
+                    environment=environment,
+                )
+            case packages:
+                return resynced(
+                    session,
+                    rows=self.graph.changed_rows(changed, packages=packages),
+                    digests=digests,
+                    configs=configs,
+                    environment=environment,
                 )
 
     def _same_files(self, tree: FileTree) -> bool:
@@ -640,57 +620,52 @@ class Librarian:
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                decoded = self._decoded(tree)
-                match package_graph(decoded.manifests.values(), tree=tree):
+                digests = self.checkout.digests(tree)
+                configs = self._decoded(config_paths(tree), digests=digests)
+                match package_graph(configs.manifests.values(), tree=tree):
                     case DuplicatePackage() as duplicate:
                         return duplicate
                     case packages:
                         return self._keyed(
-                            tree, packages=packages, decoded=decoded
+                            tree,
+                            packages=packages,
+                            digests=digests,
+                            configs=configs,
+                            environment=self._environment(NO_ENVIRONMENT),
                         )
 
     def _decoded(
         self,
-        tree: FileTree,
+        paths: Sequence[RepoPath],
         *,
-        digests: Mapping[RepoPath, FileDigest] | None = None,
-        settings: Mapping[RepoPath, SettingDigests] = NO_SETTINGS,
-        manifests: Mapping[RepoPath, Manifest] = NO_MANIFESTS,
-    ) -> Decoded:
-        found = digests if digests is not None else self.checkout.digests(tree)
-        paths = config_paths(tree)
+        digests: Mapping[RepoPath, FileDigest],
+    ) -> ConfigFiles:
         contents = self.checkout.contents(
-            FrozenList(str(path) for path in paths if path not in settings)
+            FrozenList(str(path) for path in paths)
         )
         values = FrozenOrderedDict(
             (path, _config(path, data=contents.get(str(path))))
             for path in paths
-            if path not in settings
         )
-        return Decoded(
-            digests=FrozenOrderedDict(found),
+        return ConfigFiles(
             settings=FrozenOrderedDict(
-                (
-                    path,
-                    kept
-                    if (kept := settings.get(path)) is not None
-                    else config_settings(
-                        values.get(path), content=digest.content
-                    ),
-                )
-                for path in paths
-                if (digest := found.get(path)) is not None
+                (path, config_settings(value, content=digest.content))
+                for path, value in values.items()
+                if (digest := digests.get(path)) is not None
             ),
             manifests=FrozenOrderedDict(
                 (path, manifest)
-                for path in paths
-                if (
-                    manifest := manifests.get(path)
-                    or read_manifest(path, value=values.get(path))
-                )
-                is not None
+                for path, value in values.items()
+                if (manifest := read_manifest(path, value=value)) is not None
             ),
         )
+
+    def _environment(self, previous: Environment) -> Environment:
+        root = self.checkout.root
+        listing = dist_infos(root)
+        if current(previous, listing=listing):
+            return previous
+        return environment(root, listing=listing)
 
     def _check(self, agent: AgentName, *, change: Proposed) -> Decision:
         if not change.edits:
@@ -828,10 +803,6 @@ class Librarian:
             record=partial(self._record_index, chosen.commands),
         )
         return chosen
-
-
-def _modules(checkout: Worktree) -> Modules:
-    return module_distributions(installed(checkout.root))
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:

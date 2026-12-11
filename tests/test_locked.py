@@ -22,7 +22,7 @@ from librarian.core.keys import CheckName, KeySession, Scope
 from librarian.core.lockfiles import (
     Configs,
     Distribution,
-    ThirdPartyGraph,
+    Environment,
     module_distributions,
     third_party_paths,
 )
@@ -161,8 +161,8 @@ def _session(locks: Mapping[str, str]) -> KeySession:
             import_graph((), tree=TREE),
             symbols=(),
             edges=(),
-            configs=Configs(
-                settings=FrozenOrderedDict(
+            configs=Configs.of(
+                FrozenOrderedDict(
                     (
                         repo_path(path),
                         config_settings(
@@ -172,8 +172,9 @@ def _session(locks: Mapping[str, str]) -> KeySession:
                     )
                     for path, text in locks.items()
                 ),
-                third_party=ThirdPartyGraph(
-                    imports=third_party_paths(_third_party()),
+                imports=third_party_paths(_third_party()),
+                environment=Environment(
+                    listing=FrozenList(("site-packages",)),
                     modules=module_distributions(INSTALLED),
                 ),
             ),

@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
@@ -6,11 +5,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.lockfiles import (
-    NO_CONFIGS,
-    NO_THIRD_PARTY,
-    third_party_paths,
-)
+from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.packages import NO_PACKAGES
 from librarian.core.scip import (
     IndexContents,
@@ -20,6 +15,7 @@ from librarian.core.scip import (
     scip_edges,
 )
 from librarian.core.selection import Graph, files_of, import_graph, select
+from librarian.core.settings import NO_SETTINGS
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
@@ -85,11 +81,8 @@ class RecordedRepo:
             import_graph(rows.files, tree=self.tree),
             symbols=self.graph.stored_symbols(),
             edges=self.graph.symbol_edges(),
-            configs=replace(
-                NO_CONFIGS,
-                third_party=replace(
-                    NO_THIRD_PARTY, imports=third_party_paths(rows.third_party)
-                ),
+            configs=Configs.of(
+                NO_SETTINGS, imports=third_party_paths(rows.third_party)
             ),
         )
 

@@ -17,7 +17,7 @@ from librarian.core.digests import Digest
 from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem
 from librarian.core.tree import File, RepoPath
-lazy from librarian.core.digests import FileDigest
+lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 ConfigKey = NewType("ConfigKey", str)
@@ -118,6 +118,13 @@ class Setting:
 type SettingDigests = FrozenOrderedDict[KeyPath, Digest]
 
 NO_SETTINGS: Final = FrozenOrderedDict[RepoPath, SettingDigests]()
+
+
+@final
+@record
+class ConfigFiles:
+    settings: FrozenOrderedDict[RepoPath, SettingDigests]
+    manifests: FrozenOrderedDict[RepoPath, Manifest]
 
 
 def _part(found: Match[str]) -> KeyPart:
@@ -249,17 +256,3 @@ def config_settings(
             return FrozenOrderedDict(((ROOT_KEY, content),))
         case _:
             return FrozenOrderedDict(_below(ROOT_KEY, value=value))
-
-
-def unchanged[T](
-    decoded: Mapping[RepoPath, T],
-    *,
-    before: Mapping[RepoPath, FileDigest],
-    after: Mapping[RepoPath, FileDigest],
-) -> FrozenOrderedDict[RepoPath, T]:
-    return FrozenOrderedDict(
-        (path, found)
-        for path, found in decoded.items()
-        if (digest := after.get(path)) is not None
-        and before.get(path) == digest
-    )

@@ -431,7 +431,7 @@ def _locked(
     return FrozenOrderedSet(
         Setting(file=lockfile, path=key)
         for path in _paths(_select(selection.of, tree=tree, graph=graph))
-        for found, key in graph.configs.locked(path)
+        for found, key in graph.configs.locked.get(path, ())
         if isinstance(lockfile := tree.file(found), File)
     )
 
