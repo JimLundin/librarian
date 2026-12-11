@@ -45,6 +45,19 @@ class Anchor(StrEnum):
     PACKAGE = auto()
 
 
+class Ecosystem(StrEnum):
+    PYTHON = auto()
+    NPM = auto()
+    CARGO = auto()
+
+
+@final
+@record
+class ThirdParty:
+    ecosystem: Ecosystem
+    name: str
+
+
 @final
 @record
 class ImportedPath:
@@ -424,12 +437,12 @@ def _roots_by_target(
     )
 
 
-def importable(
+def _resolutions(
     imports: Sequence[ImportedPath],
     *,
     files: Sequence[str],
     packages: PackageGraph,
-) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
+) -> FrozenList[tuple[ImportedPath, FrozenList[str]]]:
     known = FrozenOrderedSet(files)
     parents = FrozenList(PurePosixPath(path) for path in known)
     python_packages = FrozenOrderedSet(
@@ -443,28 +456,94 @@ def importable(
             if parent.name == SOURCE_ROOT
         )
     )
-    by_path = group(FrozenList((found.path, found) for found in imports))
-    found_under = _roots_by_target(known)
-    return FrozenOrderedDict(
+    roots = FrozenOrderedDict(
         (
             path,
-            FrozenOrderedSet(
-                chain.from_iterable(
-                    _resolved(
-                        found,
-                        roots=roots,
-                        files=known,
-                        found_under=found_under,
-                        packages=packages,
-                    )
-                    for found in rows
-                )
-            ),
-        )
-        for path, rows in by_path.items()
-        for roots in (
             FrozenList(
                 _source_roots(path, packages=python_packages, sources=sources)
             ),
+        )
+        for path in FrozenOrderedSet(found.path for found in imports)
+    )
+    found_under = _roots_by_target(known)
+    return FrozenList(
+        (
+            found,
+            _resolved(
+                found,
+                roots=roots.get(found.path, ()),
+                files=known,
+                found_under=found_under,
+                packages=packages,
+            ),
+        )
+        for found in imports
+    )
+
+
+def importable(
+    imports: Sequence[ImportedPath],
+    *,
+    files: Sequence[str],
+    packages: PackageGraph,
+) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
+    return group(
+        FrozenList(
+            (found.path, target)
+            for found, targets in _resolutions(
+                imports, files=files, packages=packages
+            )
+            for target in targets
+        )
+    )
+
+
+def _top_level(target: str) -> str:
+    first, _, _ = target.partition("/")
+    return first.removesuffix(".py")
+
+
+def _third_party(
+    found: ImportedPath, *, packages: PackageGraph
+) -> ThirdParty | None:
+    spec = spec_for(found.path)
+    match found.anchor, spec.grammar if spec is not None else None:
+        case Anchor.SOURCES, Grammar.PYTHON:
+            return ThirdParty(
+                ecosystem=Ecosystem.PYTHON, name=_top_level(found.target)
+            )
+        case Anchor.SOURCES, Grammar.RUST:
+            return ThirdParty(
+                ecosystem=Ecosystem.CARGO,
+                name=_top_level(found.target).replace("-", "_"),
+            )
+        case Anchor.PACKAGE, _:
+            name, _ = _named(found.target)
+            return (
+                None
+                if name in packages.packages
+                else ThirdParty(ecosystem=Ecosystem.NPM, name=name)
+            )
+        case _:
+            return None
+
+
+def third_party(
+    imports: Sequence[ImportedPath],
+    *,
+    files: Sequence[str],
+    packages: PackageGraph,
+) -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
+    candidates = FrozenList(
+        ((found.path, party), bool(targets))
+        for found, targets in _resolutions(
+            imports, files=files, packages=packages
+        )
+        if (party := _third_party(found, packages=packages)) is not None
+    )
+    local = FrozenOrderedSet(key for key, hit in candidates if hit)
+    return group(
+        FrozenList(
+            FrozenOrderedSet(key for key, _ in candidates if key not in local)
         )
     )

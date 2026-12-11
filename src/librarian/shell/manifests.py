@@ -1,6 +1,8 @@
 import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
+from importlib import metadata
+from pathlib import Path
 from typing import Final, Never, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict
@@ -8,6 +10,7 @@ from std.decode import decode_json, decode_toml
 from std.result import Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
+from librarian.core.lockfiles import Distribution, distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
     ByName,
@@ -22,7 +25,8 @@ from librarian.core.packages import (
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.tree import RepoPath
 
-SEPARATORS: Final = re.compile(r"[-_.]+")
+VENV: Final = ".venv"
+DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
@@ -187,11 +191,7 @@ def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
 
 def _distribution(text: str | None) -> PackageName | None:
     found = REQUIREMENT.match(text) if text is not None else None
-    return (
-        PackageName(SEPARATORS.sub("-", found.group(1)).lower())
-        if found
-        else None
-    )
+    return distribution_name(found.group(1)) if found else None
 
 
 def _uv_requirement(
@@ -354,3 +354,19 @@ def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
             return _value(decode_json(text, schema=Mapping[str, JsonValue]))
         case None:
             return None
+
+
+def _installed(found: metadata.Distribution) -> Distribution:
+    names = found.read_text("top_level.txt")
+    return Distribution(
+        name=found.name,
+        top_level=FrozenList(names.splitlines()) if names is not None else None,
+        files=FrozenList(str(path) for path in found.files or ()),
+    )
+
+
+def installed(root: Path) -> FrozenList[Distribution]:
+    return FrozenList(
+        _installed(metadata.PathDistribution(found))
+        for found in (root / VENV).glob(DIST_INFO)
+    )

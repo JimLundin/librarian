@@ -22,11 +22,11 @@ from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, start_walk, step
 from librarian.core.holds import HoldId
-from librarian.core.imports import importable, imported_paths
+from librarian.core.imports import importable, imported_paths, third_party
 from librarian.core.indexers import IndexPlan
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Synced
-from librarian.core.selection import FileImport
+from librarian.core.selection import FileImport, ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import FileStat, Refresh, SyncReport
 from librarian.core.tree import (
@@ -536,20 +536,21 @@ class FakeGraph:
     def symbol_edges(self) -> FrozenList[Edge]:
         return self._edges
 
-    def file_imports(self, packages: PackageGraph) -> FrozenList[FileImport]:
-        reach = importable(
-            FrozenList(
-                imported
-                for file in self._files.values()
-                for imported in imported_paths(file.path, source=file.data)
-            ),
-            files=FrozenList(file.path for file in self._files.values()),
-            packages=packages,
+    def file_imports(self, packages: PackageGraph) -> ImportRows:
+        imported = FrozenList(
+            found
+            for file in self._files.values()
+            for found in imported_paths(file.path, source=file.data)
         )
-        return FrozenList(
-            FileImport(path=path, target=target)
-            for path, targets in reach.items()
-            for target in targets
+        files = FrozenList(file.path for file in self._files.values())
+        reach = importable(imported, files=files, packages=packages)
+        return ImportRows(
+            files=FrozenList(
+                FileImport(path=path, target=target)
+                for path, targets in reach.items()
+                for target in targets
+            ),
+            third_party=third_party(imported, files=files, packages=packages),
         )
 
     def synced(self) -> Synced:
@@ -564,12 +565,18 @@ class FakeGraph:
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
     ) -> ChangedRows:
         named = FrozenOrderedSet(str(path) for path in paths)
+        rows = self.file_imports(packages)
         return ChangedRows(
             paths=FrozenOrderedSet(paths),
-            imports=FrozenList(
-                each
-                for each in self.file_imports(packages)
-                if each.path in named
+            imports=ImportRows(
+                files=FrozenList(
+                    each for each in rows.files if each.path in named
+                ),
+                third_party=FrozenOrderedDict(
+                    (path, parties)
+                    for path, parties in rows.third_party.items()
+                    if path in named
+                ),
             ),
             symbols=FrozenList(
                 symbol for symbol in self.symbols() if symbol.id.path in paths

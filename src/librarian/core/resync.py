@@ -8,11 +8,12 @@ from std.record import record
 
 from librarian.core.edges import Evidence
 from librarian.core.grouping import regrouped
+from librarian.core.lockfiles import third_party_paths
 from librarian.core.selection import ImportGraph, import_edges
 from librarian.core.tree import File, InvalidPath, parse_paths
 lazy from librarian.core.edges import Edge
 lazy from librarian.core.keys import KeySession
-lazy from librarian.core.selection import FileImport, Graph
+lazy from librarian.core.selection import Graph, ImportRows
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree, RepoPath
 
@@ -41,7 +42,7 @@ class Since:
 @record
 class ChangedRows:
     paths: FrozenOrderedSet[RepoPath]
-    imports: FrozenList[FileImport]
+    imports: ImportRows
     symbols: FrozenList[Symbol]
     touching: FrozenList[Edge]
     fixtures: FrozenList[Edge]
@@ -68,7 +69,7 @@ def _files(rows: ChangedRows, *, graph: Graph, tree: FileTree) -> ImportGraph:
     changed = FrozenList(
         file for path in rows.paths if isinstance(file := tree.file(path), File)
     )
-    edges = import_edges(rows.imports, tree=tree, files=changed)
+    edges = import_edges(rows.imports.files, tree=tree, files=changed)
     old = FrozenList(
         (path, target)
         for path in rows.paths
@@ -126,6 +127,19 @@ def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
     return replace(
         graph,
         files=_files(rows, graph=graph, tree=tree),
+        third_party=replace(
+            graph.third_party,
+            imports=FrozenOrderedDict(
+                chain(
+                    (
+                        (path, parties)
+                        for path, parties in graph.third_party.imports.items()
+                        if path not in rows.paths
+                    ),
+                    third_party_paths(rows.imports.third_party).items(),
+                )
+            ),
+        ),
         symbols=FrozenOrderedSet(chain.from_iterable(defines.values())),
         defines=defines,
         uses=regrouped(

@@ -38,6 +38,11 @@ from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
+from librarian.core.lockfiles import (
+    ThirdPartyGraph,
+    module_distributions,
+    third_party_paths,
+)
 from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.packages import (
     NO_PACKAGES,
@@ -73,19 +78,20 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
-from librarian.shell.manifests import read_config, read_manifest
+from librarian.shell.manifests import installed, read_config, read_manifest
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
 lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.packages import Manifest, PackageGraph
 lazy from librarian.core.recordings import Start
 lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
-lazy from librarian.core.selection import FileImport
+lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
 lazy from librarian.core.tree import FileTree
@@ -226,9 +232,7 @@ class SymbolGraph(Protocol):
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
-    def file_imports(
-        self, packages: PackageGraph
-    ) -> FrozenList[FileImport]: ...
+    def file_imports(self, packages: PackageGraph) -> ImportRows: ...
 
     def changed_rows(
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
@@ -541,15 +545,21 @@ class Librarian:
 
     def _keyed(self, tree: FileTree, *, packages: PackageGraph) -> KeySession:
         digests = self.checkout.digests(tree)
+        rows = self.graph.file_imports(packages)
+        graph = Graph.of(
+            import_graph(rows.files, tree=tree),
+            symbols=self.graph.stored_symbols(),
+            edges=self.graph.symbol_edges(),
+            packages=packages,
+            settings=self._settings(tree, digests=digests, kept=NO_SETTINGS),
+        )
         return KeySession(
             tree=tree,
-            graph=Graph.of(
-                import_graph(self.graph.file_imports(packages), tree=tree),
-                symbols=self.graph.stored_symbols(),
-                edges=self.graph.symbol_edges(),
-                packages=packages,
-                settings=self._settings(
-                    tree, digests=digests, kept=NO_SETTINGS
+            graph=replace(
+                graph,
+                third_party=ThirdPartyGraph(
+                    imports=third_party_paths(rows.third_party),
+                    modules=_modules(self.checkout),
                 ),
             ),
             digests=digests,
@@ -589,6 +599,9 @@ class Librarian:
                         packages=packages,
                         settings=self._settings(
                             tree, digests=digests, kept=kept
+                        ),
+                        third_party=replace(
+                            graph.third_party, modules=_modules(self.checkout)
                         ),
                     ),
                     digests=digests,
@@ -787,6 +800,10 @@ class Librarian:
             record=partial(self._record_index, chosen.commands),
         )
         return chosen
+
+
+def _modules(checkout: Worktree) -> Modules:
+    return module_distributions(installed(checkout.root))
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:
