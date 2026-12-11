@@ -16,6 +16,7 @@ from librarian.core.keys import (
     Tool,
     Version,
 )
+from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
     Closure,
@@ -314,15 +315,17 @@ def _configured(ignored: str) -> Keys:
         import_graph((), tree=tree),
         symbols=FrozenList(session.graph.symbols),
         edges=(),
-        settings=FrozenOrderedDict(
-            (
-                repo_path(path),
-                config_settings(
-                    read_config(repo_path(path), text=text),
-                    content=Digest(text),
-                ),
+        configs=Configs.of(
+            FrozenOrderedDict(
+                (
+                    repo_path(path),
+                    config_settings(
+                        read_config(repo_path(path), text=text),
+                        content=Digest(text),
+                    ),
+                )
+                for path, text in texts.items()
             )
-            for path, text in texts.items()
         ),
     )
     digests = FrozenOrderedDict((
@@ -383,7 +386,5 @@ def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
     before = _claim_keys(_configured("F401"))
     after = _claim_keys(_configured("E501"))
     assert FrozenOrderedSet(
-        name
-        for (name, was), now in zip(before.items(), after.values(), strict=True)
-        if was != now
+        name for name, was in before.items() if after.get(name) != was
     ) == FrozenOrderedSet(("settings", "by path"))
