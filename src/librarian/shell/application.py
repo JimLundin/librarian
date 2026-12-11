@@ -38,6 +38,12 @@ from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.notices import AgentAt, by_others, since_base
+from librarian.core.packages import (
+    NO_PACKAGES,
+    DuplicatePackage,
+    manifest_paths,
+    package_graph,
+)
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import Symbol, SymbolId, extract
@@ -59,6 +65,7 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
+from librarian.shell.manifests import read_manifest
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
@@ -66,6 +73,7 @@ lazy from librarian.core.digests import Digest, FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.notices import Drift, Notice
+lazy from librarian.core.packages import Manifest, PackageGraph
 lazy from librarian.core.recordings import Start
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import FileImport
@@ -372,7 +380,11 @@ class Librarian:
 
     def _session(self) -> KeySession | InvalidPath:
         _ = self.refresh()
-        return self.keys()
+        match self.checkout.tree():
+            case InvalidPath() as invalid:
+                return invalid
+            case tree:
+                return self._keyed(tree, packages=NO_PACKAGES)
 
     def resolve(
         self, symbols: Sequence[SymbolId]
@@ -501,20 +513,43 @@ class Librarian:
             reach=reach, tests=affected_tests(FrozenList(found.values()))
         )
 
-    def keys(self) -> KeySession | InvalidPath:
+    def _keyed(self, tree: FileTree, *, packages: PackageGraph) -> KeySession:
+        return KeySession(
+            tree=tree,
+            graph=Graph.of(
+                import_graph(self.graph.file_imports(), tree=tree),
+                symbols=self.graph.stored_symbols(),
+                edges=self.graph.symbol_edges(),
+                packages=packages,
+            ),
+            digests=self.checkout.digests(tree),
+        )
+
+    def keys(self) -> KeySession | InvalidPath | DuplicatePackage:
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                return KeySession(
-                    tree=tree,
-                    graph=Graph.of(
-                        import_graph(self.graph.file_imports(), tree=tree),
-                        symbols=self.graph.stored_symbols(),
-                        edges=self.graph.symbol_edges(),
-                    ),
-                    digests=self.checkout.digests(tree),
+                match package_graph(self._manifests(tree), tree=tree):
+                    case DuplicatePackage() as duplicate:
+                        return duplicate
+                    case packages:
+                        return self._keyed(tree, packages=packages)
+
+    def _manifests(self, tree: FileTree) -> FrozenList[Manifest]:
+        paths = manifest_paths(tree)
+        found = self.checkout.contents(FrozenList(str(path) for path in paths))
+        return FrozenList(
+            manifest
+            for path in paths
+            if (data := found.get(str(path))) is not None
+            and (
+                manifest := read_manifest(
+                    path, text=data.decode(errors="replace")
                 )
+            )
+            is not None
+        )
 
     def _check(self, agent: AgentName, *, change: Proposed) -> Decision:
         if not change.edits:

@@ -8,6 +8,7 @@ from std.record import record
 
 from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
 from librarian.core.keys import KeySession
+from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import reads_for_test
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
@@ -29,7 +30,7 @@ class Application(Protocol):
 
     def refresh(self) -> Refresh: ...
 
-    def keys(self) -> KeySession | InvalidPath: ...
+    def keys(self) -> KeySession | InvalidPath | DuplicatePackage: ...
 
 
 class Opener(Protocol):
@@ -47,7 +48,7 @@ class Keys:
     @classmethod
     def at(
         cls, repo: Path, *, open_application: Opener = Librarian.at
-    ) -> Keys | InvalidPath | None:
+    ) -> Keys | InvalidPath | DuplicatePackage | None:
         match open_application(repo, environment=os.environ):
             case None:
                 return None
@@ -55,11 +56,13 @@ class Keys:
                 return cls.opened(librarian)
 
     @classmethod
-    def opened(cls, librarian: Application) -> Keys | InvalidPath:
+    def opened(
+        cls, librarian: Application
+    ) -> Keys | InvalidPath | DuplicatePackage:
         _ = librarian.refresh()
         match librarian.keys():
-            case InvalidPath() as invalid:
-                return invalid
+            case InvalidPath() | DuplicatePackage() as failed:
+                return failed
             case session:
                 return cls(session=session, librarian=librarian)
 

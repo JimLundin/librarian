@@ -8,6 +8,13 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.globs import Glob, matches
 from librarian.core.grouping import group
+from librarian.core.packages import (
+    NO_NAMES,
+    NO_PACKAGES,
+    PackageGraph,
+    PackageName,
+    owners,
+)
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -109,7 +116,19 @@ class UsedBy:
     kinds: FrozenOrderedSet[EdgeKind]
 
 
-type Step = Uses | UsedBy | Imports | ImportedBy
+@final
+@record
+class Dependencies:
+    of: Selection
+
+
+@final
+@record
+class Dependents:
+    of: Selection
+
+
+type Step = Uses | UsedBy | Imports | ImportedBy | Dependencies | Dependents
 
 
 @final
@@ -146,6 +165,8 @@ type Selection = (
     | DefinedIn
     | Uses
     | UsedBy
+    | Dependencies
+    | Dependents
     | Closure
     | One
     | Union
@@ -177,6 +198,7 @@ class Graph:
     defines: FrozenOrderedDict[RepoPath, FrozenOrderedSet[Symbol]]
     uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
+    packages: PackageGraph
 
     @classmethod
     def of(
@@ -185,9 +207,11 @@ class Graph:
         *,
         symbols: Sequence[Symbol],
         edges: Sequence[Edge],
+        packages: PackageGraph = NO_PACKAGES,
     ) -> Graph:
         return cls(
             files=files,
+            packages=packages,
             symbols=FrozenOrderedSet(symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
@@ -470,10 +494,60 @@ def _stepped(walk: Walk) -> Step:
             return walk
 
 
+def _package_links(
+    step: Dependencies | Dependents, *, packages: PackageGraph
+) -> Callable[[PackageName], FrozenOrderedSet[PackageName]]:
+    match step:
+        case Dependencies():
+            links = packages.depends
+        case _:
+            links = group(
+                FrozenList(
+                    (target, name)
+                    for name, targets in packages.depends.items()
+                    for target in targets
+                )
+            )
+    return lambda name: links.get(name, NO_NAMES)
+
+
+def _packaged(
+    walk: Walk, *, step: Dependencies | Dependents, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Node]:
+    owned = owners(graph.packages, tree=tree)
+    seeds = FrozenOrderedSet(
+        name
+        for file in files_of(_select(step.of, tree=tree, graph=graph))
+        for name in owned.get(file, NO_NAMES)
+    )
+    reached = _walk(
+        walk,
+        frontier=FrozenList(seeds),
+        allowed=graph.packages.packages,
+        links=_package_links(step, packages=graph.packages),
+    )
+    return FrozenOrderedSet(
+        file for file, names in owned.items() if not reached.isdisjoint(names)
+    )
+
+
 def _walked(
     walk: Walk, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
-    step = _stepped(walk)
+    match _stepped(walk):
+        case Dependencies() | Dependents() as step:
+            return _packaged(walk, step=step, tree=tree, graph=graph)
+        case step:
+            return _traced(walk, step=step, tree=tree, graph=graph)
+
+
+def _traced(
+    walk: Walk,
+    *,
+    step: Uses | UsedBy | Imports | ImportedBy,
+    tree: FileTree,
+    graph: Graph,
+) -> FrozenOrderedSet[Node]:
     seeds = _select(step.of, tree=tree, graph=graph)
     within = _select(step.within, tree=tree, graph=graph)
     match step:
@@ -513,7 +587,15 @@ def _select(
                 )
                 if _kept(selection, file=file)
             )
-        case Imports() | ImportedBy() | Uses() | UsedBy() | Closure():
+        case (
+            Imports()
+            | ImportedBy()
+            | Uses()
+            | UsedBy()
+            | Dependencies()
+            | Dependents()
+            | Closure()
+        ):
             return _walked(selection, tree=tree, graph=graph)
         case Defines() | DefinedIn():
             return _select_symbols(selection, tree=tree, graph=graph)
