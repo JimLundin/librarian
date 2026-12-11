@@ -39,6 +39,7 @@ standards-runtime = { git = "https://github.com/orchestra-dev/standards", subdir
 
 [tool.importlinter]
 root_package = "librarian"
+include_external_packages = true
 
 [[tool.importlinter.contracts]]
 name = "core is the bottom layer"
@@ -46,6 +47,12 @@ type = "layers"
 containers = ["librarian"]
 layers = ["(__main__)", "shell", "core"]
 exhaustive = true
+
+[[tool.importlinter.contracts]]
+name = "the core takes typed data and validates none"
+type = "forbidden"
+source_modules = ["librarian.core"]
+forbidden_modules = ["pydantic", "pydantic_core"]
 
 [[tool.importlinter.contracts]]
 name = "interfaces reach infrastructure only through the application"
