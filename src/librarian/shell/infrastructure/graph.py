@@ -2,11 +2,12 @@ from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
 from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Collection, Iterable, Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 from std.record import record
 
 from librarian.core.affects import RecordedTest
@@ -78,10 +79,11 @@ from librarian.shell.infrastructure.shared.database import (
     transaction,
 )
 from librarian.shell.wire import Listed, WireId, WirePath
+lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "10"
+SCHEMA_VERSION: Final = "11"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -136,8 +138,8 @@ CREATE INDEX IF NOT EXISTS graph_names_path ON graph_names(path);
 CREATE TABLE IF NOT EXISTS graph_imports (
     path   TEXT NOT NULL,
     target TEXT NOT NULL,
-    rooted INTEGER NOT NULL,
-    PRIMARY KEY (path, target, rooted)
+    anchor TEXT NOT NULL,
+    PRIMARY KEY (path, target, anchor)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_fixtures (
     id   TEXT PRIMARY KEY,
@@ -760,7 +762,7 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?)",
         (
-            (row.path, row.target, row.rooted)
+            (row.path, row.target, row.anchor.value)
             for _, contents in found
             for row in contents.imports
         ),
@@ -924,7 +926,7 @@ def _fixture_uses(db: Connection) -> FrozenList[Edge]:
 
 
 def _file_imports(
-    db: Connection, *, within: str | None
+    db: Connection, *, within: str | None, packages: PackageGraph
 ) -> FrozenList[FileImport]:
     names = fetch(
         db,
@@ -935,13 +937,13 @@ def _file_imports(
     imported = fetch(
         db,
         adapter=IMPORTED_PATHS,
-        sql="SELECT path, target, rooted FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
+        sql="SELECT path, target, anchor FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
         parameters=(within, within),
     )
     files = FrozenList(_stored(db))
     return file_imports(
         FrozenList(row.symbol_import for row in names),
-        reach=importable(imported, files=files),
+        reach=importable(imported, files=files, packages=packages),
     )
 
 
@@ -1133,9 +1135,9 @@ class GraphStore:
                 chain(_touching(db, within=None), _fixture_uses(db))
             )
 
-    def file_imports(self) -> FrozenList[FileImport]:
+    def file_imports(self, packages: PackageGraph) -> FrozenList[FileImport]:
         with connect(self.path) as db:
-            return _file_imports(db, within=None)
+            return _file_imports(db, within=None, packages=packages)
 
     def synced(self) -> Synced:
         with connect(self.path) as db:
@@ -1146,12 +1148,14 @@ class GraphStore:
                 ),
             )
 
-    def changed_rows(self, paths: Collection[RepoPath]) -> ChangedRows:
+    def changed_rows(
+        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+    ) -> ChangedRows:
         within = _paths(str(path) for path in paths)
         with connect(self.path) as db:
             return ChangedRows(
                 paths=FrozenOrderedSet(paths),
-                imports=_file_imports(db, within=within),
+                imports=_file_imports(db, within=within, packages=packages),
                 symbols=_stored_symbols(db, within=within),
                 touching=_touching(db, within=within),
                 fixtures=_fixture_uses(db),

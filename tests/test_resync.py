@@ -4,6 +4,7 @@ lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.packages import NO_PACKAGES
 from librarian.core.resync import Rebuild, Synced, resync_paths, resynced
 from librarian.core.tree import file_tree
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
@@ -64,7 +65,7 @@ def _resyncs_like_a_fresh_graph(
     changed = resync_paths(opened, after=graph.synced())
     assert changed == FrozenOrderedSet(repo_path(path) for path in edits)
     assert isinstance(changed, FrozenOrderedSet)
-    rows = graph.changed_rows(changed)
+    rows = graph.changed_rows(changed, packages=NO_PACKAGES)
     assert resynced(before, rows=rows, tree=repo.tree) == repo.graph_of()
 
 

@@ -25,6 +25,10 @@ MANIFESTS: Final = FrozenOrderedSet(
 )
 NO_NAMES: Final = FrozenOrderedSet[PackageName]()
 
+type Entries = FrozenOrderedDict[str, FrozenList[str]]
+
+NO_ENTRIES: Final = FrozenOrderedDict[str, FrozenList[str]]()
+
 
 @final
 @record
@@ -32,6 +36,7 @@ class Package:
     name: PackageName
     manifest: File
     root: Directory
+    entries: Entries
 
 
 @final
@@ -82,6 +87,7 @@ class Manifest:
     name: PackageName | None
     requires: FrozenList[Requirement]
     workspace: Workspace | None
+    entries: Entries
 
 
 @final
@@ -169,7 +175,9 @@ def _package(manifest: Manifest, *, tree: FileTree) -> Package | None:
         tree.directory(_directory_of(manifest.path)),
     ):
         case (str() as name, File() as file, Directory() as root):
-            return Package(name=name, manifest=file, root=root)
+            return Package(
+                name=name, manifest=file, root=root, entries=manifest.entries
+            )
         case _:
             return None
 

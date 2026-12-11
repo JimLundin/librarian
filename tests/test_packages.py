@@ -86,6 +86,13 @@ lib-core = { workspace = true }
     "web/ts/package.json": '{"name": "@w/ts"}',
     "web/fixture/package.json": '{"name": "@w/fixture"}',
 })
+EXPORTS: Final = """{
+    "exports": {
+        "./sub": [{"default": "./d.js", "types": "./t.d.ts"}],
+        ".": {"require": "./r.cjs", "import": "./i.js"}
+    },
+    "main": "./m.js"
+}"""
 TREE: Final = file_tree(FrozenList(map(repo_path, SOURCES)))
 
 
@@ -189,3 +196,12 @@ def test_dependents_select_the_packages_that_depend_on_one() -> None:
 
 def test_a_malformed_manifest_declares_nothing() -> None:
     assert read_manifest(repo_path("Cargo.toml"), text="[package") is None
+
+
+def test_package_json_entries_prefer_types_then_import_then_default() -> None:
+    manifest = read_manifest(repo_path("package.json"), text=EXPORTS)
+    assert manifest is not None
+    assert manifest.entries == FrozenOrderedDict({
+        "./sub": FrozenList(("./t.d.ts", "./d.js")),
+        ".": FrozenList(("./i.js", "./m.js")),
+    })

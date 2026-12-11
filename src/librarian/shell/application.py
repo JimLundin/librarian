@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Final, Protocol, final
 lazy from collections.abc import (
     Callable,
-    Collection,
     Container,
     Iterable,
     Mapping,
@@ -13,6 +12,7 @@ lazy from collections.abc import (
 lazy from pathlib import PurePath
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from std.collections import OrderedSet
 from std.record import record
 
 from librarian.core.affects import granted_writes, hold_tests
@@ -211,9 +211,13 @@ class SymbolGraph(Protocol):
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
-    def file_imports(self) -> FrozenList[FileImport]: ...
+    def file_imports(
+        self, packages: PackageGraph
+    ) -> FrozenList[FileImport]: ...
 
-    def changed_rows(self, paths: Collection[RepoPath]) -> ChangedRows: ...
+    def changed_rows(
+        self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
+    ) -> ChangedRows: ...
 
     def synced(self) -> Synced: ...
 
@@ -524,7 +528,7 @@ class Librarian:
         return KeySession(
             tree=tree,
             graph=Graph.of(
-                import_graph(self.graph.file_imports(), tree=tree),
+                import_graph(self.graph.file_imports(packages), tree=tree),
                 symbols=self.graph.stored_symbols(),
                 edges=self.graph.symbol_edges(),
                 packages=packages,
@@ -544,14 +548,14 @@ class Librarian:
                 return self._opened()
 
     def _resynced(
-        self, session: KeySession, *, changed: Collection[RepoPath]
+        self, session: KeySession, *, changed: OrderedSet[RepoPath]
     ) -> KeySession | DuplicatePackage:
         tree = session.tree
         match package_graph(self._manifests(tree), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
             case packages:
-                rows = self.graph.changed_rows(changed)
+                rows = self.graph.changed_rows(changed, packages=packages)
                 graph = resynced(session.graph, rows=rows, tree=tree)
                 return KeySession(
                     tree=tree,
