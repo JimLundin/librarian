@@ -45,23 +45,28 @@ REACH: Final = FrozenOrderedDict({
 TESTS: Final = symbols("tests/t.py::test_f")
 IMPACT: Final = Impact(REACH, TESTS)
 CALL: Final = Edge(
-    symbol("a.py::f"), symbol("b.py::g"), EdgeKind.CALL, repo_path("a.py")
+    src=symbol("a.py::f"),
+    dst=symbol("b.py::g"),
+    kind=EdgeKind.CALL,
+    path=repo_path("a.py"),
 )
 NAMED: Final = Edge(
-    symbol("a.py::f"),
-    symbol("b.py::h"),
-    EdgeKind.REF,
-    repo_path("a.py"),
-    Evidence.NAME,
+    src=symbol("a.py::f"),
+    dst=symbol("b.py::h"),
+    kind=EdgeKind.REF,
+    path=repo_path("a.py"),
+    evidence=Evidence.NAME,
 )
 
 
-SPAN: Final = Span(Position(2, 0), Position(4, 8))
+SPAN: Final = Span(
+    start=Position(line=2, column=0), end=Position(line=4, column=8)
+)
 FUNCTION: Final = Function(
     id=symbol("a.py::f"),
     parent=None,
     span=SPAN,
-    name_at=Position(2, 4),
+    name_at=Position(line=2, column=4),
     signature=Digest("h"),
     body=Digest("b"),
 )
@@ -124,7 +129,7 @@ REFUSED: Final = ClaimResult(FrozenList(), FrozenList((CONFLICT,)), "capped")
 def test_symbol_views_list_declarations_only() -> None:
     found = symbol_views((
         FUNCTION,
-        TopLevel(repo_path("a.py"), SPAN, Digest("b")),
+        TopLevel(path=repo_path("a.py"), span=SPAN, body=Digest("b")),
     ))
     assert found == FrozenList((
         {"id": "a.py::f", "kind": "function", "lines": (2, 4)},

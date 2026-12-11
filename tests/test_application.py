@@ -3,7 +3,11 @@ from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.diff import ChangeKind
@@ -20,6 +24,7 @@ from librarian.core.scip import (
 from librarian.core.views import claim_view
 from librarian.core.writes import WRITE, WriteRequest
 from librarian.shell.application import INDEXER_ENV, Librarian, record
+from librarian.shell.infrastructure.index import unwrapped
 from tests.fakes import (
     EMPTY_INDEX,
     FakeGraph,
@@ -99,16 +104,19 @@ MODULE_CODE: Final = "<module>"
 def _billing_contents() -> IndexContents:
     meta = index_meta(
         None,
-        (),
-        FrozenOrderedDict(
+        commands=(),
+        sources=FrozenOrderedDict(
             (path, text.encode()) for path, text in FILES.items()
         ),
     )
     tested = Edge(
-        TEST_AMOUNT, AMOUNT, EdgeKind.CALL, repo_path("tests/test_billing.py")
+        src=TEST_AMOUNT,
+        dst=AMOUNT,
+        kind=EdgeKind.CALL,
+        path=repo_path("tests/test_billing.py"),
     )
-    edges = scip_edges(decode_index(billing_index()), meta)
-    return IndexContents(FrozenList((*edges, tested)), meta)
+    edges = scip_edges(unwrapped(decode_index(billing_index())), meta=meta)
+    return IndexContents(edges=FrozenList((*edges, tested)), meta=meta)
 
 
 def _librarian(
@@ -407,8 +415,10 @@ def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
-    built = IndexMeta(None, FrozenList(), FrozenList(("other",)))
-    index = FakeIndex(IndexContents(FrozenList(), built))
+    built = IndexMeta(
+        commit=None, files=FrozenList(), commands=FrozenList(("other",))
+    )
+    index = FakeIndex(IndexContents(edges=FrozenList(), meta=built))
     found = _librarian(FakeWorktree(ROOT, FILES), index, "mine")
     _ = found.impact(())
     assert index.log.calls == FrozenList((

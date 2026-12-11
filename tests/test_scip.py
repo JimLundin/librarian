@@ -3,7 +3,11 @@ lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
@@ -17,6 +21,7 @@ from librarian.core.scip import (
 )
 from librarian.core.symbols import Position, SymbolId
 from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.index import unwrapped
 from tests.recorded import stored
 from tests.scip_fixtures import (
     CALLER,
@@ -33,14 +38,18 @@ from tests.support import BILLING, entry, symbol
 
 
 def _hashes(sid: SymbolId, signature: str, body: str) -> SymbolHashes:
-    return SymbolHashes(sid, Digest(signature), Digest(body))
+    return SymbolHashes(id=sid, signature=Digest(signature), body=Digest(body))
 
 
 def contents(data: bytes, sources: Mapping[str, str]) -> IndexContents:
     meta = index_meta(
-        None, (), {path: source.encode() for path, source in sources.items()}
+        None,
+        commands=(),
+        sources={path: source.encode() for path, source in sources.items()},
     )
-    return IndexContents(scip_edges(decode_index(data), meta), meta)
+    return IndexContents(
+        edges=scip_edges(unwrapped(decode_index(data)), meta=meta), meta=meta
+    )
 
 
 def edges(data: bytes, sources: Mapping[str, str]) -> FrozenList[Edge]:
@@ -110,14 +119,14 @@ def users(
 
 @pytest.mark.parametrize("typed", [False, True])
 def test_decoder_reads_both_range_encodings(*, typed: bool) -> None:
-    documents = decode_index(billing_index(typed=typed))
+    documents = unwrapped(decode_index(billing_index(typed=typed)))
     assert [d.relative_path for d in documents] == ["billing.py", "caller.py"]
     first, *rest = next(iter(documents)).occurrences
     assert (first.symbol, first.is_definition, first.start, first.end) == (
         TOTAL,
         True,
-        Position(6, 4),
-        Position(6, 9),
+        Position(line=6, column=4),
+        Position(line=6, column=9),
     )
     _, _, reference, *_ = rest
     assert not reference.is_definition
@@ -214,7 +223,9 @@ def test_a_symbol_is_exact_when_the_index_saw_its_hashes() -> None:
         _hashes(symbol("a.py::g"), "h", "old"),
         _hashes(symbol("a.py::k"), "old", "b"),
     )
-    assert exact_symbols(symbols, indexed) == FrozenList((symbol("a.py::f"),))
+    assert exact_symbols(symbols, indexed=indexed) == FrozenList((
+        symbol("a.py::f"),
+    ))
 
 
 def test_an_edited_file_serves_names_only_from_its_changed_symbols(

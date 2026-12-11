@@ -1,13 +1,19 @@
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from enum import StrEnum, auto
 from functools import cache
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
+lazy from collections.abc import Iterator
 
 import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 from tree_sitter import Language, Node, Parser, Tree
 
 
@@ -29,7 +35,7 @@ IDENTIFIERS: Final = FrozenOrderedSet(("identifier",))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class LanguageSpec:
     grammar: Grammar
     extensions: FrozenOrderedSet[str]
@@ -191,9 +197,15 @@ def _parser(grammar: Grammar) -> Parser:
     return Parser(Language(language))
 
 
-def parse(spec: LanguageSpec, source: bytes) -> Tree:
+def parse(spec: LanguageSpec, *, source: bytes) -> Tree:
     return _parser(spec.grammar).parse(source)
 
 
 def text(node: Node) -> str:
     return (node.text or b"").decode()
+
+
+def preorder(node: Node) -> Iterator[Node]:
+    yield node
+    for child in node.children:
+        yield from preorder(child)

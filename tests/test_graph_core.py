@@ -31,7 +31,9 @@ PYTHON, TYPESCRIPT, RUST = INDEXERS
 
 def test_a_target_kind_names_the_edge_kind() -> None:
     helper, model = function_named("b.py::f"), class_named("b.py::M")
-    toplevel = TopLevel(repo_path("b.py"), model.span, model.body)
+    toplevel = TopLevel(
+        path=repo_path("b.py"), span=model.span, body=model.body
+    )
     assert kind_for_target(helper) is EdgeKind.CALL
     assert kind_for_target(model) is EdgeKind.TYPE
     assert kind_for_target(toplevel) is EdgeKind.REF
@@ -45,9 +47,19 @@ def test_name_edges_point_from_the_symbol_to_each_other_target() -> None:
         function_named("a.py::run"),
     ))
     run, path = symbol("a.py::run"), repo_path("a.py")
-    model = Edge(run, symbol("b.py::Model"), EdgeKind.TYPE, path, Evidence.NAME)
+    model = Edge(
+        src=run,
+        dst=symbol("b.py::Model"),
+        kind=EdgeKind.TYPE,
+        path=path,
+        evidence=Evidence.NAME,
+    )
     helper = Edge(
-        run, symbol("b.py::helper"), EdgeKind.CALL, path, Evidence.NAME
+        src=run,
+        dst=symbol("b.py::helper"),
+        kind=EdgeKind.CALL,
+        path=path,
+        evidence=Evidence.NAME,
     )
     assert edges_from_names(run, targets, None) == FrozenList((model, helper))
     calls = edges_from_names(run, targets, (EdgeKind.CALL,))
@@ -62,7 +74,9 @@ def test_a_walk_of_depth_zero_goes_nowhere() -> None:
 def test_a_step_reaches_new_users_and_remembers_them() -> None:
     a, b, z = symbols("a.py::a", "b.py::b", "z.py::z")
     uses = FrozenOrderedDict({
-        a: FrozenList((Edge(b, a, EdgeKind.CALL, repo_path("b.py")),))
+        a: FrozenList((
+            Edge(src=b, dst=a, kind=EdgeKind.CALL, path=repo_path("b.py")),
+        ))
     })
     walk = step(start_walk((a, z), None), uses, None)
     assert walk.reached == FrozenOrderedDict({b: 1})

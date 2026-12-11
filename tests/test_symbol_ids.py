@@ -37,8 +37,8 @@ IDS: Final = TypeAdapter(WireId)
 
 def _id(segments: Sequence[str], names: Sequence[str]) -> SymbolId:
     return SymbolId(
-        RepoPath(FrozenList(Segment(segment) for segment in segments)),
-        QualName(FrozenList(Name(name) for name in names)),
+        path=RepoPath(FrozenList(Segment(segment) for segment in segments)),
+        qualname=QualName(parts=FrozenList(Name(name) for name in names)),
     )
 
 
@@ -87,7 +87,7 @@ def test_an_id_encloses_its_members_only() -> None:
     ],
 )
 def test_a_malformed_id_names_its_fault(text: str, fault: IdFault) -> None:
-    assert parse_symbol_id(text) == InvalidSymbolId(text, fault)
+    assert parse_symbol_id(text) == InvalidSymbolId(text=text, fault=fault)
 
 
 def test_an_id_with_a_bad_path_names_the_path() -> None:

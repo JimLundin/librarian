@@ -99,15 +99,15 @@ def test_embedded_data_is_compact_with_lowercase_escapes() -> None:
 def test_a_symbol_is_named_by_its_qualname_and_filed_by_its_path(
     path: str, names: Sequence[str]
 ) -> None:
-    qualname = QualName(FrozenList(Name(name) for name in names))
+    qualname = QualName(parts=FrozenList(Name(name) for name in names))
     model = class_named("a.py::Model")
     found = Class(
-        SymbolId(repo_path(path), qualname),
-        None,
-        model.span,
-        model.name_at,
-        model.signature,
-        model.body,
+        id=SymbolId(path=repo_path(path), qualname=qualname),
+        parent=None,
+        span=model.span,
+        name_at=model.name_at,
+        signature=model.signature,
+        body=model.body,
     )
     codemap = CodeMap(
         None, FrozenList((found,)), FrozenList(), FrozenList(), NO_IMPACT

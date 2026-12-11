@@ -111,22 +111,22 @@ NAMES: Final = FrozenList((
 ))
 EDGES: Final = FrozenList((
     Edge(
-        symbol("calc.py::Box"),
-        symbol("calc.py::Base"),
-        EdgeKind.IMPLEMENTS,
-        repo_path("calc.py"),
+        src=symbol("calc.py::Box"),
+        dst=symbol("calc.py::Base"),
+        kind=EdgeKind.IMPLEMENTS,
+        path=repo_path("calc.py"),
     ),
     Edge(
-        symbol("calc.py::Plain"),
-        symbol("calc.py::Base"),
-        EdgeKind.IMPLEMENTS,
-        repo_path("calc.py"),
+        src=symbol("calc.py::Plain"),
+        dst=symbol("calc.py::Base"),
+        kind=EdgeKind.IMPLEMENTS,
+        path=repo_path("calc.py"),
     ),
     Edge(
-        symbol("test_double.py::test_double"),
-        symbol("calc.py::double"),
-        EdgeKind.CALL,
-        repo_path("test_double.py"),
+        src=symbol("test_double.py::test_double"),
+        dst=symbol("calc.py::double"),
+        kind=EdgeKind.CALL,
+        path=repo_path("test_double.py"),
     ),
 ))
 
@@ -185,7 +185,7 @@ def _session(sources: Mapping[str, str]) -> KeySession:
     found = FrozenList(
         each
         for path in paths
-        for each in extract(path, sources[str(path)].encode()).values()
+        for each in extract(path, source=sources[str(path)].encode()).values()
     )
     return KeySession(
         tree,

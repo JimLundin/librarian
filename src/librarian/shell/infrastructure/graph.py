@@ -258,7 +258,7 @@ class SymbolRow:
     def name_at(self) -> Position | None:
         match (self.name_line, self.name_column):
             case (int() as line, int() as column):
-                return Position(line, column)
+                return Position(line=line, column=column)
             case _:
                 return None
 
@@ -271,7 +271,10 @@ class SymbolRow:
             self.end_column,
         ):
             case (int() as line, int() as column, int() as end, int() as last):
-                return Span(Position(line, column), Position(end, last))
+                return Span(
+                    start=Position(line=line, column=column),
+                    end=Position(line=end, column=last),
+                )
             case _:
                 return None
 
@@ -279,9 +282,9 @@ class SymbolRow:
     def symbol(self) -> Symbol:
         match self.kind, self.span, self.name_at:
             case SymbolKind.TOPLEVEL, Span() as span, _:
-                return TopLevel(self.id.path, span, self.body)
+                return TopLevel(path=self.id.path, span=span, body=self.body)
             case SymbolKind.FILE, _, _:
-                return File(self.id.path, self.body)
+                return File(path=self.id.path, content=self.body)
             case _, Span() as span, Position() as name_at:
                 return self._declaration(span, name_at)
             case _:
@@ -291,32 +294,45 @@ class SymbolRow:
         match self.kind:
             case SymbolKind.FUNCTION:
                 return Function(
-                    self.id,
-                    self.parent,
-                    span,
-                    name_at,
-                    self.signature,
-                    self.body,
+                    id=self.id,
+                    parent=self.parent,
+                    span=span,
+                    name_at=name_at,
+                    signature=self.signature,
+                    body=self.body,
                 )
             case SymbolKind.CLASS:
                 return Class(
-                    self.id,
-                    self.parent,
-                    span,
-                    name_at,
-                    self.signature,
-                    self.body,
+                    id=self.id,
+                    parent=self.parent,
+                    span=span,
+                    name_at=name_at,
+                    signature=self.signature,
+                    body=self.body,
                 )
             case SymbolKind.CONTRACT:
                 return Contract(
-                    self.id, self.parent, span, name_at, self.signature
+                    id=self.id,
+                    parent=self.parent,
+                    span=span,
+                    name_at=name_at,
+                    signature=self.signature,
                 )
             case SymbolKind.CONSTANT:
                 return Constant(
-                    self.id, span, name_at, self.signature, self.body
+                    id=self.id,
+                    span=span,
+                    name_at=name_at,
+                    signature=self.signature,
+                    body=self.body,
                 )
             case SymbolKind.ALIAS:
-                return Alias(self.id, span, name_at, self.signature)
+                return Alias(
+                    id=self.id,
+                    span=span,
+                    name_at=name_at,
+                    signature=self.signature,
+                )
             case _:
                 raise SymbolRowError(self.id)
 
@@ -512,7 +528,7 @@ def _mark_exact(
     )
     _ = db.execute(
         "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
-        (_ids(exact_symbols(symbols, indexed)), ids),
+        (_ids(exact_symbols(symbols, indexed=indexed)), ids),
     )
 
 
@@ -606,8 +622,10 @@ def _fixture_edges(db: sqlite3.Connection) -> FrozenList[Edge]:
                     FIXTURE_REQUESTS,
                     "SELECT requester, name FROM graph_requests",
                 ),
-                fetch(db, FIXTURES, "SELECT id, name FROM graph_fixtures"),
-                file_tree(paths),
+                fixtures=fetch(
+                    db, FIXTURES, "SELECT id, name FROM graph_fixtures"
+                ),
+                tree=file_tree(paths),
             )
 
 
@@ -787,7 +805,8 @@ class GraphStore:
             )
         )
         return of_kinds(
-            (*found, *self._fixture_uses(FIXTURE_USES_FROM, symbol_id)), kinds
+            (*found, *self._fixture_uses(FIXTURE_USES_FROM, symbol_id)),
+            kinds=kinds,
         )
 
     def stored_symbols(self) -> FrozenList[Symbol]:

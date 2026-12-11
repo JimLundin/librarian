@@ -476,7 +476,7 @@ class FakeGraph:
             symbol
             for file in self._files.values()
             if isinstance(path := parse_path(file.path), RepoPath)
-            for symbol in extract(path, file.data).values()
+            for symbol in extract(path, source=file.data).values()
         )
 
     def stored_symbols(self) -> FrozenList[Symbol]:

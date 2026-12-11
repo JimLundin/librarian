@@ -94,23 +94,27 @@ def symbols(*texts: str) -> FrozenList[SymbolId]:
 
 def function_named(text: str) -> Function:
     return Function(
-        symbol(text),
-        None,
-        Span(Position(1, 0), Position(2, 0)),
-        Position(1, 4),
-        Digest("signature"),
-        Digest("body"),
+        id=symbol(text),
+        parent=None,
+        span=Span(
+            start=Position(line=1, column=0), end=Position(line=2, column=0)
+        ),
+        name_at=Position(line=1, column=4),
+        signature=Digest("signature"),
+        body=Digest("body"),
     )
 
 
 def class_named(text: str) -> Class:
     return Class(
-        symbol(text),
-        None,
-        Span(Position(1, 0), Position(2, 0)),
-        Position(1, 6),
-        Digest("signature"),
-        Digest("body"),
+        id=symbol(text),
+        parent=None,
+        span=Span(
+            start=Position(line=1, column=0), end=Position(line=2, column=0)
+        ),
+        name_at=Position(line=1, column=6),
+        signature=Digest("signature"),
+        body=Digest("body"),
     )
 
 

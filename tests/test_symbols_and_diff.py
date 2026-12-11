@@ -19,7 +19,7 @@ def kinds(new: str) -> FrozenOrderedDict[SymbolId, ChangeKind]:
 
 
 def test_extracts_functions_classes_and_methods() -> None:
-    found = extract(P, SRC)
+    found = extract(P, source=SRC)
     assert FrozenOrderedSet(found) == FrozenOrderedSet(
         symbols(
             "billing.py::RATE",

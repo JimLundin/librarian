@@ -92,7 +92,7 @@ def kinds(
 
 
 def test_ts_symbols() -> None:
-    syms = extract(repo_path("app.ts"), TS.encode())
+    syms = extract(repo_path("app.ts"), source=TS.encode())
     assert FrozenOrderedSet((
         symbol("app.ts::add"),
         symbol("app.ts::total"),
@@ -118,7 +118,7 @@ def test_ts_family_extensions(path: str) -> None:
     assert FrozenOrderedSet((
         symbol(f"{path}::f"),
         symbol(f"{path}::g"),
-    )) <= FrozenOrderedSet(extract(repo_path(path), src.encode()))
+    )) <= FrozenOrderedSet(extract(repo_path(path), source=src.encode()))
 
 
 def test_ts_arrow_function_body_vs_signature() -> None:
@@ -164,7 +164,7 @@ def test_ts_interface_edit_is_a_contract_change() -> None:
 
 
 def test_ts_references() -> None:
-    refs = references(repo_path("app.ts"), TS.encode())
+    refs = references(repo_path("app.ts"), source=TS.encode())
     assert "total" in entry(refs, symbol("app.ts::Invoice.amount"))
     assert "Invoice" in entry(refs, symbol("app.ts::Invoice.of"))
     assert "save" in entry(refs, symbol("app.ts::Invoice.onClick"))
@@ -172,7 +172,7 @@ def test_ts_references() -> None:
 
 
 def test_rust_symbols() -> None:
-    syms = extract(repo_path("lib.rs"), RS.encode())
+    syms = extract(repo_path("lib.rs"), source=RS.encode())
     assert FrozenOrderedSet((
         symbol("lib.rs::Invoice"),
         symbol("lib.rs::impl Invoice"),
@@ -236,7 +236,7 @@ def test_rust_trait_impl_method() -> None:
 
 
 def test_rust_references_are_attributed_by_column() -> None:
-    refs = references(repo_path("lib.rs"), RS.encode())
+    refs = references(repo_path("lib.rs"), source=RS.encode())
     assert entry(refs, symbol("lib.rs::Priced.twice")) == FrozenOrderedSet((
         "price",
     ))

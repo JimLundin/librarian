@@ -18,7 +18,9 @@ AMOUNT: Final = symbol("billing.py::Invoice.amount")
 TOTAL: Final = symbol("billing.py::total")
 TEST: Final = symbol("tests/test_billing.py::test_amount")
 REPORT: Final = symbol("caller.py::report")
-CALLS: Final = Edge(REPORT, TOTAL, EdgeKind.CALL, repo_path("caller.py"))
+CALLS: Final = Edge(
+    src=REPORT, dst=TOTAL, kind=EdgeKind.CALL, path=repo_path("caller.py")
+)
 REPO: Final = "billing"
 TEST_FILE: Final = repo_path("tests/test_billing.py")
 
@@ -34,7 +36,11 @@ def _indexed(tmp_path: Path, name: str = REPO) -> GraphStore:
 def test_name_uses_point_at_the_symbol_asked_about(tmp_path: Path) -> None:
     assert _named(tmp_path).edges_to(TOTAL) == FrozenList((
         Edge(
-            AMOUNT, TOTAL, EdgeKind.CALL, repo_path("billing.py"), Evidence.NAME
+            src=AMOUNT,
+            dst=TOTAL,
+            kind=EdgeKind.CALL,
+            path=repo_path("billing.py"),
+            evidence=Evidence.NAME,
         ),
     ))
 
@@ -52,11 +58,11 @@ def test_named_edges_from_a_symbol_keep_only_the_kinds_asked_for(
 ) -> None:
     assert _named(tmp_path).edges_from(TEST, (EdgeKind.CALL,)) == FrozenList((
         Edge(
-            TEST,
-            AMOUNT,
-            EdgeKind.CALL,
-            repo_path("tests/test_billing.py"),
-            Evidence.NAME,
+            src=TEST,
+            dst=AMOUNT,
+            kind=EdgeKind.CALL,
+            path=repo_path("tests/test_billing.py"),
+            evidence=Evidence.NAME,
         ),
     ))
 
@@ -129,11 +135,11 @@ def test_a_refreshed_test_uses_the_fixture_its_parameter_names(
     test = symbol("tests/test_invoice.py::test_invoice")
     fixture = symbol("tests/conftest.py::invoice")
     use = Edge(
-        test,
-        fixture,
-        EdgeKind.CALL,
-        repo_path("tests/test_invoice.py"),
-        Evidence.FIXTURE,
+        src=test,
+        dst=fixture,
+        kind=EdgeKind.CALL,
+        path=repo_path("tests/test_invoice.py"),
+        evidence=Evidence.FIXTURE,
     )
     assert graph.edges_from(test) == FrozenList((use,))
     assert graph.edges_to(fixture) == FrozenList((use,))

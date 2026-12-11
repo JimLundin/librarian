@@ -44,7 +44,9 @@ MODULE: Final = "<module>"
 
 
 def _ran(*starts: CodeStart | ModuleStart) -> FrozenOrderedSet[SymbolId]:
-    return ran(FrozenList(extract(CALC, SOURCE.encode()).values()), starts)
+    return ran(
+        FrozenList(extract(CALC, source=SOURCE.encode()).values()), starts
+    )
 
 
 def test_code_maps_to_the_innermost_declaration_holding_its_first_line() -> (

@@ -10,7 +10,9 @@ from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import IndexFiles
 from tests.fakes import EMPTY_INDEX
 
-BUILT: Final = IndexMeta("abc", FrozenList(), FrozenList(("index",)))
+BUILT: Final = IndexMeta(
+    commit="abc", files=FrozenList(), commands=FrozenList(("index",))
+)
 
 
 def _files(tmp_path: Path) -> IndexFiles:

@@ -86,4 +86,8 @@ def diff_symbols(
 def source_symbols(
     path: RepoPath, source: bytes | None
 ) -> Mapping[SymbolId, Symbol]:
-    return extract(path, source) if source is not None else FrozenOrderedDict()
+    return (
+        extract(path, source=source)
+        if source is not None
+        else FrozenOrderedDict()
+    )

@@ -72,7 +72,13 @@ def edges_to(
 ) -> FrozenList[Edge]:
     kind = kind_for_target(target)
     by_name = (
-        Edge(use.src, symbol_id, kind, use.path, Evidence.NAME)
+        Edge(
+            src=use.src,
+            dst=symbol_id,
+            kind=kind,
+            path=use.path,
+            evidence=Evidence.NAME,
+        )
         for use in names
         if use.src != symbol_id
     )
@@ -80,17 +86,17 @@ def edges_to(
         ((edge.src, edge.kind), edge)
         for edge in reversed(FrozenList(chain(scip, by_name)))
     )
-    return of_kinds(FrozenList(first.values()), kinds)
+    return of_kinds(FrozenList(first.values()), kinds=kinds)
 
 
 def name_edges(links: Sequence[NameLink]) -> FrozenList[Edge]:
     return FrozenList(
         Edge(
-            link.src,
-            link.target.id,
-            kind_for_target(link.target),
-            link.src.path,
-            Evidence.NAME,
+            src=link.src,
+            dst=link.target.id,
+            kind=kind_for_target(link.target),
+            path=link.src.path,
+            evidence=Evidence.NAME,
         )
         for link in links
         if link.target.id != link.src
@@ -106,7 +112,7 @@ def edges_from_names(
         name_edges(
             FrozenList(NameLink(symbol_id, target) for target in targets)
         ),
-        kinds,
+        kinds=kinds,
     )
 
 

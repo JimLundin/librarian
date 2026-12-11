@@ -75,14 +75,18 @@ def _enclosing(found: Sequence[Declaration], start: CodeStart) -> SymbolId:
         key=_lines,
         default=None,
     )
-    return held.id if held is not None else SymbolId(start.path, TOPLEVEL)
+    return (
+        held.id
+        if held is not None
+        else SymbolId(path=start.path, qualname=TOPLEVEL)
+    )
 
 
 def _module(
     path: RepoPath, found: Sequence[Declaration]
 ) -> FrozenList[SymbolId]:
     return FrozenList((
-        SymbolId(path, TOPLEVEL),
+        SymbolId(path=path, qualname=TOPLEVEL),
         *(each.id for each in found if isinstance(each, Constant)),
     ))
 

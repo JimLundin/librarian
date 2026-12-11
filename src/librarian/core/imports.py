@@ -303,7 +303,7 @@ def imported_paths(path: str, source: bytes) -> FrozenList[ImportedPath]:
     found = chain.from_iterable(
         extract(path, node)
         for node in _import_nodes(
-            parse(spec, source).root_node, spec.import_types
+            parse(spec, source=source).root_node, spec.import_types
         )
     )
     return FrozenList(FrozenOrderedSet(found))
