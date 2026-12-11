@@ -129,7 +129,7 @@ BOB: Final = Hold(
 )
 CONFLICT: Final = BothWrite(
     hold=BOB,
-    symbol=symbol("a.py::g"),
+    subject=symbol("a.py::g"),
     wanted=Aspect.BODY,
     held=Aspect.SIGNATURE,
 )

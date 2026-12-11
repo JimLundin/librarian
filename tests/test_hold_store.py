@@ -17,6 +17,7 @@ from librarian.core.claims import (
     plan_claim,
     released,
     resolve,
+    subject_of,
     touching,
 )
 from librarian.core.holds import AgentName, Aspect, Intent, WorktreeRoot
@@ -178,3 +179,15 @@ def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:
     db.close()
     assert tables == [("holds",), ("notices",)]
     assert ("hold",) in columns
+
+
+def test_a_hold_on_a_setting_reads_back_as_that_setting(
+    store: HoldStore,
+) -> None:
+    ruff = symbol("pyproject.toml::tool.ruff")
+    assert _claim(store, "a", Aspect.BODY, ruff, reads=(ruff,)).ok
+    (held,) = store.active()
+    assert held.terms.reads == (subject_of(ruff),)
+    assert FrozenList(edit.target for edit in held.terms.edits) == (
+        subject_of(ruff),
+    )

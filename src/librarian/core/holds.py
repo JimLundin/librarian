@@ -12,7 +12,9 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest, FileDigest
 from librarian.core.keys import InputName, Key
 from librarian.core.selection import (
+    Exactly,
     One,
+    Settings,
     Union,
     Uses,
     all_symbols,
@@ -21,6 +23,7 @@ from librarian.core.selection import (
     settings_of,
     symbols_of,
 )
+from librarian.core.settings import Setting
 from librarian.core.symbols import (
     Alias,
     Class,
@@ -31,7 +34,7 @@ from librarian.core.symbols import (
     TopLevel,
 )
 lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
-lazy from librarian.core.selection import Graph, Selection
+lazy from librarian.core.selection import Graph, Node, Selection
 lazy from librarian.core.symbols import (
     Symbol,
     SymbolId,
@@ -122,11 +125,14 @@ class Hold:
     base: Commit | None
 
 
+type Subject = SymbolId | Setting
+
+
 @final
 @record
 class BothWrite:
     hold: Hold
-    symbol: SymbolId
+    subject: Subject
     wanted: Aspect
     held: Aspect
 
@@ -135,7 +141,7 @@ class BothWrite:
 @record
 class WriteUnderRead:
     hold: Hold
-    symbol: SymbolId
+    subject: Subject
     writer: Holder
 
 
@@ -145,7 +151,7 @@ type Conflict = BothWrite | WriteUnderRead
 @final
 @record
 class Written:
-    symbol: SymbolId
+    subject: Subject
     aspect: Aspect
 
 
@@ -164,43 +170,88 @@ def widened(claim: Claim, *, wider: Read) -> Claim:
     return replace(claim, reads=FrozenList((*claim.reads, wider)))
 
 
-def _targets(
+def overlaps(subject: Subject, *, other: Subject) -> bool:
+    match subject, other:
+        case Setting(), Setting():
+            return (
+                subject.file.path == other.file.path
+                and subject.path.overlaps(other.path)
+            )
+        case _:
+            return subject == other
+
+
+def _found(
     selection: Selection, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[SymbolId]:
+) -> FrozenOrderedSet[Node]:
     match selection:
         case One(symbol=symbol):
-            return FrozenOrderedSet((symbol.id,))
+            return FrozenOrderedSet((symbol,))
+        case Settings(of=Exactly(file=file), under=under):
+            return FrozenOrderedSet((Setting(file=file, path=under),))
+        case Union(parts=parts):
+            return FrozenOrderedSet(
+                node
+                for part in parts
+                for node in _found(part, tree=tree, graph=graph)
+            )
         case _:
-            found = select(selection, tree=tree, graph=graph)
-            return FrozenOrderedSet((
-                *(module_id(file.path) for file in files_of(found)),
-                *(symbol.id for symbol in symbols_of(found)),
-            ))
+            return select(selection, tree=tree, graph=graph)
+
+
+def _subjects(nodes: OrderedSet[Node]) -> FrozenOrderedSet[Subject]:
+    return FrozenOrderedSet((
+        *(symbol.id for symbol in symbols_of(nodes)),
+        *settings_of(nodes),
+    ))
+
+
+def _written(write: Write, *, subject: Subject) -> Written:
+    match subject:
+        case Setting():
+            return Written(subject=subject, aspect=Aspect.SIGNATURE)
+        case _:
+            return Written(subject=subject, aspect=write.aspect)
+
+
+def _targets(
+    selection: Selection, *, tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Subject]:
+    nodes = _found(selection, tree=tree, graph=graph)
+    return FrozenOrderedSet((
+        *(module_id(file.path) for file in files_of(nodes)),
+        *_subjects(nodes),
+    ))
 
 
 def written(
     claim: Claim, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Written]:
     return FrozenOrderedSet(
-        Written(symbol=symbol, aspect=write.aspect)
+        _written(write, subject=subject)
         for write in claim.writes
-        for symbol in _targets(write.selection, tree=tree, graph=graph)
+        for subject in _targets(write.selection, tree=tree, graph=graph)
     )
 
 
-def read_symbols(
+def read_subjects(
     claim: Claim, *, tree: FileTree, graph: Graph
-) -> FrozenOrderedSet[SymbolId]:
+) -> FrozenOrderedSet[Subject]:
     return FrozenOrderedSet(
-        symbol.id
+        subject
         for read in claim.reads
-        for symbol in symbols_of(select(read.selection, tree=tree, graph=graph))
+        for subject in _subjects(_found(read.selection, tree=tree, graph=graph))
     )
 
 
-def _signatures(writes: OrderedSet[Written]) -> FrozenOrderedSet[SymbolId]:
+def _under_reads(
+    writes: OrderedSet[Written], *, reads: OrderedSet[Subject]
+) -> FrozenOrderedSet[Subject]:
     return FrozenOrderedSet(
-        write.symbol for write in writes if write.aspect is Aspect.SIGNATURE
+        write.subject
+        for write in writes
+        if write.aspect is Aspect.SIGNATURE
+        and any(overlaps(write.subject, other=read) for read in reads)
     )
 
 
@@ -212,23 +263,26 @@ def _against(
     both = (
         BothWrite(
             hold=hold,
-            symbol=mine.symbol,
+            subject=mine.subject,
             wanted=mine.aspect,
             held=theirs.aspect,
         )
         for mine in wanted
         for theirs in held
-        if mine.symbol == theirs.symbol and mine.aspect.clashes(theirs.aspect)
+        if overlaps(mine.subject, other=theirs.subject)
+        and mine.aspect.clashes(theirs.aspect)
     )
     under_their_reads = (
-        WriteUnderRead(hold=hold, symbol=symbol, writer=claim.holder)
-        for symbol in _signatures(wanted)
-        & read_symbols(hold.claim, tree=tree, graph=graph)
+        WriteUnderRead(hold=hold, subject=subject, writer=claim.holder)
+        for subject in _under_reads(
+            wanted, reads=read_subjects(hold.claim, tree=tree, graph=graph)
+        )
     )
     under_my_reads = (
-        WriteUnderRead(hold=hold, symbol=symbol, writer=hold.claim.holder)
-        for symbol in _signatures(held)
-        & read_symbols(claim, tree=tree, graph=graph)
+        WriteUnderRead(hold=hold, subject=subject, writer=hold.claim.holder)
+        for subject in _under_reads(
+            held, reads=read_subjects(claim, tree=tree, graph=graph)
+        )
     )
     return FrozenList((*both, *under_their_reads, *under_my_reads))
 
