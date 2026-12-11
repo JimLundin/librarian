@@ -73,6 +73,21 @@ BARE_QUALIFIER: Final = "Final"
 UNION_OPERATOR: Final = "|"
 GENERIC_FORMS: Final = FrozenOrderedSet(("generic_type", "subscript"))
 ITERATIONS: Final = FrozenOrderedSet(("for_in_clause", "for_statement"))
+PASSING: Final = FrozenOrderedSet((
+    "iter",
+    "reversed",
+    "sorted",
+    "list",
+    "tuple",
+    "set",
+    "frozenset",
+))
+NEXT: Final = "next"
+FILTER: Final = "filter"
+MAP: Final = "map"
+GET: Final = "get"
+VALUES: Final = "values"
+KEYS: Final = "keys"
 
 
 @final
@@ -95,14 +110,34 @@ class Named:
         return self.name.start
 
 
-type Receiver = Named | Construction
+@final
+@dataclass(frozen=True, slots=True)
+class Element:
+    iterable: Typed
+
+    @property
+    def at(self) -> Position:
+        return self.iterable.at
+
+
+@final
+@dataclass(frozen=True, slots=True)
+class Lookup:
+    mapping: Typed
+
+    @property
+    def at(self) -> Position:
+        return self.mapping.at
+
+
+type Typed = Named | Construction | Element | Lookup
 
 
 @final
 @dataclass(frozen=True, slots=True)
 class Conversion:
     rendering: Rendering
-    receiver: Receiver
+    receiver: Typed
 
     @property
     def at(self) -> Position:
@@ -123,7 +158,7 @@ class TypeRef:
 @dataclass(frozen=True, slots=True)
 class Elements:
     form: TypeRef
-    types: Listed[TypeRef]
+    arguments: Listed[DeclaredType]
 
 
 @final
@@ -131,7 +166,7 @@ class Elements:
 class DeclaredType:
     members: Listed[TypeRef]
     elements: Listed[Elements]
-    calls: Listed[Span]
+    sources: Listed[Typed]
 
 
 @final
@@ -153,7 +188,7 @@ class TypeAlias:
 @dataclass(frozen=True, slots=True)
 class Iteration:
     variable: Span
-    iterable: Span
+    element: Typed
 
 
 @final
@@ -198,16 +233,89 @@ def _name(expression: Node | None) -> Span | None:
             return None
 
 
-def _receiver(expression: Node | None) -> Receiver | None:
+def _positional(call: Node) -> FrozenList[Node]:
+    arguments = call.child_by_field_name("arguments")
+    return FrozenList(
+        argument
+        for argument in (arguments.named_children if arguments else ())
+        if argument.type not in SPREAD_ARGUMENTS
+    )
+
+
+def _method(call: Node) -> tuple[Node, str] | None:
+    function = call.child_by_field_name("function")
+    match function, function and function.child_by_field_name("attribute"):
+        case Node(type="attribute"), Node() as name:
+            owner = function.child_by_field_name("object")
+            return (owner, text(name)) if owner is not None else None
+        case _:
+            return None
+
+
+def _builtin(call: Node) -> str:
+    match call.child_by_field_name("function"):
+        case Node(type="identifier") as function:
+            return text(function)
+        case _:
+            return ""
+
+
+def _lookup(owner: Node) -> Typed | None:
+    found = _receiver(owner)
+    return Lookup(found) if found is not None else None
+
+
+def _returned_by(call: Node) -> Typed | None:
+    match _method(call), _builtin(call), _positional(call):
+        case (owner, method), _, _ if method == GET:
+            return _lookup(owner)
+        case None, builtin, [first, *_] if builtin == NEXT:
+            return _element(first)
+        case _:
+            found = callee(call, PYTHON)
+            return Construction(span_of(found)) if found is not None else None
+
+
+def _receiver(expression: Node | None) -> Typed | None:
     match expression:
         case Node(type="identifier" | "attribute"):
             name = _name(expression)
             return Named(name) if name is not None else None
         case Node(type="call"):
-            found = callee(expression, PYTHON)
-            return Construction(span_of(found)) if found is not None else None
+            return _returned_by(expression)
         case _:
             return None
+
+
+def _mapped(function: Node) -> Typed | None:
+    name = _name(function)
+    return Construction(name) if name is not None else None
+
+
+def _passed(call: Node) -> Typed | None:
+    match _method(call), _builtin(call), _positional(call):
+        case (owner, method), _, _ if method == VALUES:
+            return _lookup(owner)
+        case (owner, method), _, _ if method == KEYS:
+            found = _receiver(owner)
+            return Element(found) if found is not None else None
+        case None, builtin, [first, *_] if builtin in PASSING:
+            return _element(first)
+        case None, builtin, [_, second, *_] if builtin == FILTER:
+            return _element(second)
+        case None, builtin, [function, _, *_] if builtin == MAP:
+            return _mapped(function)
+        case _:
+            return None
+
+
+def _element(iterable: Node | None) -> Typed | None:
+    match iterable:
+        case Node(type="call") if (passed := _passed(iterable)) is not None:
+            return passed
+        case _:
+            found = _receiver(iterable)
+            return Element(found) if found is not None else None
 
 
 def _only_argument(call: Node) -> Node | None:
@@ -351,7 +459,7 @@ def _joined(types: Iterable[DeclaredType]) -> DeclaredType:
     return DeclaredType(
         FrozenList(member for each in found for member in each.members),
         FrozenList(elements for each in found for elements in each.elements),
-        FrozenList(call for each in found for call in each.calls),
+        FrozenList(source for each in found for source in each.sources),
     )
 
 
@@ -377,8 +485,10 @@ def _generic_type(node: Node) -> DeclaredType:
             return _joined(_declared_type(argument) for argument in arguments)
         case TypeRef(text=name), [first, *_] if name in QUALIFIED_FORMS:
             return _declared_type(first)
-        case TypeRef() as found, [first, *_]:
-            element = Elements(found, _declared_type(first).members)
+        case TypeRef() as found, [_, *_]:
+            element = Elements(
+                found, FrozenList(map(_declared_type, arguments))
+            )
             return DeclaredType(
                 FrozenList(), FrozenList((element,)), FrozenList()
             )
@@ -502,12 +612,9 @@ def _property(function: Node) -> Declared | None:
 
 def _result(value: Node | None) -> DeclaredType:
     match value:
-        case Node(type="call"):
-            name = callee(value, PYTHON)
-            if name is None:
-                return NO_TYPE
+        case Node(type="call") if (found := _returned_by(value)) is not None:
             return DeclaredType(
-                FrozenList(), FrozenList(), FrozenList((span_of(name),))
+                FrozenList(), FrozenList(), FrozenList((found,))
             )
         case _:
             return NO_TYPE
@@ -598,21 +705,13 @@ def _iteration(node: Node) -> Iteration | None:
         return None
     match (
         node.child_by_field_name("left"),
-        _iterated(node.child_by_field_name("right")),
+        _element(node.child_by_field_name("right")),
     ):
-        case Node(type="identifier") as variable, Span() as iterable:
-            return Iteration(span_of(variable), iterable)
+        case Node(type="identifier") as variable, (
+            Named() | Construction() | Element() | Lookup()
+        ) as element:
+            return Iteration(span_of(variable), element)
         case _:
-            return None
-
-
-def _iterated(iterable: Node | None) -> Span | None:
-    match _receiver(iterable):
-        case Named(name):
-            return name
-        case Construction(callee):
-            return callee
-        case None:
             return None
 
 

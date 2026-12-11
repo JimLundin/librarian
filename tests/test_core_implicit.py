@@ -1,8 +1,10 @@
+from re import finditer
 from typing import Final
 lazy from collections.abc import Sequence
 
 import pytest
 from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from pydantic import TypeAdapter
 
 from librarian.core.implicit import (
     NO_DISPATCH,
@@ -12,6 +14,7 @@ from librarian.core.implicit import (
     Declared,
     DeclaredType,
     Dispatch,
+    Element,
     Elements,
     ImplicitCall,
     Iteration,
@@ -35,6 +38,7 @@ from librarian.core.scip import (
     implemented,
     module_name,
     names_of,
+    of_refs,
     qualified_class,
 )
 from librarian.core.symbols import Position, Span, SymbolId
@@ -164,7 +168,7 @@ NO_TYPES: Final = Types(
 
 
 def resolved(*members: str) -> Resolved:
-    return Resolved(FrozenList(members), FrozenList())
+    return of_refs(*members)
 
 
 def declared_as(*members: str) -> Types:
@@ -275,7 +279,9 @@ def holding(*elements: Elements) -> DeclaredType:
 
 
 def returned_by(*calls: Span) -> DeclaredType:
-    return DeclaredType(FrozenList(), FrozenList(), FrozenList(calls))
+    return DeclaredType(
+        FrozenList(), FrozenList(), FrozenList(map(Construction, calls))
+    )
 
 
 def declared_at(name: Span, *members: TypeRef) -> Declared:
@@ -286,7 +292,7 @@ def shown(declared: DeclaredType) -> str:
     return " | ".join((
         *(ref.text for ref in declared.members),
         *(
-            f"{each.form.text}[{' | '.join(ref.text for ref in each.types)}]"
+            f"{each.form.text}[{', '.join(filter(None, map(shown, each.arguments)))}]"
             for each in declared.elements
         ),
     ))
@@ -355,7 +361,7 @@ def test_an_annotated_assignment_declares_its_annotation() -> None:
             holding(
                 Elements(
                     TypeRef(span(5, 3, 7), "list"),
-                    FrozenList((TypeRef(span(5, 8, 9), "G"),)),
+                    FrozenList((naming(TypeRef(span(5, 8, 9), "G")),)),
                 )
             ),
         ),
@@ -408,8 +414,8 @@ def test_a_property_declares_its_return_annotation() -> None:
         (b"FrozenList[A | B] | None", "FrozenList[A | B]"),
         (b"Optional[list[A]]", "list[A]"),
         (b"Annotated[Sequence[A], F()]", "Sequence[A]"),
-        (b"A | dict[B, C]", "A | dict[B]"),
-        (b"list[list[A]]", "list[]"),
+        (b"A | dict[B, C]", "A | dict[B, C]"),
+        (b"list[list[A]]", "list[list[A]]"),
     ],
 )
 def test_an_annotation_declares_its_union_members_and_element_types(
@@ -456,10 +462,10 @@ def test_an_iteration_pairs_its_variable_with_its_iterable() -> None:
         b"for y in ys: pass\n[a for a, b in pairs]\n[c for c in f()]\n"
     )
     assert dispatch_of(source).iterations == FrozenList((
-        Iteration(span(1, 12, 13), span(1, 17, 22)),
-        Iteration(span(2, 7, 8), span(2, 17, 21)),
-        Iteration(span(3, 4, 5), span(3, 9, 11)),
-        Iteration(span(5, 7, 8), span(5, 12, 13)),
+        Iteration(span(1, 12, 13), Element(Named(span(1, 17, 22)))),
+        Iteration(span(2, 7, 8), Element(Named(span(2, 17, 21)))),
+        Iteration(span(3, 4, 5), Element(Named(span(3, 9, 11)))),
+        Iteration(span(5, 7, 8), Element(Construction(span(5, 12, 13)))),
     ))
 
 
@@ -531,8 +537,8 @@ def test_an_alias_expands_to_the_classes_it_names() -> None:
         }),
         FrozenOrderedDict(),
     )
-    assert types.members(
-        (HOOK, "src.pkg.Site", FUNCTION, "src.pkg.Other"), UNION_CLASSES
+    assert types.classes(
+        of_refs(HOOK, "src.pkg.Site", FUNCTION, "src.pkg.Other"), UNION_CLASSES
     ) == FrozenOrderedSet((HOOK, GATE, QUIET))
 
 
@@ -667,13 +673,13 @@ def iterated(declared: DeclaredType, form: str) -> FrozenOrderedSet[str]:
                 holding(
                     Elements(
                         TypeRef(FORM, "Sequence"),
-                        FrozenList((TypeRef(ELEMENT, "Hook"),)),
+                        FrozenList((naming(TypeRef(ELEMENT, "Hook")),)),
                     )
                 ),
                 FrozenList(),
             ),
         )),
-        FrozenList((Iteration(VARIABLE, ITERABLE),)),
+        FrozenList((Iteration(VARIABLE, Element(Named(ITERABLE))),)),
         FrozenList(),
     )
     occurrences = (
@@ -711,7 +717,10 @@ def test_a_local_name_takes_the_type_declared_in_its_own_file() -> None:
 
 
 SEQUENCE_OF_HOOKS: Final = holding(
-    Elements(TypeRef(FORM, "Sequence"), FrozenList((TypeRef(ELEMENT, "Hook"),)))
+    Elements(
+        TypeRef(FORM, "Sequence"),
+        FrozenList((naming(TypeRef(ELEMENT, "Hook")),)),
+    )
 )
 
 
@@ -729,7 +738,7 @@ def test_a_variable_over_a_call_takes_the_element_type_it_returns() -> None:
         FrozenList(),
         FrozenList((Declared(ITEMS, SEQUENCE_OF_HOOKS),)),
         FrozenList(),
-        FrozenList((Iteration(VARIABLE, ITERABLE),)),
+        FrozenList((Iteration(VARIABLE, Element(Construction(ITERABLE))),)),
         FrozenList(),
     )
     occurrences = (
@@ -852,3 +861,85 @@ def test_a_variable_over_a_generic_alias_takes_the_element_it_holds() -> None:
 
 def test_a_generic_alias_that_holds_another_type_declares_no_element() -> None:
     assert generic_iteration(span(4, 48, 49)) == FrozenOrderedSet()
+
+
+CONTAINERS: Final = (
+    b"def make(h: Hook) -> Quiet: ...\n"
+    b"def f(m: Mapping[Gate, Hook], n: Mapping[Gate, Sequence[Hook]],"
+    b" hooks: list[Hook]):\n"
+    b"    [str(a) for a in n.get(k, d)]\n"
+    b"    [str(b) for b in m.values()]\n"
+    b"    [str(c) for c in m.keys()]\n"
+    b"    [str(e) for e in sorted(hooks)]\n"
+    b"    g = next(filter(None, map(make, hooks)), None)\n"
+    b"    v = m.get(k)\n"
+)
+CONTAINER_SYMBOLS: Final = FrozenOrderedDict({
+    "make": FUNCTION,
+    "Hook": HOOK,
+    "Quiet": QUIET,
+    "Gate": GATE,
+    "Mapping": MAPPING,
+    "Sequence": SEQUENCE,
+    "list": "scip-python python python-stdlib 3.12 builtins/list#",
+    "m": "f().(m)",
+    "n": "f().(n)",
+    "hooks": "f().(hooks)",
+    "h": "make().(h)",
+    **{name: f"f().({name})" for name in "abcegv"},
+})
+DEFINED: Final = FrozenOrderedSet(("make", "h", "m", "n", "hooks", "g", "v"))
+
+
+def container_words() -> FrozenList[tuple[Span, str, bool]]:
+    return FrozenList(
+        (
+            span(line, word.start(), word.end()),
+            word.group(),
+            row[: word.start()].endswith("for "),
+        )
+        for line, row in enumerate(CONTAINERS.decode().splitlines(), start=1)
+        for word in finditer(r"[A-Za-z_]\w*", row)
+        if word.group() in CONTAINER_SYMBOLS
+    )
+
+
+def container_occurrences() -> FrozenList[Occurrence]:
+    words = container_words()
+    first = FrozenOrderedDict((name, at) for at, name, _ in reversed(words))
+    return FrozenList(
+        occurrence_at(
+            at,
+            CONTAINER_SYMBOLS.get(name, ""),
+            int(looped or (name in DEFINED and first.get(name) == at)),
+        )
+        for at, name, looped in words
+    )
+
+
+@pytest.mark.parametrize(
+    ("variable", "classes"),
+    [
+        ("a", (HOOK,)),
+        ("b", (HOOK,)),
+        ("c", (GATE,)),
+        ("e", (HOOK,)),
+        ("g", (QUIET,)),
+        ("v", (HOOK,)),
+    ],
+)
+def test_a_container_builtin_or_mapping_method_yields_its_declared_part(
+    variable: str, classes: Sequence[str]
+) -> None:
+    types = types_of(
+        dispatch_of(CONTAINERS), container_occurrences(), UNION_CLASSES
+    )
+    assert types.classes_of(f"f().({variable})", UNION_CLASSES) == (
+        FrozenOrderedSet(classes)
+    )
+
+
+def test_a_dispatch_reads_back_as_it_was_written() -> None:
+    found = dispatch_of(CONTAINERS)
+    adapter = TypeAdapter(Dispatch)
+    assert adapter.validate_json(adapter.dump_json(found)) == found
