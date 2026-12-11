@@ -1,5 +1,5 @@
 import re
-from enum import IntEnum
+from enum import IntEnum, StrEnum, auto
 from functools import partial, reduce
 from hashlib import sha256
 from itertools import accumulate, chain, takewhile
@@ -25,11 +25,14 @@ from librarian.core.implicit import (
     DeclaredType,
     Dispatch,
     Dunder,
+    Element,
+    Elements,
     ImplicitCall,
+    Lookup,
     Named,
-    Receiver,
     Rendering,
     TypeAlias,
+    Typed,
     TypeRef,
     dispatch,
     implicit_calls,
@@ -101,6 +104,12 @@ ITERABLE_FORMS: Final = FrozenOrderedSet((
     "typing.MutableMapping",
     "standards_runtime.collections.FrozenList",
     "standards_runtime.collections.FrozenOrderedSet",
+    "standards_runtime.collections.FrozenOrderedDict",
+))
+MAPPING_FORMS: Final = FrozenOrderedSet((
+    "builtins.dict",
+    "typing.Mapping",
+    "typing.MutableMapping",
     "standards_runtime.collections.FrozenOrderedDict",
 ))
 
@@ -948,14 +957,107 @@ def names_of(doc: Document) -> Names:
     )
 
 
+class Part(StrEnum):
+    DECLARED = auto()
+    ELEMENT = auto()
+    VALUE = auto()
+
+
+@final
+@record
+class Of:
+    part: Part
+    of: Ref
+
+
+type Ref = str | Of
+
+
 @final
 @record
 class Resolved:
-    members: FrozenList[str]
-    elements: FrozenList[str]
+    members: FrozenList[Ref]
+    elements: FrozenList[Resolved]
+    values: FrozenList[Resolved]
+
+    def part(self, part: Part) -> FrozenList[Resolved]:
+        match part:
+            case Part.ELEMENT:
+                return self.elements
+            case Part.VALUE:
+                return self.values
+            case Part.DECLARED:
+                return FrozenList((self,))
+            case _:
+                assert_never(part)
 
 
-UNDECLARED: Final = Resolved(members=FrozenList(), elements=FrozenList())
+UNDECLARED: Final = Resolved(
+    members=FrozenList(), elements=FrozenList(), values=FrozenList()
+)
+
+
+def of_refs(*refs: Ref) -> Resolved:
+    return Resolved(
+        members=FrozenList(refs), elements=FrozenList(), values=FrozenList()
+    )
+
+
+@final
+@record
+class Walk:
+    order: FrozenList[Resolved]
+    seen: OrderedSet[Ref]
+
+
+def _standing(ref: Ref, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
+    match ref:
+        case str():
+            return Walk(order=FrozenList((types.standing_for(ref),)), seen=seen)
+        case Of(part=Part.DECLARED, of=str() as symbol):
+            return Walk(
+                order=FrozenList((types.declared.get(symbol, UNDECLARED),)),
+                seen=seen,
+            )
+        case Of(part=Part.DECLARED):
+            return Walk(order=FrozenList(), seen=seen)
+        case Of(part=part, of=of):
+            reached = _reach(of_refs(of), types=types, seen=seen)
+            return Walk(
+                order=FrozenList(
+                    found for each in reached.order for found in each.part(part)
+                ),
+                seen=reached.seen,
+            )
+        case _:
+            assert_never(ref)
+
+
+def _expanded(walk: Walk, member: Ref, *, types: Types) -> Walk:
+    if member in walk.seen:
+        return walk
+    standing = _standing(
+        member, types=types, seen=walk.seen | FrozenOrderedSet((member,))
+    )
+    return Walk(order=standing.order + walk.order, seen=standing.seen)
+
+
+def _visited(walk: Walk, child: Resolved, *, types: Types) -> Walk:
+    reached = _reach(child, types=types, seen=walk.seen)
+    return Walk(order=walk.order + reached.order, seen=reached.seen)
+
+
+def _reach(start: Resolved, *, types: Types, seen: OrderedSet[Ref]) -> Walk:
+    expanded = reduce(
+        partial(_expanded, types=types),
+        reversed(start.members),
+        Walk(order=FrozenList(), seen=seen),
+    )
+    return reduce(
+        partial(_visited, types=types),
+        expanded.order,
+        Walk(order=FrozenList((start,)), seen=expanded.seen),
+    )
 
 
 @final
@@ -968,51 +1070,22 @@ class Types:
     def standing_for(self, key: str) -> Resolved:
         return self.aliases.get(key, self.returns.get(key, UNDECLARED))
 
-    def expanded(self, keys: Sequence[str]) -> FrozenOrderedSet[str]:
-        return reduce(
-            partial(
-                _reached, following=lambda key: self.standing_for(key).members
-            ),
-            keys,
-            FrozenOrderedSet[str](),
-        )
-
-    def members(
-        self, keys: Sequence[str], *, classes: Classes
+    def classes(
+        self, start: Resolved, *, classes: Classes
     ) -> FrozenOrderedSet[str]:
         return FrozenOrderedSet(
             cls
-            for key in self.expanded(keys)
-            if (cls := classes.constructed(key)) is not None
-        )
-
-    def returned(
-        self, symbol: str, *, classes: Classes
-    ) -> FrozenOrderedSet[str]:
-        return self.members(
-            self.returns.get(symbol, UNDECLARED).members, classes=classes
+            for each in _reach(start, types=self, seen=FrozenOrderedSet()).order
+            for member in each.members
+            if isinstance(member, str)
+            and (cls := classes.constructed(member)) is not None
         )
 
     def classes_of(
         self, symbol: str, *, classes: Classes
     ) -> FrozenOrderedSet[str]:
-        return self.members(
-            self.declared.get(symbol, UNDECLARED).members, classes=classes
-        )
-
-    def elements_of(self, symbol: str) -> FrozenList[str]:
-        declared = self.declared.get(
-            symbol, self.returns.get(symbol, UNDECLARED)
-        )
-        return FrozenList(
-            chain(
-                declared.elements,
-                (
-                    element
-                    for key in self.expanded(declared.members)
-                    for element in self.standing_for(key).elements
-                ),
-            )
+        return self.classes(
+            of_refs(Of(part=Part.DECLARED, of=symbol)), classes=classes
         )
 
 
@@ -1035,16 +1108,20 @@ def _type_keys(
     )
 
 
-def _iterable(form: TypeRef, *, names: Names) -> bool:
-    return qualified_class(names.named(form.name)) in ITERABLE_FORMS
+def _form(form: TypeRef, *, names: Names) -> str | None:
+    return qualified_class(names.named(form.name))
 
 
 def _holds_its_parameter(alias: TypeAlias, *, names: Names) -> bool:
     match alias.parameters:
         case [first, *_]:
             return any(
-                _iterable(elements.form, names=names)
-                and FrozenList(ref.text for ref in elements.types)
+                _form(elements.form, names=names) in ITERABLE_FORMS
+                and FrozenList(
+                    ref.text
+                    for argument in elements.arguments
+                    for ref in argument.members
+                )
                 == FrozenList((first,))
                 for elements in alias.aliased.elements
             )
@@ -1065,99 +1142,137 @@ def holders(
     )
 
 
-def resolved(
-    declared: DeclaredType,
-    *,
-    names: Names,
-    classes: Classes,
-    holding: OrderedSet[str],
-) -> Resolved:
-    return Resolved(
-        members=FrozenList(
-            chain(
-                _type_keys(declared.members, names=names, classes=classes),
-                (
-                    symbol
-                    for call in declared.calls
-                    if (symbol := names.symbol_at(call))
-                ),
+def typed_ref(typed: Typed, *, names: Names) -> Ref | None:
+    match typed:
+        case Named(name=name):
+            symbol = names.symbol_at(name)
+            return Of(part=Part.DECLARED, of=symbol) if symbol else None
+        case Construction(callee=callee):
+            return names.symbol_at(callee) or None
+        case Element(iterable=iterable):
+            found = typed_ref(iterable, names=names)
+            return (
+                Of(part=Part.ELEMENT, of=found) if found is not None else None
             )
-        ),
-        elements=FrozenList(
-            key
-            for elements in declared.elements
-            if _iterable(elements.form, names=names)
-            or type_key(elements.form, names=names, classes=classes) in holding
-            for key in _type_keys(elements.types, names=names, classes=classes)
-        ),
-    )
+        case Lookup(mapping=mapping):
+            found = typed_ref(mapping, names=names)
+            return Of(part=Part.VALUE, of=found) if found is not None else None
+        case _:
+            assert_never(typed)
+
+
+@final
+@record
+class Resolver:
+    names: Names
+    classes: Classes
+    holding: OrderedSet[str]
+
+    def _holds(self, elements: Elements) -> bool:
+        return _form(elements.form, names=self.names) in ITERABLE_FORMS or (
+            type_key(elements.form, names=self.names, classes=self.classes)
+            in self.holding
+        )
+
+    def _element(self, elements: Elements) -> FrozenList[Resolved]:
+        match elements.arguments:
+            case [first, *_] if self._holds(elements):
+                return FrozenList((self.resolved(first),))
+            case _:
+                return FrozenList()
+
+    def _value(self, elements: Elements) -> FrozenList[Resolved]:
+        match elements.arguments:
+            case [_, second, *_] if (
+                _form(elements.form, names=self.names) in MAPPING_FORMS
+            ):
+                return FrozenList((self.resolved(second),))
+            case _:
+                return FrozenList()
+
+    def resolved(self, declared: DeclaredType) -> Resolved:
+        return Resolved(
+            members=FrozenList(
+                chain(
+                    _type_keys(
+                        declared.members, names=self.names, classes=self.classes
+                    ),
+                    (
+                        ref
+                        for source in declared.sources
+                        if (ref := typed_ref(source, names=self.names))
+                        is not None
+                    ),
+                )
+            ),
+            elements=FrozenList(
+                found
+                for elements in declared.elements
+                for found in self._element(elements)
+            ),
+            values=FrozenList(
+                found
+                for elements in declared.elements
+                for found in self._value(elements)
+            ),
+        )
 
 
 def declared_types(
     dispatches: Sequence[tuple[Dispatch, Names]], *, classes: Classes
 ) -> Types:
     holding = holders(dispatches, classes=classes)
-    found = Types(
-        declared=FrozenOrderedDict(
-            (
-                symbol,
-                resolved(
-                    declared.declared,
-                    names=names,
-                    classes=classes,
-                    holding=holding,
-                ),
-            )
-            for each, names in dispatches
-            for declared in each.declared
-            if (symbol := names.defined.get(declared.name)) is not None
-        ),
-        aliases=FrozenOrderedDict(
-            (
-                key,
-                resolved(
-                    alias.aliased, names=names, classes=classes, holding=holding
-                ),
-            )
-            for each, names in dispatches
-            for alias in each.aliases
-            if not alias.parameters
-            and (key := type_key(alias.alias, names=names, classes=classes))
-            is not None
-        ),
-        returns=FrozenOrderedDict(
-            (
-                symbol,
-                resolved(
-                    returned.declared,
-                    names=names,
-                    classes=classes,
-                    holding=holding,
-                ),
-            )
-            for each, names in dispatches
-            for returned in each.returns
-            if (symbol := names.defined.get(returned.name)) is not None
-        ),
-    )
-    iterated = FrozenOrderedDict(
-        (
-            variable,
-            Resolved(
-                members=found.elements_of(names.symbol_at(iteration.iterable)),
-                elements=FrozenList(),
-            ),
-        )
+    resolvers = FrozenList(
+        (each, Resolver(names=names, classes=classes, holding=holding))
         for each, names in dispatches
-        for iteration in each.iterations
-        if (variable := names.defined.get(iteration.variable)) is not None
     )
     return Types(
         declared=FrozenOrderedDict(
-            chain(found.declared.items(), iterated.items())
+            chain(
+                (
+                    (symbol, resolver.resolved(declared.declared))
+                    for each, resolver in resolvers
+                    for declared in each.declared
+                    if (symbol := resolver.names.defined.get(declared.name))
+                    is not None
+                ),
+                (
+                    (variable, of_refs(ref))
+                    for each, resolver in resolvers
+                    for iteration in each.iterations
+                    if (
+                        variable := resolver.names.defined.get(
+                            iteration.variable
+                        )
+                    )
+                    is not None
+                    and (
+                        ref := typed_ref(
+                            iteration.element, names=resolver.names
+                        )
+                    )
+                    is not None
+                ),
+            )
         ),
-        aliases=found.aliases,
-        returns=found.returns,
+        aliases=FrozenOrderedDict(
+            (key, resolver.resolved(alias.aliased))
+            for each, resolver in resolvers
+            for alias in each.aliases
+            if not alias.parameters
+            and (
+                key := type_key(
+                    alias.alias, names=resolver.names, classes=classes
+                )
+            )
+            is not None
+        ),
+        returns=FrozenOrderedDict(
+            (symbol, resolver.resolved(returned.declared))
+            for each, resolver in resolvers
+            for returned in each.returns
+            if (symbol := resolver.names.defined.get(returned.name)) is not None
+        ),
     )
 
 
@@ -1169,19 +1284,12 @@ def _constructed(
 
 
 def _receiver_classes(
-    receiver: Receiver, *, names: Names, types: Types, classes: Classes
+    receiver: Typed, *, names: Names, types: Types, classes: Classes
 ) -> FrozenOrderedSet[str]:
-    match receiver:
-        case Named(name=name):
-            return types.classes_of(names.symbol_at(name), classes=classes)
-        case Construction():
-            return _constructed(
-                receiver, names=names, classes=classes
-            ) | types.returned(
-                names.symbol_at(receiver.callee), classes=classes
-            )
-        case _:
-            assert_never(receiver)
+    ref = typed_ref(receiver, names=names)
+    if ref is None:
+        return FrozenOrderedSet()
+    return types.classes(of_refs(ref), classes=classes)
 
 
 def implemented(
