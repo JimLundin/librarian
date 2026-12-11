@@ -230,6 +230,45 @@ def test_changing_an_unselected_file_keeps_the_key() -> None:
     assert _key(_edited("lib/other.py")) == _key(_session())
 
 
+def _listed(digests: Mapping[RepoPath, Digest]) -> KeySession:
+    tree = file_tree(FrozenList(digests))
+    graph = Graph.of(import_graph((), tree=tree), symbols=(), edges=())
+    return KeySession(
+        tree=tree, graph=graph, digests=FrozenOrderedDict(digests)
+    )
+
+
+def _present(session: KeySession) -> Key:
+    claim = Claim(
+        holder=RUN,
+        writes=FrozenList(),
+        reads=FrozenList((
+            Read(
+                selection=Under(directory=session.tree.root),
+                aspect=Aspect.PRESENCE,
+            ),
+        )),
+        intent=INTENT,
+    )
+    return fingerprint(claim, session=session)
+
+
+def test_a_presence_read_keys_which_files_exist_and_not_their_content() -> None:
+    before = _present(_listed(TRACKED))
+    assert _present(_edited("src/app.py")) == before
+    added = FrozenOrderedDict((
+        *TRACKED.items(),
+        (repo_path("new.py"), Digest("e5")),
+    ))
+    assert _present(_listed(added)) != before
+    removed = FrozenOrderedDict(
+        (path, digest)
+        for path, digest in TRACKED.items()
+        if path != repo_path("lib/other.py")
+    )
+    assert _present(_listed(removed)) != before
+
+
 def test_a_digest_outside_the_tree_never_changes_the_key() -> None:
     untracked = FrozenOrderedDict[RepoPath, FileDigest]((
         *TRACKED.items(),
@@ -299,7 +338,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 
 
 def test_a_check_key_hashes_one_canonical_document() -> None:
-    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]]}'
+    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[]}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,

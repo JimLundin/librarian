@@ -2,7 +2,7 @@ from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
 from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Collection, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter
@@ -27,6 +27,7 @@ from librarian.core.graph import (
 from librarian.core.holds import Commit
 from librarian.core.imports import ImportedPath, importable
 from librarian.core.recordings import Recording
+from librarian.core.resync import ChangedRows, Synced
 from librarian.core.scip import (
     IndexContents,
     SymbolHashes,
@@ -36,6 +37,7 @@ from librarian.core.scip import (
 )
 from librarian.core.selection import FileImport
 from librarian.core.symbols import (
+    ID_SEPARATOR,
     Alias,
     Class,
     Constant,
@@ -630,7 +632,7 @@ def _hashes(
 
 
 def _symbols(
-    db: Connection, *, sql: str, parameters: Sequence[str] = ()
+    db: Connection, *, sql: str, parameters: Parameters = ()
 ) -> FrozenList[Symbol]:
     return FrozenList(
         row.symbol
@@ -827,6 +829,26 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
             )
 
 
+def _fixture_rows(
+    db: Connection, *, paths: Sequence[str]
+) -> tuple[FrozenList[FixtureRow], FrozenList[FixtureRequestRow]]:
+    listed = (_paths(paths),)
+    return (
+        fetch(
+            db,
+            adapter=FIXTURES,
+            sql="SELECT id, name FROM graph_fixtures WHERE path IN (SELECT value FROM json_each(?)) ORDER BY id",
+            parameters=listed,
+        ),
+        fetch(
+            db,
+            adapter=FIXTURE_REQUESTS,
+            sql="SELECT requester, name FROM graph_requests WHERE path IN (SELECT value FROM json_each(?)) ORDER BY requester, name",
+            parameters=listed,
+        ),
+    )
+
+
 def _link_fixtures(db: Connection) -> None:
     _ = db.execute("DELETE FROM graph_fixture_edges")
     _ = db.executemany(
@@ -843,6 +865,84 @@ FIXTURE_USES: Final = (
     "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges"
 )
 FIXTURE_USES_TO: Final = "SELECT src, dst, ? AS kind, path, ? AS evidence FROM graph_fixture_edges WHERE dst = ?"
+
+
+def _stored_symbols(
+    db: Connection, *, within: str | None
+) -> FrozenList[Symbol]:
+    return _symbols(
+        db,
+        sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s WHERE ? IS NULL OR s.path IN (SELECT value FROM json_each(?)) ORDER BY s.path, s.start_line, s.start_column, s.id",
+        parameters=(within, within),
+    )
+
+
+SCIP_EDGES: Final = "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
+SCIP_EDGES_TOUCHING: Final = "SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1 AND s.path IN (SELECT value FROM json_each(?)) UNION SELECT e.src, e.dst, e.kind, e.path FROM json_each(?) c CROSS JOIN graph_edges e ON e.dst >= c.value || ? AND e.dst < c.value || ? JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1"
+NAMED: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))"
+NAMED_TOUCHING: Final = "SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND f.path IN (SELECT value FROM json_each(?)) UNION SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND s.path IN (SELECT value FROM json_each(?))"
+AFTER_SEPARATOR: Final = ":;"
+
+
+def _touching(db: Connection, *, within: str | None) -> FrozenList[Edge]:
+    match within:
+        case None:
+            scip = _edges(db, sql=SCIP_EDGES)
+            pairs = fetch(
+                db, adapter=NAME_PAIRS, sql=NAMED, parameters=(DECLARATIONS,)
+            )
+        case paths:
+            scip = _edges(
+                db,
+                sql=SCIP_EDGES_TOUCHING,
+                parameters=(paths, paths, ID_SEPARATOR, AFTER_SEPARATOR),
+            )
+            pairs = fetch(
+                db,
+                adapter=NAME_PAIRS,
+                sql=NAMED_TOUCHING,
+                parameters=(DECLARATIONS, paths, DECLARATIONS, paths),
+            )
+    targets = _by_id(
+        db,
+        symbol_ids=FrozenList(FrozenOrderedSet(pair.target for pair in pairs)),
+    )
+    named = FrozenList(
+        NameLink(src=pair.src, target=target)
+        for pair in pairs
+        if (target := targets.get(pair.target)) is not None
+    )
+    return FrozenList(chain(scip, name_edges(named)))
+
+
+def _fixture_uses(db: Connection) -> FrozenList[Edge]:
+    return _edges(
+        db,
+        sql=FIXTURE_USES,
+        parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value),
+    )
+
+
+def _file_imports(
+    db: Connection, *, within: str | None
+) -> FrozenList[FileImport]:
+    names = fetch(
+        db,
+        adapter=SYMBOL_IMPORTS,
+        sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND (? IS NULL OR n.path IN (SELECT value FROM json_each(?)))",
+        parameters=(DECLARATIONS, within, within),
+    )
+    imported = fetch(
+        db,
+        adapter=IMPORTED_PATHS,
+        sql="SELECT path, target, rooted FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
+        parameters=(within, within),
+    )
+    files = FrozenList(_stored(db))
+    return file_imports(
+        FrozenList(row.symbol_import for row in names),
+        reach=importable(imported, files=files),
+    )
 
 
 @final
@@ -907,10 +1007,16 @@ class GraphStore:
             stored = _stored(db)
             gone = removed(stored, present=present)
             fresh = changed(stored, read=read)
-            _forget(db, paths=(*gone, *(file.path for file in fresh)))
+            paths = FrozenList((*gone, *(file.path for file in fresh)))
+            before = _fixture_rows(db, paths=paths)
+            _forget(db, paths=paths)
             _update_stats(db, files=touched(stored, read=read))
             _insert(db, files=fresh)
-            if fresh or gone:
+            if (
+                gone
+                or any(file.path not in stored for file in fresh)
+                or _fixture_rows(db, paths=paths) != before
+            ):
                 _link_fixtures(db)
             return SyncReport(
                 files=len(present), parsed=len(fresh), removed=len(gone)
@@ -1019,59 +1125,37 @@ class GraphStore:
 
     def stored_symbols(self) -> FrozenList[Symbol]:
         with connect(self.path) as db:
-            return _symbols(
-                db,
-                sql="SELECT s.id, s.kind, s.parent, s.start_line, s.start_column, s.end_line, s.end_column, s.name_line, s.name_column, s.header_hash AS signature, s.body_hash AS body FROM graph_symbols s ORDER BY s.path, s.start_line, s.start_column, s.id",
-            )
+            return _stored_symbols(db, within=None)
 
     def symbol_edges(self) -> FrozenList[Edge]:
         with connect(self.path) as db:
-            scip = _edges(
-                db,
-                sql="SELECT e.src, e.dst, e.kind, e.path FROM graph_edges e JOIN graph_symbols s ON s.id = e.src WHERE s.exact = 1",
+            return FrozenList(
+                chain(_touching(db, within=None), _fixture_uses(db))
             )
-            pairs = fetch(
-                db,
-                adapter=NAME_PAIRS,
-                sql="SELECT n.src, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
-                parameters=(DECLARATIONS,),
-            )
-            targets = _by_id(
-                db,
-                symbol_ids=FrozenList(
-                    FrozenOrderedSet(pair.target for pair in pairs)
-                ),
-            )
-            fixtures = _edges(
-                db,
-                sql=FIXTURE_USES,
-                parameters=(EdgeKind.CALL.value, Evidence.FIXTURE.value),
-            )
-        named = FrozenList(
-            NameLink(src=pair.src, target=target)
-            for pair in pairs
-            if (target := targets.get(pair.target)) is not None
-        )
-        return FrozenList(chain(scip, name_edges(named), fixtures))
 
     def file_imports(self) -> FrozenList[FileImport]:
         with connect(self.path) as db:
-            names = fetch(
-                db,
-                adapter=SYMBOL_IMPORTS,
-                sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?))",
-                parameters=(DECLARATIONS,),
+            return _file_imports(db, within=None)
+
+    def synced(self) -> Synced:
+        with connect(self.path) as db:
+            return Synced(
+                index=_meta(db, key="stamp"),
+                files=FrozenOrderedDict(
+                    (path, file.hash) for path, file in _stored(db).items()
+                ),
             )
-            imported = fetch(
-                db,
-                adapter=IMPORTED_PATHS,
-                sql="SELECT path, target, rooted FROM graph_imports",
+
+    def changed_rows(self, paths: Collection[RepoPath]) -> ChangedRows:
+        within = _paths(str(path) for path in paths)
+        with connect(self.path) as db:
+            return ChangedRows(
+                paths=FrozenOrderedSet(paths),
+                imports=_file_imports(db, within=within),
+                symbols=_stored_symbols(db, within=within),
+                touching=_touching(db, within=within),
+                fixtures=_fixture_uses(db),
             )
-            files = FrozenList(_stored(db))
-        return file_imports(
-            FrozenList(row.symbol_import for row in names),
-            reach=importable(imported, files=files),
-        )
 
     def record(self, run: str, *, recordings: Sequence[Recording]) -> None:
         with transaction(self.path) as db:

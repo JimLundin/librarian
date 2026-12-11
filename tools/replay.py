@@ -21,6 +21,7 @@ from std.collections import (
 
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
+from librarian.core.packages import DuplicatePackage
 from librarian.core.tree import ROOT, File, InvalidPath, RepoPath, Segment
 from librarian.shell.application import (
     DB_ENV,
@@ -280,8 +281,8 @@ def _rebuilt(librarian: Librarian) -> float:
 
 def _refreshed(librarian: Librarian) -> Keys:
     match Keys.opened(librarian):
-        case InvalidPath() as invalid:
-            raise SystemExit(str(invalid))
+        case InvalidPath() | DuplicatePackage() as failed:
+            raise SystemExit(str(failed))
         case keys:
             return keys
 

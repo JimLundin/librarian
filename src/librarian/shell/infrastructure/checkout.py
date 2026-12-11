@@ -257,9 +257,13 @@ class Checkout:
     def tracked_files(self, *, untracked: bool = False) -> FrozenList[str]:
         tracked = self._indexed()
         new = (
-            path
-            for path, flags in self.repository.status().items()
-            if untracked and flags & GIT_STATUS_WT_NEW
+            (
+                path
+                for path, flags in self.repository.status().items()
+                if flags & GIT_STATUS_WT_NEW
+            )
+            if untracked
+            else ()
         )
         return FrozenList(sorted(FrozenOrderedSet((*tracked, *new))))
 

@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Final, Protocol, final
 lazy from collections.abc import (
     Callable,
+    Collection,
     Container,
     Iterable,
     Mapping,
@@ -45,7 +46,8 @@ from librarian.core.packages import (
     package_graph,
 )
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
-from librarian.core.selection import Graph, import_graph
+from librarian.core.resync import Since, resynced
+from librarian.core.selection import Graph, import_graph, tree_files
 from librarian.core.symbols import Symbol, SymbolId, extract
 from librarian.core.sync import Refresh, graphed, read_files
 from librarian.core.tree import (
@@ -75,6 +77,7 @@ lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.packages import Manifest, PackageGraph
 lazy from librarian.core.recordings import Start
+lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import FileImport
 lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
@@ -209,6 +212,10 @@ class SymbolGraph(Protocol):
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
     def file_imports(self) -> FrozenList[FileImport]: ...
+
+    def changed_rows(self, paths: Collection[RepoPath]) -> ChangedRows: ...
+
+    def synced(self) -> Synced: ...
 
     def edges_to(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
@@ -525,7 +532,40 @@ class Librarian:
             digests=self.checkout.digests(tree),
         )
 
-    def keys(self) -> KeySession | InvalidPath | DuplicatePackage:
+    def keys(
+        self, *, since: Since | None = None
+    ) -> KeySession | InvalidPath | DuplicatePackage:
+        match since:
+            case Since(session=session, changed=changed) if self._same_files(
+                session.tree
+            ):
+                return self._resynced(session, changed=changed)
+            case _:
+                return self._opened()
+
+    def _resynced(
+        self, session: KeySession, *, changed: Collection[RepoPath]
+    ) -> KeySession | DuplicatePackage:
+        tree = session.tree
+        match package_graph(self._manifests(tree), tree=tree):
+            case DuplicatePackage() as duplicate:
+                return duplicate
+            case packages:
+                rows = self.graph.changed_rows(changed)
+                graph = resynced(session.graph, rows=rows, tree=tree)
+                return KeySession(
+                    tree=tree,
+                    graph=replace(graph, packages=packages),
+                    digests=self.checkout.digests(tree),
+                )
+
+    def _same_files(self, tree: FileTree) -> bool:
+        tracked = FrozenOrderedSet(self.checkout.tracked_files())
+        return tracked == FrozenOrderedSet(
+            str(file.path) for file in tree_files(tree)
+        )
+
+    def _opened(self) -> KeySession | InvalidPath | DuplicatePackage:
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid

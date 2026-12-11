@@ -53,6 +53,7 @@ class Aspect(StrEnum):
     BODY = auto()
     SIGNATURE = auto()
     MEMBERS = auto()
+    PRESENCE = auto()
 
     def clashes(self, other: Aspect) -> bool:
         return (self, other) in CLASHES
@@ -65,6 +66,8 @@ CLASHES: Final = FrozenOrderedSet((
     (Aspect.SIGNATURE, Aspect.SIGNATURE),
     (Aspect.SIGNATURE, Aspect.MEMBERS),
     (Aspect.MEMBERS, Aspect.SIGNATURE),
+    (Aspect.PRESENCE, Aspect.MEMBERS),
+    (Aspect.MEMBERS, Aspect.PRESENCE),
 ))
 
 
@@ -274,6 +277,7 @@ class _Document:
     holder: _AgentDocument | _CheckDocument
     symbols: FrozenList[FrozenList[str]]
     files: FrozenList[tuple[str, FileDigest]]
+    present: FrozenList[str]
 
 
 def _holder(holder: Holder) -> _AgentDocument | _CheckDocument:
@@ -329,6 +333,8 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             return FrozenList((name, aspect, *_bodied(symbol)))
         case Aspect.MEMBERS:
             return FrozenList((name, aspect, *_members(symbol, graph=graph)))
+        case Aspect.PRESENCE:
+            return FrozenList((name, aspect))
         case _:
             assert_never(aspect)
 
@@ -346,14 +352,22 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     )
     files = FrozenOrderedDict(
         (str(file.path), digest)
-        for _, nodes in found
+        for aspect, nodes in found
+        if aspect is not Aspect.PRESENCE
         for file in files_of(nodes)
         if (digest := session.digests.get(file.path)) is not None
+    )
+    present = FrozenOrderedSet(
+        str(file.path)
+        for aspect, nodes in found
+        if aspect is Aspect.PRESENCE
+        for file in files_of(nodes)
     )
     document = _Document(
         holder=_holder(claim.holder),
         symbols=FrozenList(sorted(symbols)),
         files=FrozenList((path, files[path]) for path in sorted(files)),
+        present=FrozenList(sorted(present)),
     )
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())

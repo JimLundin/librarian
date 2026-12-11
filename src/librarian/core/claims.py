@@ -222,7 +222,11 @@ def hold_of(held: Held, *, tree: FileTree) -> Hold:
 def _aspects(symbol: Symbol) -> FrozenOrderedSet[Aspect]:
     match symbol:
         case Class():
-            return FrozenOrderedSet(Aspect)
+            return FrozenOrderedSet((
+                Aspect.BODY,
+                Aspect.SIGNATURE,
+                Aspect.MEMBERS,
+            ))
         case Function() | Constant():
             return FrozenOrderedSet((Aspect.BODY, Aspect.SIGNATURE))
         case Contract() | Alias():

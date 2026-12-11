@@ -1,27 +1,31 @@
 import os
+from dataclasses import replace
 from typing import Protocol, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
+from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import reads_for_test
+from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.holds import CheckRun
+lazy from librarian.core.holds import CheckRun, Read
 lazy from librarian.core.keys import Key
 lazy from librarian.core.recordings import Recording
-lazy from librarian.core.selection import Selection
+lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath
 
 
 class Recordings(Protocol):
     def recording(self, test: RepoPath) -> Recording | None: ...
+
+    def synced(self) -> Synced: ...
 
 
 class Application(Protocol):
@@ -30,7 +34,9 @@ class Application(Protocol):
 
     def refresh(self) -> Refresh: ...
 
-    def keys(self) -> KeySession | InvalidPath | DuplicatePackage: ...
+    def keys(
+        self, *, since: Since | None = None
+    ) -> KeySession | InvalidPath | DuplicatePackage: ...
 
 
 class Opener(Protocol):
@@ -43,6 +49,7 @@ class Opener(Protocol):
 @record
 class Keys:
     session: KeySession
+    synced: Synced
     librarian: Application
 
     @classmethod
@@ -60,31 +67,42 @@ class Keys:
         cls, librarian: Application
     ) -> Keys | InvalidPath | DuplicatePackage:
         _ = librarian.refresh()
+        synced = librarian.graph.synced()
         match librarian.keys():
             case InvalidPath() | DuplicatePackage() as failed:
                 return failed
             case session:
-                return cls(session=session, librarian=librarian)
+                return cls(session=session, synced=synced, librarian=librarian)
+
+    def refreshed(self) -> Keys | InvalidPath | DuplicatePackage:
+        librarian = self.librarian
+        _ = librarian.refresh()
+        synced = librarian.graph.synced()
+        match resync_paths(self.synced, after=synced):
+            case FrozenOrderedSet() as changed:
+                since = Since(session=self.session, changed=changed)
+            case _:
+                since = None
+        match librarian.keys(since=since):
+            case InvalidPath() | DuplicatePackage() as failed:
+                return failed
+            case session:
+                return replace(self, session=session, synced=synced)
 
     @property
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def key(self, run: CheckRun, *, reads: Selection) -> Key:
-        return self._key(
-            run, reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),))
-        )
-
     def test_key(self, run: CheckRun, *, test: File) -> Key:
         recording = self.librarian.graph.recording(test.path)
-        return self._key(
+        return self.key(
             run,
             reads=reads_for_test(
                 test, recording=recording, session=self.session
             ),
         )
 
-    def _key(self, run: CheckRun, *, reads: Sequence[Read]) -> Key:
+    def key(self, run: CheckRun, *, reads: Sequence[Read]) -> Key:
         claim = Claim(
             holder=run,
             writes=FrozenList(),
