@@ -2,7 +2,7 @@ from asyncio import run
 from collections.abc import Mapping
 from typing import Final
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pydantic import JsonValue
 
 from librarian.shell.interfaces.mcp import build_server

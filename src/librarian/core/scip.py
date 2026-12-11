@@ -6,7 +6,7 @@ from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import (
+from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
@@ -97,9 +97,9 @@ ITERABLE_FORMS: Final = FrozenOrderedSet((
     "typing.MutableSet",
     "typing.Mapping",
     "typing.MutableMapping",
-    "ordered.types.FrozenList",
-    "ordered.types.FrozenOrderedSet",
-    "ordered.types.FrozenOrderedDict",
+    "standards_runtime.collections.FrozenList",
+    "standards_runtime.collections.FrozenOrderedSet",
+    "standards_runtime.collections.FrozenOrderedDict",
 ))
 
 

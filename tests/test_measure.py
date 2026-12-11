@@ -1,6 +1,6 @@
 from typing import Final
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.symbols import (

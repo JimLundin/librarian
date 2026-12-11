@@ -2,7 +2,7 @@ from typing import Final
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedSet
 
 from librarian.core.edges import EdgeKind
 from librarian.core.selection import Exactly, Imports, Under

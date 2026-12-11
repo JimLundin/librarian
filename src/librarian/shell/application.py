@@ -11,7 +11,7 @@ lazy from collections.abc import (
 )
 lazy from pathlib import PurePath
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.check import (

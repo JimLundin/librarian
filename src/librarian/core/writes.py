@@ -3,7 +3,7 @@ from pathlib import PurePath
 from typing import Final, NotRequired, TypedDict, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedSet
 from pydantic import JsonValue
 
 lazy from librarian.core.check import Decision

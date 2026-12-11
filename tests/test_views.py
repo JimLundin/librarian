@@ -1,6 +1,6 @@
 from typing import Final
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.claims import (
     ClaimResult,

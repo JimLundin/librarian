@@ -4,7 +4,7 @@ from typing import Protocol, final
 lazy from collections.abc import Callable, Mapping, Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.holds import Aspect, Claim, Intent, Read, fingerprint
 from librarian.core.keys import KeySession

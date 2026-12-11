@@ -4,7 +4,7 @@ lazy from collections.abc import Sequence
 
 from hypothesis import given
 from hypothesis import strategies as st
-from ordered.types import FrozenList, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.selection import (
     Closure,

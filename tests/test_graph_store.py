@@ -1,7 +1,7 @@
 from typing import Final
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence

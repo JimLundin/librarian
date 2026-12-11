@@ -5,7 +5,7 @@ description = "Symbol-level holds for parallel coding agents (part of Orchestra)
 readme = "README.md"
 requires-python = ">=3.15"
 dependencies = [
-    "ordered",
+    "standards-runtime",
     "tree-sitter>=0.23",
     "tree-sitter-python>=0.23",
     "tree-sitter-typescript>=0.23",
@@ -35,7 +35,7 @@ dev = [
 required-version = ">=0.13"
 
 [tool.uv.sources]
-ordered = { git = "https://github.com/orchestra-dev/standards", subdirectory = "python/ordered", rev = "5f75dc61868c88ae1698d8adcbb17562ff349013" }
+standards-runtime = { git = "https://github.com/orchestra-dev/standards", subdirectory = "packages/runtime", rev = "06a1dd78cb00d8ad98b0e48a3d550ea595f41c7e" }
 
 [tool.importlinter]
 root_package = "librarian"

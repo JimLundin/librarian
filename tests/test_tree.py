@@ -5,7 +5,7 @@ lazy from pathlib import Path
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.tree import (
     ROOT,

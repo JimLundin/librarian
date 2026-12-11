@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import NewType, final
 
-from ordered.types import FrozenOrderedDict
+from standards_runtime.collections import FrozenOrderedDict
 
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.selection import Graph

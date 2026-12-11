@@ -3,7 +3,7 @@ lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.indexers import INDEXERS, IndexPlan, missing_message
 from librarian.shell.interfaces.rebuild import NOT_A_REPOSITORY, OK, USAGE, main

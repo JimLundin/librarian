@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from typing import Final, final, override
 lazy from collections.abc import Mapping
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.symbols import (
     SymbolId,

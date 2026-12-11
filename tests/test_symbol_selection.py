@@ -5,8 +5,8 @@ lazy from pathlib import Path
 
 from hypothesis import given
 from hypothesis import strategies as st
-from ordered.types import FrozenList, FrozenOrderedSet
-lazy from ordered.types import OrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind

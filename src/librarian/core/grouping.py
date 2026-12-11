@@ -1,6 +1,6 @@
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedDict, FrozenOrderedSet
 
 
 def group[K, V](

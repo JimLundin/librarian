@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from typing import Annotated, Final, NewType, final, override
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import PlainSerializer, PlainValidator
 
 from librarian.core.grouping import group

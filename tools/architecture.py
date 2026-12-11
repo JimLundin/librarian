@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final
 
 import grimp
-from ordered.types import FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedSet
 
 README: Final = Path("README.md")
 START: Final = (

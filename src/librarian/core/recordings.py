@@ -2,8 +2,8 @@ from dataclasses import dataclass
 from typing import final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
-lazy from ordered.types import OrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind

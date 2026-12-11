@@ -3,7 +3,7 @@ lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import Decision
 from librarian.core.codemap import CodeMap, page, summary

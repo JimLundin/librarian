@@ -3,9 +3,9 @@ from fnmatch import fnmatchcase
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import Json
-lazy from ordered.types import OrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.claims import hold_of
 from librarian.core.digests import Digest

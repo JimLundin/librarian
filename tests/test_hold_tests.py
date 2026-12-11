@@ -1,7 +1,7 @@
 from hashlib import sha256
 from typing import Final
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.claims import Edit, Held, Terms

@@ -6,7 +6,7 @@ from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter
 
 from librarian.core.affects import RecordedTest

@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
 from librarian.core.edges import Edge, EdgeKind, Evidence

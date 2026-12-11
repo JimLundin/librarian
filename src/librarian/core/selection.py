@@ -3,8 +3,8 @@ from itertools import accumulate, chain, islice, takewhile
 from typing import Final, NewType, final
 lazy from collections.abc import Callable, Container, Iterable, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from ordered.types import OrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.grouping import group
 from librarian.core.tree import (

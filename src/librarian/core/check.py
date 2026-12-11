@@ -3,7 +3,7 @@ from itertools import chain
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.claims import Edit, Module, describe
 from librarian.core.diff import Change, ChangeKind, diff_symbols, source_symbols

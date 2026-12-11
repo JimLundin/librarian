@@ -2,7 +2,7 @@ from hashlib import sha256
 from typing import Final
 
 import pytest
-from ordered.types import FrozenList, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.names import references

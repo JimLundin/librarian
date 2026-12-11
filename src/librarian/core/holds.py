@@ -5,8 +5,8 @@ from json import dumps
 from typing import Final, NewType, assert_never, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-lazy from ordered.types import OrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind

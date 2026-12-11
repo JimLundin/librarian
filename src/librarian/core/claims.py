@@ -2,9 +2,9 @@ from dataclasses import dataclass, field, replace
 from typing import Final, assert_never, final, override
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import Json
-lazy from ordered.types import OrderedSet
+lazy from standards_runtime.collections import OrderedSet
 
 from librarian.core.holds import (
     Agent,

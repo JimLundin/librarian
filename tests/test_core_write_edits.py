@@ -1,7 +1,7 @@
 from pathlib import PurePath
 from typing import Final
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.writes import (
     EditInput,

@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from typing import assert_never, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.symbols import (
     Alias,

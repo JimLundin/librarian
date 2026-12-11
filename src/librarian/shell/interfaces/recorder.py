@@ -14,7 +14,7 @@ lazy from collections.abc import (
 lazy from types import CodeType
 
 import pytest
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 lazy from librarian.shell.application import Librarian, record
 

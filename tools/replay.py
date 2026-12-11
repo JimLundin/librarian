@@ -10,7 +10,7 @@ from tempfile import mkdtemp
 from time import monotonic
 from typing import Final, assert_never, final
 
-from ordered.types import (
+from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,

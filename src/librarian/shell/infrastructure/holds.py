@@ -6,7 +6,7 @@ lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pydantic import TypeAdapter
 
 from librarian.core.claims import (

@@ -3,7 +3,7 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.scip import (
     IndexContents,

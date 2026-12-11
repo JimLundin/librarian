@@ -1,7 +1,7 @@
 from typing import Final
 
 import pytest
-from ordered.types import FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import proposed
 from librarian.core.diff import ChangeKind

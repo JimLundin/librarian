@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Final, TypedDict, final
 lazy from collections.abc import Callable
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pydantic import TypeAdapter
 from pygit2 import Repository, discover_repository
 

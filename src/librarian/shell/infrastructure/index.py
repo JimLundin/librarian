@@ -22,7 +22,7 @@ from sys import executable
 from typing import Final, Protocol, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import TypeAdapter, ValidationError
 
 from librarian.core.graph import NO_INDEX

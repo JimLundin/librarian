@@ -1,7 +1,7 @@
 from typing import Annotated, Final, get_args
 lazy from collections.abc import Mapping
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pydantic import (
     GetCoreSchemaHandler,
     GetPydanticSchema,

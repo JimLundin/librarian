@@ -3,7 +3,7 @@ from typing import final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.holds import AgentName, Aspect, Intent

@@ -3,7 +3,7 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pygit2 import Repository, Signature, init_repository
 
 from librarian.core.digests import Digest

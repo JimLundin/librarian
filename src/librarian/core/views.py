@@ -1,7 +1,7 @@
 from typing import NotRequired, TypedDict
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.claims import describe, target_id
 from librarian.core.edges import Edge, Evidence

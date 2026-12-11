@@ -7,7 +7,7 @@ from typing import Final, assert_never, final
 import tree_sitter_python
 import tree_sitter_rust
 import tree_sitter_typescript
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Language, Node, Parser, Tree
 
 

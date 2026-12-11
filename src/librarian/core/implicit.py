@@ -4,7 +4,7 @@ from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
 from librarian.core.languages import PYTHON, parse, spec_for, text

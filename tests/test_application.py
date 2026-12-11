@@ -3,7 +3,7 @@ from pathlib import Path
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.diff import ChangeKind

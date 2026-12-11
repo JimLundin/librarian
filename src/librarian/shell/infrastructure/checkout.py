@@ -5,7 +5,7 @@ from typing import Final, final
 lazy from collections.abc import Iterable, Sequence
 lazy from pathlib import PurePath
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pygit2 import (
     GIT_STATUS_CONFLICTED,
     GIT_STATUS_WT_DELETED,

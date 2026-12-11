@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 from typing import Final, TypedDict, final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedSet
 
 lazy from librarian.core.scip import IndexMeta
 lazy from librarian.core.wire import Listed

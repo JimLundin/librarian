@@ -7,7 +7,7 @@ from re import compile as pattern
 from statistics import median
 from typing import Final, assert_never, final
 
-from ordered.types import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.keys import Key
 from librarian.core.tree import File, FileTree, Language, RepoPath, Role

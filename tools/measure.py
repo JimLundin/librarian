@@ -15,7 +15,7 @@ from typing import Final, final
 
 import pytest
 from coverage import Coverage, CoverageData
-from ordered.types import (
+from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,

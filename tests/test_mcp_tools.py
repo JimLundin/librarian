@@ -3,7 +3,7 @@ from pathlib import PurePath
 from typing import Final
 
 import pytest
-from ordered.types import FrozenList, FrozenOrderedDict
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.claims import Terms, UnknownSymbol
 from librarian.core.diff import Change, ChangeKind

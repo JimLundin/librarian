@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from typing import final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.claims import hold_of
 from librarian.core.diff import CONTRACT_CHANGES, Change, ChangeKind

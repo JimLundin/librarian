@@ -2,7 +2,7 @@ from typing import Final
 lazy from pathlib import Path
 
 import pytest
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 
 from librarian.core.selection import (
     Closure,

@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 from typing import Final
 lazy from collections.abc import Sequence
 
-from ordered.types import FrozenList
+from standards_runtime.collections import FrozenList
 from pygit2 import Signature, init_repository
 
 from librarian.core.indexers import plan

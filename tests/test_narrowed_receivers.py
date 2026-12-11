@@ -1,7 +1,7 @@
 from typing import Final
 
 import pytest
-from ordered.types import FrozenOrderedSet
+from standards_runtime.collections import FrozenOrderedSet
 
 from librarian.core.symbols import SymbolId
 from tests.recorded import recorded_repo
