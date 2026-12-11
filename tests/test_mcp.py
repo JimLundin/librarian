@@ -2,8 +2,8 @@ from asyncio import run
 from collections.abc import Mapping
 from typing import Final
 
-from standards_runtime.collections import FrozenList
 from pydantic import JsonValue
+from standards_runtime.collections import FrozenList
 
 from librarian.shell.interfaces.mcp import build_server
 from tests.fakes import FakeApplication

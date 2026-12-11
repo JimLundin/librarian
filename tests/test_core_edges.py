@@ -1,5 +1,9 @@
 import pytest
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.edges import Edge, EdgeKind, of_kinds
 from librarian.core.grouping import group
@@ -18,14 +22,30 @@ from tests.support import repo_path, symbol
 
 def test_edges_of_kinds_filter_and_sort_by_source_target_and_kind() -> None:
     a, b = repo_path("a.py"), repo_path("b.py")
-    late = Edge(symbol("b.py::b"), symbol("b.py::x"), EdgeKind.CALL, b)
-    typed = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.TYPE, a)
-    called = Edge(symbol("a.py::a"), symbol("b.py::y"), EdgeKind.CALL, a)
-    member = Edge(symbol("a.py::a"), symbol("b.py::x"), EdgeKind.MEMBER, a)
+    late = Edge(
+        src=symbol("b.py::b"), dst=symbol("b.py::x"), kind=EdgeKind.CALL, path=b
+    )
+    typed = Edge(
+        src=symbol("a.py::a"), dst=symbol("b.py::y"), kind=EdgeKind.TYPE, path=a
+    )
+    called = Edge(
+        src=symbol("a.py::a"), dst=symbol("b.py::y"), kind=EdgeKind.CALL, path=a
+    )
+    member = Edge(
+        src=symbol("a.py::a"),
+        dst=symbol("b.py::x"),
+        kind=EdgeKind.MEMBER,
+        path=a,
+    )
     edges = (late, typed, called, member)
-    assert of_kinds(edges, None) == FrozenList((member, called, typed, late))
-    assert of_kinds(edges, (EdgeKind.CALL,)) == FrozenList((called, late))
-    assert of_kinds(edges, ()) == FrozenList()
+    assert of_kinds(edges, kinds=None) == FrozenList((
+        member,
+        called,
+        typed,
+        late,
+    ))
+    assert of_kinds(edges, kinds=(EdgeKind.CALL,)) == FrozenList((called, late))
+    assert of_kinds(edges, kinds=()) == FrozenList()
 
 
 def test_group_keeps_first_seen_order_and_drops_repeats() -> None:
@@ -58,7 +78,7 @@ def test_a_path_picks_the_language_of_its_suffix() -> None:
 def test_each_language_parses_its_own_grammar(
     spec: LanguageSpec, source: bytes, root: str
 ) -> None:
-    tree = parse(spec, source)
+    tree = parse(spec, source=source)
     assert tree.root_node.type == root
     assert not tree.root_node.has_error
     assert text(tree.root_node) == source.decode()

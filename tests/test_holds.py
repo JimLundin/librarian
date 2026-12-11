@@ -62,8 +62,10 @@ def _symbol(text: str) -> Function:
     return Function(
         id=symbol(text),
         parent=None,
-        span=Span(Position(1, 0), Position(2, 0)),
-        name_at=Position(1, 4),
+        span=Span(
+            start=Position(line=1, column=0), end=Position(line=2, column=0)
+        ),
+        name_at=Position(line=1, column=4),
         signature=Digest("signature"),
         body=Digest("body"),
     )
@@ -75,15 +77,15 @@ LEAF: Final = _symbol("src/b.py::leaf")
 MODEL: Final = Class(
     id=symbol("src/b.py::Model"),
     parent=None,
-    span=Span(Position(1, 0), Position(2, 0)),
-    name_at=Position(1, 6),
+    span=Span(start=Position(line=1, column=0), end=Position(line=2, column=0)),
+    name_at=Position(line=1, column=6),
     signature=Digest("signature"),
     body=Digest("body"),
 )
 SYMBOLS: Final = FrozenList((RUN, HELPER, LEAF, MODEL))
 EDGES: Final = FrozenList((
-    Edge(RUN.id, HELPER.id, EdgeKind.CALL, RUN.id.path),
-    Edge(HELPER.id, LEAF.id, EdgeKind.CALL, HELPER.id.path),
+    Edge(src=RUN.id, dst=HELPER.id, kind=EdgeKind.CALL, path=RUN.id.path),
+    Edge(src=HELPER.id, dst=LEAF.id, kind=EdgeKind.CALL, path=HELPER.id.path),
 ))
 DIGESTS: Final = FrozenOrderedDict[RepoPath, Digest](
     (path, Digest("content")) for path in PATHS

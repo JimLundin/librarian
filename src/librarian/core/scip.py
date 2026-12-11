@@ -1,10 +1,10 @@
-import hashlib
 import re
-from dataclasses import dataclass
 from enum import IntEnum
-from itertools import chain
-from typing import Final, assert_never, final
-lazy from collections.abc import Mapping, Sequence
+from functools import partial, reduce
+from hashlib import sha256
+from itertools import accumulate, chain, takewhile
+from typing import Final, assert_never, final, override
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 
 from standards_runtime.collections import (
     FrozenList,
@@ -12,6 +12,8 @@ from standards_runtime.collections import (
     FrozenOrderedSet,
     OrderedSet,
 )
+from standards_runtime.records import error, record
+from standards_runtime.results import Err, Ok, Result, collected
 
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, kind_for_target
@@ -110,27 +112,44 @@ class Wire(IntEnum):
     FIXED32 = 5
 
 
+FIXED_WIDTHS: Final = FrozenOrderedDict[int, int]({
+    Wire.FIXED64: 8,
+    Wire.FIXED32: 4,
+})
+
+
 @final
+@error
 class TruncatedVarintError(ValueError):
-    def __init__(self) -> None:
-        super().__init__("truncated varint")
+    @override
+    def __str__(self) -> str:
+        return "truncated varint"
 
 
 @final
+@error
 class UnsupportedWireError(ValueError):
-    def __init__(self, wire: int) -> None:
-        super().__init__(f"unsupported wire type {wire}")
+    wire: int
+
+    @override
+    def __str__(self) -> str:
+        return f"unsupported wire type {self.wire}"
+
+
+type DecodeError = TruncatedVarintError | UnsupportedWireError
+type Decoded[T] = Result[T, DecodeError]
+type Read[T] = Decoded[tuple[T, int]]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Field:
     number: int
     value: int | bytes
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Occurrence:
     symbol: str
     roles: int
@@ -151,14 +170,14 @@ class Occurrence:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Implementation:
     implementer: str
     implemented: str
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Document:
     relative_path: str
     occurrences: FrozenList[Occurrence]
@@ -166,7 +185,7 @@ class Document:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Snapshot:
     path: WirePath
     hash: str
@@ -178,7 +197,7 @@ class Snapshot:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class IndexMeta:
     commit: str | None
     files: Listed[Snapshot]
@@ -189,7 +208,7 @@ class IndexMeta:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class SymbolHashes:
     id: WireId
     signature: Digest
@@ -197,7 +216,7 @@ class SymbolHashes:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Target:
     symbol: Declaration | TopLevel
     own: bool
@@ -216,7 +235,7 @@ class Target:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Container:
     path: RepoPath
     symbols: FrozenList[Declaration]
@@ -225,7 +244,7 @@ class Container:
     snapshot: Snapshot
 
     def owners(self, at: Position) -> FrozenList[SymbolId]:
-        match innermost(self.symbols, at):
+        match innermost(self.symbols, position=at):
             case None:
                 return FrozenList((self.toplevel.id,))
             case owner:
@@ -236,57 +255,101 @@ class Container:
                 )
 
 
-def _varint(buf: bytes, start: int) -> tuple[int, int]:
-    result = 0
-    for offset, byte in enumerate(memoryview(buf)[start:]):
-        result |= (byte & 0x7F) << (7 * offset)
-        if not byte & 0x80:
-            return result, start + offset + 1
-    raise TruncatedVarintError
+def _then[T, U](
+    decoded: Decoded[T], *, step: Callable[[T], Decoded[U]]
+) -> Decoded[U]:
+    match decoded:
+        case Ok(value=value):
+            return step(value)
+        case failed:
+            return failed
 
 
-def _field(buf: bytes, start: int) -> tuple[Field, int]:
-    tag, index = _varint(buf, start)
-    number, wire = tag >> 3, tag & 7
-    match wire:
-        case Wire.VARINT:
-            value, end = _varint(buf, index)
-            return Field(number, value), end
-        case Wire.LENGTH:
-            size, begin = _varint(buf, index)
-            return Field(number, buf[begin : begin + size]), begin + size
-        case Wire.FIXED64:
-            return Field(number, buf[index : index + 8]), index + 8
-        case Wire.FIXED32:
-            return Field(number, buf[index : index + 4]), index + 4
+def _varint(buf: bytes, *, start: int) -> Read[int]:
+    data = memoryview(buf)[start:]
+    size = next(
+        (offset + 1 for offset, byte in enumerate(data) if not byte & 0x80), 0
+    )
+    if not size:
+        return Err(error=TruncatedVarintError())
+    value = sum(
+        (byte & 0x7F) << (7 * offset) for offset, byte in enumerate(data[:size])
+    )
+    return Ok(value=(value, start + size))
+
+
+def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
+    tag, start = tagged
+    number = tag >> 3
+    match tag & 7, _varint(buf, start=start):
+        case Wire.VARINT, Ok(value=(value, end)):
+            return Ok(value=(Field(number=number, value=value), end))
+        case Wire.LENGTH, Ok(value=(size, begin)):
+            end = begin + size
+            return Ok(value=(Field(number=number, value=buf[begin:end]), end))
+        case Wire.VARINT | Wire.LENGTH, Err() as failed:
+            return failed
+        case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
+            end = start + width
+            return Ok(value=(Field(number=number, value=buf[start:end]), end))
+        case wire, _:
+            return Err(error=UnsupportedWireError(wire=wire))
+
+
+def _field(buf: bytes, *, start: int) -> Read[Field]:
+    return _then(
+        _varint(buf, start=start),
+        step=lambda tagged: _payload(buf, tagged=tagged),
+    )
+
+
+def _after[T](
+    read: Read[T] | None, *, reader: Callable[[int], Read[T]], size: int
+) -> Read[T] | None:
+    match read:
+        case Ok(value=(_, end)) if end < size:
+            return reader(end)
         case _:
-            raise UnsupportedWireError(wire)
+            return None
 
 
-def fields(buf: bytes) -> FrozenList[Field]:
-    found: list[Field] = []
-    index = 0
-    while index < len(buf):
-        field, index = _field(buf, index)
-        found.append(field)
-    return FrozenList(found)
+def _item[T](read: tuple[T, int]) -> Decoded[T]:
+    item, _ = read
+    return Ok(value=item)
+
+
+def _repeated[T](
+    reader: Callable[[int], Read[T]], *, size: int
+) -> Decoded[FrozenList[T]]:
+    reads = accumulate(
+        range(size),
+        lambda read, _: _after(read, reader=reader, size=size),
+        initial=reader(0) if size else None,
+    )
+    return collected(
+        _then(read, step=_item)
+        for read in takewhile(lambda read: read is not None, reads)
+        if read is not None
+    )
+
+
+def fields(buf: bytes) -> Decoded[FrozenList[Field]]:
+    return _repeated(lambda start: _field(buf, start=start), size=len(buf))
 
 
 def _int32(value: int) -> int:
-    value &= 0xFFFFFFFF
-    return value - (1 << 32) if value & 0x80000000 else value
+    unsigned = value & 0xFFFFFFFF
+    return unsigned - (1 << 32) if unsigned & 0x80000000 else unsigned
 
 
-def _packed(buf: bytes) -> FrozenList[int]:
-    values: list[int] = []
-    index = 0
-    while index < len(buf):
-        value, index = _varint(buf, index)
-        values.append(_int32(value))
-    return FrozenList(values)
+def _packed(buf: bytes) -> Decoded[FrozenList[int]]:
+    return _then(
+        _repeated(lambda start: _varint(buf, start=start), size=len(buf)),
+        step=lambda values: Ok(value=FrozenList(map(_int32, values))),
+    )
 
 
-def _blobs(found: Sequence[Field], number: int) -> FrozenList[bytes]:
+def _blobs(found: Sequence[Field], *, number: int) -> FrozenList[bytes]:
     return FrozenList(
         field.value
         for field in found
@@ -294,7 +357,7 @@ def _blobs(found: Sequence[Field], number: int) -> FrozenList[bytes]:
     )
 
 
-def _ints(found: Sequence[Field], number: int) -> FrozenList[int]:
+def _ints(found: Sequence[Field], *, number: int) -> FrozenList[int]:
     return FrozenList(
         _int32(field.value)
         for field in found
@@ -302,111 +365,173 @@ def _ints(found: Sequence[Field], number: int) -> FrozenList[int]:
     )
 
 
-def _text(found: Sequence[Field], number: int) -> str:
-    return next(reversed(_blobs(found, number)), b"").decode()
+def _text(found: Sequence[Field], *, number: int) -> str:
+    return next(reversed(_blobs(found, number=number)), b"").decode()
 
 
-def _int(found: Sequence[Field], number: int) -> int:
-    return next(reversed(_ints(found, number)), 0)
+def _int(found: Sequence[Field], *, number: int) -> int:
+    return next(reversed(_ints(found, number=number)), 0)
 
 
-def _span(values: Sequence[int]) -> tuple[Position, Position]:
+def _span(values: Sequence[int]) -> Span:
     match values:
         case [line, start, end]:
-            return Position(line + 1, start), Position(line + 1, end)
+            return Span(
+                start=Position(line=line + 1, column=start),
+                end=Position(line=line + 1, column=end),
+            )
         case [start_line, start, end_line, end]:
-            return Position(start_line + 1, start), Position(end_line + 1, end)
+            return Span(
+                start=Position(line=start_line + 1, column=start),
+                end=Position(line=end_line + 1, column=end),
+            )
         case _:
-            return Position(1, 0), Position(1, 0)
+            return Span(
+                start=Position(line=1, column=0), end=Position(line=1, column=0)
+            )
 
 
-def _legacy_range(found: Sequence[Field]) -> FrozenList[int]:
-    return FrozenList(
-        chain(
-            chain.from_iterable(
-                _packed(blob) for blob in _blobs(found, OCCURRENCE_RANGE)
-            ),
-            _ints(found, OCCURRENCE_RANGE),
-        )
-    )
-
-
-def _typed_range(found: Sequence[Field]) -> FrozenList[int] | None:
-    single = next(reversed(_blobs(found, OCCURRENCE_SINGLE_LINE)), None)
-    multi = next(reversed(_blobs(found, OCCURRENCE_MULTI_LINE)), None)
-    if multi is not None:
-        inner = fields(multi)
-        return FrozenList(_int(inner, number) for number in (1, 2, 3, 4))
-    if single is not None:
-        inner = fields(single)
-        return FrozenList(_int(inner, number) for number in (1, 2, 3))
-    return None
-
-
-def occurrence(buf: bytes) -> Occurrence:
-    found = fields(buf)
-    start, end = _span(_typed_range(found) or _legacy_range(found))
-    return Occurrence(
-        _text(found, OCCURRENCE_SYMBOL),
-        _int(found, OCCURRENCE_ROLES),
-        start,
-        end,
-    )
-
-
-def _implemented(relationship: bytes) -> str | None:
-    found = fields(relationship)
-    target = _blobs(found, RELATIONSHIP_SYMBOL)
-    if not _int(found, RELATIONSHIP_IS_IMPLEMENTATION) or not target:
-        return None
-    return _text(found, RELATIONSHIP_SYMBOL)
-
-
-def _implementations(info: bytes) -> FrozenList[Implementation]:
-    found = fields(info)
-    implementer = _text(found, INFO_SYMBOL)
-    return FrozenList(
-        Implementation(implementer, implemented)
-        for relationship in _blobs(found, INFO_RELATIONSHIPS)
-        if (implemented := _implemented(relationship)) is not None
-    )
-
-
-def document(buf: bytes) -> Document:
-    found = fields(buf)
-    return Document(
-        _text(found, DOCUMENT_PATH),
-        FrozenList(
-            occurrence(blob) for blob in _blobs(found, DOCUMENT_OCCURRENCES)
+def _legacy_range(found: Sequence[Field]) -> Decoded[FrozenList[int]]:
+    return _then(
+        collected(
+            _packed(blob) for blob in _blobs(found, number=OCCURRENCE_RANGE)
         ),
-        FrozenList(
-            chain.from_iterable(
-                _implementations(info)
-                for info in _blobs(found, DOCUMENT_SYMBOLS)
+        step=lambda packed: Ok(
+            value=FrozenList(
+                chain(
+                    chain.from_iterable(packed),
+                    _ints(found, number=OCCURRENCE_RANGE),
+                )
             )
         ),
     )
 
 
-def decode_index(data: bytes) -> FrozenList[Document]:
-    return FrozenList(
-        document(blob) for blob in _blobs(fields(data), INDEX_DOCUMENTS)
+def _numbered(
+    blob: bytes, *, numbers: Sequence[int]
+) -> Decoded[FrozenList[int]]:
+    return _then(
+        fields(blob),
+        step=lambda inner: Ok(
+            value=FrozenList(_int(inner, number=number) for number in numbers)
+        ),
+    )
+
+
+def _typed_range(found: Sequence[Field]) -> Decoded[FrozenList[int]] | None:
+    single = next(reversed(_blobs(found, number=OCCURRENCE_SINGLE_LINE)), None)
+    multi = next(reversed(_blobs(found, number=OCCURRENCE_MULTI_LINE)), None)
+    if multi is not None:
+        return _numbered(multi, numbers=(1, 2, 3, 4))
+    if single is not None:
+        return _numbered(single, numbers=(1, 2, 3))
+    return None
+
+
+def _occurrence(found: Sequence[Field]) -> Decoded[Occurrence]:
+    return _then(
+        _typed_range(found) or _legacy_range(found),
+        step=lambda values: Ok(
+            value=Occurrence(
+                symbol=_text(found, number=OCCURRENCE_SYMBOL),
+                roles=_int(found, number=OCCURRENCE_ROLES),
+                start=_span(values).start,
+                end=_span(values).end,
+            )
+        ),
+    )
+
+
+def occurrence(buf: bytes) -> Decoded[Occurrence]:
+    return _then(fields(buf), step=_occurrence)
+
+
+def _target(found: Sequence[Field]) -> str | None:
+    target = _blobs(found, number=RELATIONSHIP_SYMBOL)
+    if not _int(found, number=RELATIONSHIP_IS_IMPLEMENTATION) or not target:
+        return None
+    return _text(found, number=RELATIONSHIP_SYMBOL)
+
+
+def _implemented(relationship: bytes) -> Decoded[str | None]:
+    return _then(
+        fields(relationship), step=lambda found: Ok(value=_target(found))
+    )
+
+
+def _implementations_in(
+    found: Sequence[Field],
+) -> Decoded[FrozenList[Implementation]]:
+    implementer = _text(found, number=INFO_SYMBOL)
+    return _then(
+        collected(
+            _implemented(relationship)
+            for relationship in _blobs(found, number=INFO_RELATIONSHIPS)
+        ),
+        step=lambda targets: Ok(
+            value=FrozenList(
+                Implementation(implementer=implementer, implemented=target)
+                for target in targets
+                if target is not None
+            )
+        ),
+    )
+
+
+def _implementations(info: bytes) -> Decoded[FrozenList[Implementation]]:
+    return _then(fields(info), step=_implementations_in)
+
+
+def _document(found: Sequence[Field]) -> Decoded[Document]:
+    return _then(
+        collected(
+            occurrence(blob)
+            for blob in _blobs(found, number=DOCUMENT_OCCURRENCES)
+        ),
+        step=lambda occurrences: _then(
+            collected(
+                _implementations(info)
+                for info in _blobs(found, number=DOCUMENT_SYMBOLS)
+            ),
+            step=lambda implementations: Ok(
+                value=Document(
+                    relative_path=_text(found, number=DOCUMENT_PATH),
+                    occurrences=occurrences,
+                    implementations=FrozenList(
+                        chain.from_iterable(implementations)
+                    ),
+                )
+            ),
+        ),
+    )
+
+
+def document(buf: bytes) -> Decoded[Document]:
+    return _then(fields(buf), step=_document)
+
+
+def decode_index(data: bytes) -> Decoded[FrozenList[Document]]:
+    return _then(
+        fields(data),
+        step=lambda found: collected(
+            document(blob) for blob in _blobs(found, number=INDEX_DOCUMENTS)
+        ),
     )
 
 
 def content_hash(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
+    return sha256(data).hexdigest()
 
 
-def snapshot(path: RepoPath, source: bytes) -> Snapshot:
+def snapshot(path: RepoPath, *, source: bytes) -> Snapshot:
     return Snapshot(
-        path,
-        content_hash(source),
-        FrozenList(extract(path, source).values()),
-        FrozenList(import_lines(path, source)),
-        FrozenList(module_names(path, source)),
-        FrozenList(implicit_calls(path, source)),
-        dispatch(path, source),
+        path=path,
+        hash=content_hash(source),
+        symbols=FrozenList(extract(path, source=source).values()),
+        imports=FrozenList(import_lines(path, source=source)),
+        module_names=FrozenList(module_names(path, source=source)),
+        implicit=FrozenList(implicit_calls(path, source=source)),
+        dispatch=dispatch(path, source=source),
     )
 
 
@@ -419,22 +544,24 @@ def indexable(documents: Sequence[Document]) -> FrozenList[str]:
 
 
 def index_meta(
-    commit: str | None, commands: Sequence[str], sources: Mapping[str, bytes]
+    commit: str | None, *, commands: Sequence[str], sources: Mapping[str, bytes]
 ) -> IndexMeta:
     return IndexMeta(
-        commit,
-        FrozenList(
-            snapshot(path, source)
+        commit=commit,
+        files=FrozenList(
+            snapshot(path, source=source)
             for text, source in sources.items()
             if isinstance(path := parse_path(text), RepoPath)
         ),
-        FrozenList(commands),
+        commands=FrozenList(commands),
     )
 
 
 def symbol_hashes(symbols: Sequence[Symbol]) -> FrozenList[SymbolHashes]:
     return FrozenList(
-        SymbolHashes(symbol.id, signature_of(symbol), body_of(symbol))
+        SymbolHashes(
+            id=symbol.id, signature=signature_of(symbol), body=body_of(symbol)
+        )
         for symbol in symbols
     )
 
@@ -446,24 +573,27 @@ def indexed_hashes(meta: IndexMeta) -> FrozenList[SymbolHashes]:
 
 
 def exact_symbols(
-    symbols: Sequence[SymbolHashes], indexed: Sequence[SymbolHashes]
+    symbols: Sequence[SymbolHashes], *, indexed: Sequence[SymbolHashes]
 ) -> FrozenList[SymbolId]:
     known = FrozenOrderedSet(indexed)
     return FrozenList(symbol.id for symbol in symbols if symbol in known)
 
 
 def _containers(
-    documents: Sequence[Document], snapshots: Mapping[str, Snapshot]
+    documents: Sequence[Document], *, snapshots: Mapping[str, Snapshot]
 ) -> FrozenOrderedDict[str, Container]:
     return FrozenOrderedDict(
         (doc.relative_path, container)
         for doc in documents
-        if (snap := _indexed(doc.relative_path, snapshots)) is not None
+        if (snap := _indexed(doc.relative_path, snapshots=snapshots))
+        is not None
         and (container := _container(snap)) is not None
     )
 
 
-def _indexed(path: str, snapshots: Mapping[str, Snapshot]) -> Snapshot | None:
+def _indexed(
+    path: str, *, snapshots: Mapping[str, Snapshot]
+) -> Snapshot | None:
     return snapshots.get(path) if spec_for(path) is not None else None
 
 
@@ -474,7 +604,13 @@ def _container(snap: Snapshot) -> Container | None:
             named = FrozenOrderedDict(
                 (symbol.name_at, symbol) for symbol in symbols
             )
-            return Container(snap.path, symbols, named, toplevel, snap)
+            return Container(
+                path=snap.path,
+                symbols=symbols,
+                named=named,
+                toplevel=toplevel,
+                snapshot=snap,
+            )
         case None:
             return None
 
@@ -491,14 +627,14 @@ def _toplevel(symbols: Sequence[Symbol]) -> TopLevel | None:
     return next(filter(None, map(_as_toplevel, symbols)), None)
 
 
-def _definition_target(container: Container, found: Occurrence) -> Target:
+def _definition_target(container: Container, *, found: Occurrence) -> Target:
     if found.start == found.end:
-        return Target(container.toplevel, own=True)
+        return Target(symbol=container.toplevel, own=True)
     named = container.named.get(found.start)
     if named is not None:
-        return Target(named, own=True)
-    owner = innermost(container.symbols, found.start)
-    return Target(owner or container.toplevel, own=False)
+        return Target(symbol=named, own=True)
+    owner = innermost(container.symbols, position=found.start)
+    return Target(symbol=owner or container.toplevel, own=False)
 
 
 def _is_named_definition(found: Occurrence) -> bool:
@@ -510,7 +646,7 @@ def _is_named_definition(found: Occurrence) -> bool:
     )
 
 
-def _alias_at(container: Container, found: Occurrence) -> Alias | None:
+def _alias_at(container: Container, *, found: Occurrence) -> Alias | None:
     if not found.is_definition or not found.names_module:
         return None
     match container.named.get(found.start):
@@ -521,22 +657,22 @@ def _alias_at(container: Container, found: Occurrence) -> Alias | None:
 
 
 def _aliases(
-    documents: Sequence[Document], containers: Mapping[str, Container]
+    documents: Sequence[Document], *, containers: Mapping[str, Container]
 ) -> FrozenOrderedDict[tuple[str, str], Target]:
     return FrozenOrderedDict(
-        ((found.symbol, alias.id.name), Target(alias, own=True))
+        ((found.symbol, alias.id.name), Target(symbol=alias, own=True))
         for doc in documents
         if (container := containers.get(doc.relative_path)) is not None
         for found in doc.occurrences
-        if (alias := _alias_at(container, found)) is not None
+        if (alias := _alias_at(container, found=found)) is not None
     )
 
 
 def _defined(
-    documents: Sequence[Document], containers: Mapping[str, Container]
+    documents: Sequence[Document], *, containers: Mapping[str, Container]
 ) -> FrozenOrderedDict[str, Target]:
     return FrozenOrderedDict(
-        (found.symbol, _definition_target(container, found))
+        (found.symbol, _definition_target(container, found=found))
         for doc in documents
         if (container := containers.get(doc.relative_path)) is not None
         for found in doc.occurrences
@@ -545,7 +681,7 @@ def _defined(
 
 
 def _declared_implementations(
-    documents: Sequence[Document], defined: Mapping[str, Target]
+    documents: Sequence[Document], *, defined: Mapping[str, Target]
 ) -> FrozenList[tuple[Target, Target]]:
     return FrozenList(
         (implementer, implemented)
@@ -580,10 +716,10 @@ def _implementation_edges(
 ) -> FrozenList[Edge]:
     return FrozenList(
         Edge(
-            implementer.id,
-            implemented.id,
-            EdgeKind.IMPLEMENTS,
-            implementer.id.path,
+            src=implementer.id,
+            dst=implemented.id,
+            kind=EdgeKind.IMPLEMENTS,
+            path=implementer.id.path,
         )
         for implementer, implemented in pairs
     )
@@ -596,44 +732,51 @@ def _reference_kind(target: Target) -> EdgeKind:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Referable:
     defined: FrozenOrderedDict[str, Target]
     aliases: FrozenOrderedDict[tuple[str, str], Target]
 
     def target(
-        self, found: Occurrence, names: Mapping[Span, str]
+        self, found: Occurrence, *, names: Mapping[Span, str]
     ) -> Target | None:
         if not found.names_module:
             return self.defined.get(found.symbol)
-        match names.get(Span(found.start, found.end)):
+        match names.get(Span(start=found.start, end=found.end)):
             case None:
                 return None
             case name:
                 return self.aliases.get((found.symbol, name))
 
 
-def _is_reference(found: Occurrence, imports: OrderedSet[int]) -> bool:
+def _is_reference(found: Occurrence, *, imports: OrderedSet[int]) -> bool:
     return not (
         found.is_definition or found.is_import or found.start.line in imports
     )
 
 
-def _references(doc: Document, container: Container) -> FrozenList[Occurrence]:
+def _references(
+    doc: Document, *, container: Container
+) -> FrozenList[Occurrence]:
     imports = FrozenOrderedSet(container.snapshot.imports)
     return FrozenList(
-        found for found in doc.occurrences if _is_reference(found, imports)
+        found
+        for found in doc.occurrences
+        if _is_reference(found, imports=imports)
     )
 
 
 def _reference_edges(
     documents: Sequence[Document],
+    *,
     containers: Mapping[str, Container],
     referable: Referable,
 ) -> FrozenList[Edge]:
     return FrozenList(
         chain.from_iterable(
-            _document_reference_edges(doc, container, referable)
+            _document_reference_edges(
+                doc, container=container, referable=referable
+            )
             for doc in documents
             if (container := containers.get(doc.relative_path)) is not None
         )
@@ -641,13 +784,18 @@ def _reference_edges(
 
 
 def _document_reference_edges(
-    doc: Document, container: Container, referable: Referable
+    doc: Document, *, container: Container, referable: Referable
 ) -> FrozenList[Edge]:
     names = _spelled(container.snapshot)
     return FrozenList(
-        Edge(owner, target.id, _reference_kind(target), container.path)
-        for found in _references(doc, container)
-        if (target := referable.target(found, names)) is not None
+        Edge(
+            src=owner,
+            dst=target.id,
+            kind=_reference_kind(target),
+            path=container.path,
+        )
+        for found in _references(doc, container=container)
+        if (target := referable.target(found, names=names)) is not None
         for owner in container.owners(found.start)
     )
 
@@ -690,24 +838,33 @@ def module_name(symbol: str) -> str | None:
             return None
 
 
+def _reached(
+    seen: OrderedSet[str],
+    current: str,
+    *,
+    following: Callable[[str], Iterable[str]],
+) -> FrozenOrderedSet[str]:
+    return reduce(
+        partial(_reached, following=following),
+        () if current in seen else following(current),
+        seen | FrozenOrderedSet((current,)),
+    )
+
+
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Classes:
     defined: FrozenOrderedDict[str, Target]
     bases: FrozenOrderedDict[str, FrozenOrderedSet[str]]
 
     def lineage(self, cls: str) -> FrozenOrderedSet[str]:
-        order: list[str] = []
-        stack = [cls]
-        while stack:
-            current = stack.pop()
-            if current in order:
-                continue
-            order.append(current)
-            stack.extend(reversed(self.bases.get(current, ())))
-        return FrozenOrderedSet(order)
+        return reduce(
+            partial(_reached, following=lambda key: self.bases.get(key, ())),
+            (cls,),
+            FrozenOrderedSet[str](),
+        )
 
-    def member(self, cls: str, descriptor: str) -> Target | None:
+    def member(self, cls: str, *, descriptor: str) -> Target | None:
         return next(
             (
                 target
@@ -718,15 +875,16 @@ class Classes:
             None,
         )
 
-    def implementation(self, cls: str, dunder: Dunder) -> Target | None:
-        return self.member(cls, dunder.descriptor)
+    def implementation(self, cls: str, *, dunder: Dunder) -> Target | None:
+        return self.member(cls, descriptor=dunder.descriptor)
 
-    def rendering(self, cls: str, rendering: Rendering) -> Target | None:
+    def rendering(self, cls: str, *, rendering: Rendering) -> Target | None:
         return next(
             (
                 target
                 for dunder in rendering.lookup
-                if (target := self.implementation(cls, dunder)) is not None
+                if (target := self.implementation(cls, dunder=dunder))
+                is not None
             ),
             None,
         )
@@ -739,11 +897,11 @@ class Classes:
 
 
 def _classes(
-    documents: Sequence[Document], defined: Mapping[str, Target]
+    documents: Sequence[Document], *, defined: Mapping[str, Target]
 ) -> Classes:
     return Classes(
-        FrozenOrderedDict(defined),
-        group(
+        defined=FrozenOrderedDict(defined),
+        bases=group(
             FrozenList(
                 (pair.implementer, pair.implemented)
                 for doc in documents
@@ -753,7 +911,7 @@ def _classes(
     )
 
 
-def _scoped(found: Occurrence, path: str) -> str:
+def _scoped(found: Occurrence, *, path: str) -> str:
     if found.symbol.startswith(LOCAL):
         return f"{found.symbol} {path}"
     return found.symbol
@@ -761,14 +919,17 @@ def _scoped(found: Occurrence, path: str) -> str:
 
 def _spans(doc: Document, *, definitions: bool) -> FrozenOrderedDict[Span, str]:
     return FrozenOrderedDict(
-        (Span(found.start, found.end), _scoped(found, doc.relative_path))
+        (
+            Span(start=found.start, end=found.end),
+            _scoped(found, path=doc.relative_path),
+        )
         for found in doc.occurrences
         if found.is_definition is definitions
     )
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Names:
     defined: FrozenOrderedDict[Span, str]
     referenced: FrozenOrderedDict[Span, str]
@@ -781,21 +942,24 @@ class Names:
 
 
 def names_of(doc: Document) -> Names:
-    return Names(_spans(doc, definitions=True), _spans(doc, definitions=False))
+    return Names(
+        defined=_spans(doc, definitions=True),
+        referenced=_spans(doc, definitions=False),
+    )
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Resolved:
     members: FrozenList[str]
     elements: FrozenList[str]
 
 
-UNDECLARED: Final = Resolved(FrozenList(), FrozenList())
+UNDECLARED: Final = Resolved(members=FrozenList(), elements=FrozenList())
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Types:
     declared: FrozenOrderedDict[str, Resolved]
     aliases: FrozenOrderedDict[str, Resolved]
@@ -805,18 +969,16 @@ class Types:
         return self.aliases.get(key, self.returns.get(key, UNDECLARED))
 
     def expanded(self, keys: Sequence[str]) -> FrozenOrderedSet[str]:
-        order: list[str] = []
-        stack = [*reversed(keys)]
-        while stack:
-            current = stack.pop()
-            if current in order:
-                continue
-            order.append(current)
-            stack.extend(reversed(self.standing_for(current).members))
-        return FrozenOrderedSet(order)
+        return reduce(
+            partial(
+                _reached, following=lambda key: self.standing_for(key).members
+            ),
+            keys,
+            FrozenOrderedSet[str](),
+        )
 
     def members(
-        self, keys: Sequence[str], classes: Classes
+        self, keys: Sequence[str], *, classes: Classes
     ) -> FrozenOrderedSet[str]:
         return FrozenOrderedSet(
             cls
@@ -824,16 +986,18 @@ class Types:
             if (cls := classes.constructed(key)) is not None
         )
 
-    def returned(self, symbol: str, classes: Classes) -> FrozenOrderedSet[str]:
+    def returned(
+        self, symbol: str, *, classes: Classes
+    ) -> FrozenOrderedSet[str]:
         return self.members(
-            self.returns.get(symbol, UNDECLARED).members, classes
+            self.returns.get(symbol, UNDECLARED).members, classes=classes
         )
 
     def classes_of(
-        self, symbol: str, classes: Classes
+        self, symbol: str, *, classes: Classes
     ) -> FrozenOrderedSet[str]:
         return self.members(
-            self.declared.get(symbol, UNDECLARED).members, classes
+            self.declared.get(symbol, UNDECLARED).members, classes=classes
         )
 
     def elements_of(self, symbol: str) -> FrozenList[str]:
@@ -852,7 +1016,7 @@ class Types:
         )
 
 
-def type_key(ref: TypeRef, names: Names, classes: Classes) -> str | None:
+def type_key(ref: TypeRef, *, names: Names, classes: Classes) -> str | None:
     symbol = names.named(ref.name)
     cls = classes.constructed(symbol)
     if cls is not None:
@@ -862,24 +1026,24 @@ def type_key(ref: TypeRef, names: Names, classes: Classes) -> str | None:
 
 
 def _type_keys(
-    types: Sequence[TypeRef], names: Names, classes: Classes
+    types: Sequence[TypeRef], *, names: Names, classes: Classes
 ) -> FrozenList[str]:
     return FrozenList(
         key
         for ref in types
-        if (key := type_key(ref, names, classes)) is not None
+        if (key := type_key(ref, names=names, classes=classes)) is not None
     )
 
 
-def _iterable(form: TypeRef, names: Names) -> bool:
+def _iterable(form: TypeRef, *, names: Names) -> bool:
     return qualified_class(names.named(form.name)) in ITERABLE_FORMS
 
 
-def _holds_its_parameter(alias: TypeAlias, names: Names) -> bool:
+def _holds_its_parameter(alias: TypeAlias, *, names: Names) -> bool:
     match alias.parameters:
         case [first, *_]:
             return any(
-                _iterable(elements.form, names)
+                _iterable(elements.form, names=names)
                 and FrozenList(ref.text for ref in elements.types)
                 == FrozenList((first,))
                 for elements in alias.aliased.elements
@@ -889,27 +1053,29 @@ def _holds_its_parameter(alias: TypeAlias, names: Names) -> bool:
 
 
 def holders(
-    dispatches: Sequence[tuple[Dispatch, Names]], classes: Classes
+    dispatches: Sequence[tuple[Dispatch, Names]], *, classes: Classes
 ) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
         key
         for each, names in dispatches
         for alias in each.aliases
-        if _holds_its_parameter(alias, names)
-        and (key := type_key(alias.alias, names, classes)) is not None
+        if _holds_its_parameter(alias, names=names)
+        and (key := type_key(alias.alias, names=names, classes=classes))
+        is not None
     )
 
 
 def resolved(
     declared: DeclaredType,
+    *,
     names: Names,
     classes: Classes,
     holding: OrderedSet[str],
 ) -> Resolved:
     return Resolved(
-        FrozenList(
+        members=FrozenList(
             chain(
-                _type_keys(declared.members, names, classes),
+                _type_keys(declared.members, names=names, classes=classes),
                 (
                     symbol
                     for call in declared.calls
@@ -917,36 +1083,58 @@ def resolved(
                 ),
             )
         ),
-        FrozenList(
+        elements=FrozenList(
             key
             for elements in declared.elements
-            if _iterable(elements.form, names)
-            or type_key(elements.form, names, classes) in holding
-            for key in _type_keys(elements.types, names, classes)
+            if _iterable(elements.form, names=names)
+            or type_key(elements.form, names=names, classes=classes) in holding
+            for key in _type_keys(elements.types, names=names, classes=classes)
         ),
     )
 
 
 def declared_types(
-    dispatches: Sequence[tuple[Dispatch, Names]], classes: Classes
+    dispatches: Sequence[tuple[Dispatch, Names]], *, classes: Classes
 ) -> Types:
-    holding = holders(dispatches, classes)
+    holding = holders(dispatches, classes=classes)
     found = Types(
-        FrozenOrderedDict(
-            (symbol, resolved(declared.declared, names, classes, holding))
+        declared=FrozenOrderedDict(
+            (
+                symbol,
+                resolved(
+                    declared.declared,
+                    names=names,
+                    classes=classes,
+                    holding=holding,
+                ),
+            )
             for each, names in dispatches
             for declared in each.declared
             if (symbol := names.defined.get(declared.name)) is not None
         ),
-        FrozenOrderedDict(
-            (key, resolved(alias.aliased, names, classes, holding))
+        aliases=FrozenOrderedDict(
+            (
+                key,
+                resolved(
+                    alias.aliased, names=names, classes=classes, holding=holding
+                ),
+            )
             for each, names in dispatches
             for alias in each.aliases
             if not alias.parameters
-            and (key := type_key(alias.alias, names, classes)) is not None
+            and (key := type_key(alias.alias, names=names, classes=classes))
+            is not None
         ),
-        FrozenOrderedDict(
-            (symbol, resolved(returned.declared, names, classes, holding))
+        returns=FrozenOrderedDict(
+            (
+                symbol,
+                resolved(
+                    returned.declared,
+                    names=names,
+                    classes=classes,
+                    holding=holding,
+                ),
+            )
             for each, names in dispatches
             for returned in each.returns
             if (symbol := names.defined.get(returned.name)) is not None
@@ -956,8 +1144,8 @@ def declared_types(
         (
             variable,
             Resolved(
-                found.elements_of(names.symbol_at(iteration.iterable)),
-                FrozenList(),
+                members=found.elements_of(names.symbol_at(iteration.iterable)),
+                elements=FrozenList(),
             ),
         )
         for each, names in dispatches
@@ -965,51 +1153,56 @@ def declared_types(
         if (variable := names.defined.get(iteration.variable)) is not None
     )
     return Types(
-        FrozenOrderedDict(chain(found.declared.items(), iterated.items())),
-        found.aliases,
-        found.returns,
+        declared=FrozenOrderedDict(
+            chain(found.declared.items(), iterated.items())
+        ),
+        aliases=found.aliases,
+        returns=found.returns,
     )
 
 
 def _constructed(
-    found: Construction, names: Names, classes: Classes
+    found: Construction, *, names: Names, classes: Classes
 ) -> FrozenOrderedSet[str]:
     cls = classes.constructed(names.symbol_at(found.callee))
     return FrozenOrderedSet((cls,) if cls is not None else ())
 
 
 def _receiver_classes(
-    receiver: Receiver, names: Names, types: Types, classes: Classes
+    receiver: Receiver, *, names: Names, types: Types, classes: Classes
 ) -> FrozenOrderedSet[str]:
     match receiver:
-        case Named(name):
-            return types.classes_of(names.symbol_at(name), classes)
+        case Named(name=name):
+            return types.classes_of(names.symbol_at(name), classes=classes)
         case Construction():
-            return _constructed(receiver, names, classes) | types.returned(
-                names.symbol_at(receiver.callee), classes
+            return _constructed(
+                receiver, names=names, classes=classes
+            ) | types.returned(
+                names.symbol_at(receiver.callee), classes=classes
             )
         case _:
             assert_never(receiver)
 
 
 def implemented(
-    call: ImplicitCall, names: Names, types: Types, classes: Classes
+    call: ImplicitCall, *, names: Names, types: Types, classes: Classes
 ) -> FrozenList[Target]:
     match call:
         case Construction():
             return FrozenList(
                 target
-                for cls in _constructed(call, names, classes)
+                for cls in _constructed(call, names=names, classes=classes)
                 for dunder in CONSTRUCTION_DUNDERS
-                if (target := classes.implementation(cls, dunder)) is not None
+                if (target := classes.implementation(cls, dunder=dunder))
+                is not None
             )
         case Conversion():
             return FrozenList(
                 target
                 for cls in _receiver_classes(
-                    call.receiver, names, types, classes
+                    call.receiver, names=names, types=types, classes=classes
                 )
-                if (target := classes.rendering(cls, call.rendering))
+                if (target := classes.rendering(cls, rendering=call.rendering))
                 is not None
             )
         case _:
@@ -1017,7 +1210,7 @@ def implemented(
 
 
 def dispatched(
-    member: str, receivers: OrderedSet[str], classes: Classes
+    member: str, *, receivers: OrderedSet[str], classes: Classes
 ) -> FrozenList[Target]:
     owner, _, descriptor = member.rpartition(CLASS_SUFFIX)
     if not owner or not descriptor:
@@ -1025,18 +1218,19 @@ def dispatched(
     return FrozenList(
         target
         for cls in receivers
-        if (target := _accessed(cls, descriptor, classes)) is not None
+        if (target := _accessed(cls, descriptor=descriptor, classes=classes))
+        is not None
     )
 
 
-def _accessed(cls: str, descriptor: str, classes: Classes) -> Target | None:
+def _accessed(cls: str, *, descriptor: str, classes: Classes) -> Target | None:
     name = descriptor.removesuffix(METHOD_SUFFIX).removesuffix(FIELD_SUFFIX)
     spellings = (descriptor, f"{name}{FIELD_SUFFIX}", f"{name}{METHOD_SUFFIX}")
     return next(
         (
             target
             for spelling in spellings
-            if (target := classes.member(cls, spelling)) is not None
+            if (target := classes.member(cls, descriptor=spelling)) is not None
         ),
         None,
     )
@@ -1044,6 +1238,7 @@ def _accessed(cls: str, descriptor: str, classes: Classes) -> Target | None:
 
 def _typed_edges(
     documents: Sequence[Document],
+    *,
     containers: Mapping[str, Container],
     classes: Classes,
 ) -> FrozenList[Edge]:
@@ -1056,35 +1251,46 @@ def _typed_edges(
         FrozenList(
             (container.snapshot.dispatch, names) for container, names in found
         ),
-        classes,
+        classes=classes,
     )
     return FrozenList(
         chain.from_iterable(
-            _document_typed_edges(container, names, types, classes)
+            _document_typed_edges(
+                container, names=names, types=types, classes=classes
+            )
             for container, names in found
         )
     )
 
 
 def _document_typed_edges(
-    container: Container, names: Names, types: Types, classes: Classes
+    container: Container, *, names: Names, types: Types, classes: Classes
 ) -> FrozenList[Edge]:
     implicit = (
         (call.at, target)
         for call in container.snapshot.implicit
-        for target in implemented(call, names, types, classes)
+        for target in implemented(
+            call, names=names, types=types, classes=classes
+        )
     )
     accesses = (
         (access.member.start, target)
         for access in container.snapshot.dispatch.accesses
         for target in dispatched(
             names.symbol_at(access.member),
-            types.classes_of(names.symbol_at(access.receiver), classes),
-            classes,
+            receivers=types.classes_of(
+                names.symbol_at(access.receiver), classes=classes
+            ),
+            classes=classes,
         )
     )
     return FrozenList(
-        Edge(owner, target.id, kind_for_target(target.symbol), container.path)
+        Edge(
+            src=owner,
+            dst=target.id,
+            kind=kind_for_target(target.symbol),
+            path=container.path,
+        )
         for at, target in chain(implicit, accesses)
         for owner in container.owners(at)
     )
@@ -1095,28 +1301,33 @@ def _kept(edge: Edge) -> bool:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class IndexContents:
     edges: FrozenList[Edge]
     meta: IndexMeta
 
 
 NO_CONTENTS: Final = IndexContents(
-    FrozenList(), IndexMeta(None, FrozenList(), FrozenList())
+    edges=FrozenList(),
+    meta=IndexMeta(commit=None, files=FrozenList(), commands=FrozenList()),
 )
 
 
 def scip_edges(
-    documents: Sequence[Document], meta: IndexMeta
+    documents: Sequence[Document], *, meta: IndexMeta
 ) -> FrozenList[Edge]:
-    containers = _containers(documents, meta.snapshots())
-    defined = _defined(documents, containers)
-    classes = _classes(documents, defined)
-    referable = Referable(defined, _aliases(documents, containers))
+    containers = _containers(documents, snapshots=meta.snapshots())
+    defined = _defined(documents, containers=containers)
+    classes = _classes(documents, defined=defined)
+    referable = Referable(
+        defined=defined, aliases=_aliases(documents, containers=containers)
+    )
     edges = chain(
-        _implementation_edges(_declared_implementations(documents, defined)),
+        _implementation_edges(
+            _declared_implementations(documents, defined=defined)
+        ),
         _implementation_edges(_rust_implementations(defined)),
-        _reference_edges(documents, containers, referable),
-        _typed_edges(documents, containers, classes),
+        _reference_edges(documents, containers=containers, referable=referable),
+        _typed_edges(documents, containers=containers, classes=classes),
     )
     return FrozenList(FrozenOrderedSet(edge for edge in edges if _kept(edge)))

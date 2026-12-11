@@ -351,7 +351,7 @@ class Librarian:
     def symbols(self, path: str) -> FrozenList[Symbol]:
         match parse_path(path), self.checkout.read(path):
             case RepoPath() as found, bytes() as data:
-                return FrozenList(extract(found, data).values())
+                return FrozenList(extract(found, source=data).values())
             case _:
                 return FrozenList()
 

@@ -53,8 +53,10 @@ def _symbol(text: str) -> Function:
     return Function(
         id=symbol(text),
         parent=None,
-        span=Span(Position(1, 0), Position(2, 0)),
-        name_at=Position(1, 4),
+        span=Span(
+            start=Position(line=1, column=0), end=Position(line=2, column=0)
+        ),
+        name_at=Position(line=1, column=4),
         signature=Digest("s"),
         body=Digest("b"),
     )
@@ -68,7 +70,7 @@ TEST_RUN: Final = _symbol("tests/test_a.py::test_run")
 
 
 def _edge(src: Symbol, dst: Symbol, kind: EdgeKind) -> Edge:
-    return Edge(src.id, dst.id, kind, src.id.path)
+    return Edge(src=src.id, dst=dst.id, kind=kind, path=src.id.path)
 
 
 GRAPH: Final = Graph.of(
@@ -230,7 +232,9 @@ FILES: Final = FrozenList(
 DEFINED: Final = Graph.of(
     import_graph((), tree=TREE),
     symbols=FrozenList(
-        found for file in FILES for found in extract(file.path, b"").values()
+        found
+        for file in FILES
+        for found in extract(file.path, source=b"").values()
     ),
     edges=(),
 )

@@ -69,8 +69,7 @@ class Keys:
 
     def key(self, run: CheckRun, *, reads: Selection) -> Key:
         return self._key(
-            run,
-            reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),)),
+            run, reads=FrozenList((Read(selection=reads, aspect=Aspect.BODY),))
         )
 
     def test_key(self, run: CheckRun, *, test: File) -> Key:

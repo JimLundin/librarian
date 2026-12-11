@@ -1,7 +1,7 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict
 from pydantic import TypeAdapter
+from standards_runtime.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.codemap import (
     CYTOSCAPE_INTEGRITY,
@@ -27,10 +27,20 @@ MAP_DATA: Final = TypeAdapter(MapData)
 SOURCE: Final = repo_path("a/b.py")
 TOTAL: Final = function_named("a/b.py::total")
 TEST: Final = function_named("tests/t.py::test_total")
-CALL: Final = Edge(TEST.id, TOTAL.id, EdgeKind.CALL, repo_path("tests/t.py"))
-NAMED: Final = Edge(TOTAL.id, TEST.id, EdgeKind.REF, SOURCE, Evidence.NAME)
-STRAY: Final = Edge(TOTAL.id, symbol("c.py::gone"), EdgeKind.CALL, SOURCE)
-SELF: Final = Edge(TOTAL.id, TOTAL.id, EdgeKind.CALL, SOURCE)
+CALL: Final = Edge(
+    src=TEST.id, dst=TOTAL.id, kind=EdgeKind.CALL, path=repo_path("tests/t.py")
+)
+NAMED: Final = Edge(
+    src=TOTAL.id,
+    dst=TEST.id,
+    kind=EdgeKind.REF,
+    path=SOURCE,
+    evidence=Evidence.NAME,
+)
+STRAY: Final = Edge(
+    src=TOTAL.id, dst=symbol("c.py::gone"), kind=EdgeKind.CALL, path=SOURCE
+)
+SELF: Final = Edge(src=TOTAL.id, dst=TOTAL.id, kind=EdgeKind.CALL, path=SOURCE)
 CHANGED: Final = CodeMap(
     base="main",
     symbols=FrozenList((TOTAL, TEST)),

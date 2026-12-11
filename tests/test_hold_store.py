@@ -42,7 +42,7 @@ BILLING_PY: Final = repo_path("billing.py")
 
 def _session() -> KeySession:
     tree = file_tree(FrozenList((BILLING_PY,)))
-    found = FrozenList(extract(BILLING_PY, BILLING.encode()).values())
+    found = FrozenList(extract(BILLING_PY, source=BILLING.encode()).values())
     return KeySession(
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),

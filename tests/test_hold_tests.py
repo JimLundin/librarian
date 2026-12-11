@@ -76,10 +76,15 @@ def _session() -> KeySession:
     found = FrozenList(
         each
         for path in paths
-        for each in extract(path, SOURCES[str(path)].encode()).values()
+        for each in extract(path, source=SOURCES[str(path)].encode()).values()
     )
     edges = FrozenList(
-        Edge(symbol(src), symbol(dst), EdgeKind.CALL, symbol(src).path)
+        Edge(
+            src=symbol(src),
+            dst=symbol(dst),
+            kind=EdgeKind.CALL,
+            path=symbol(src).path,
+        )
         for src, dst in CALLS
     )
     return KeySession(

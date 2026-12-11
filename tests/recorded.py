@@ -16,6 +16,7 @@ from librarian.core.selection import Graph, files_of, import_graph, select
 from librarian.core.sync import FileStat, SyncReport, graphed, read_files
 from librarian.core.tree import File, FileTree, RepoPath, file_tree, parse_path
 from librarian.shell.infrastructure.graph import GraphStore
+from librarian.shell.infrastructure.index import unwrapped
 from tools.recordings import REPOS, recorded, repo_files
 lazy from librarian.core.selection import Selection
 
@@ -32,17 +33,17 @@ def repo_sources(name: str) -> FrozenOrderedDict[str, bytes]:
 
 def recorded_contents(name: str, sources: Mapping[str, bytes]) -> IndexContents:
     recording = recorded(name)
-    documents = decode_index(recording.index)
+    documents = unwrapped(decode_index(recording.index))
     meta = index_meta(
         None,
-        recording.commands,
-        FrozenOrderedDict(
+        commands=recording.commands,
+        sources=FrozenOrderedDict(
             (path, data)
             for path in indexable(documents)
             if (data := sources.get(path)) is not None
         ),
     )
-    return IndexContents(scip_edges(documents, meta), meta)
+    return IndexContents(edges=scip_edges(documents, meta=meta), meta=meta)
 
 
 def present(

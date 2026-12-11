@@ -1,16 +1,16 @@
-from dataclasses import dataclass
 from typing import Final, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterator, Mapping, Sequence
 
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
 )
+from standards_runtime.records import record
 from tree_sitter import Node
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.languages import PYTHON, parse, spec_for, text
+from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
 from librarian.core.selection import conftests
 from librarian.core.symbols import (
     Function,
@@ -34,46 +34,39 @@ NAMED_PARAMETERS: Final = FrozenOrderedSet((
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Fixture:
     id: WireId
     name: str
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FixtureRequest:
     requester: WireId
     name: str
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FixtureSites:
     fixtures: FrozenList[Fixture]
     requests: FrozenList[FixtureRequest]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class FunctionSyntax:
     id: SymbolId
     name: str
     node: Node
 
 
-NO_SITES: Final = FixtureSites(FrozenList(), FrozenList())
+NO_SITES: Final = FixtureSites(fixtures=FrozenList(), requests=FrozenList())
 
 
-def _functions(root: Node) -> FrozenList[Node]:
-    found: list[Node] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if node.type == FUNCTION:
-            found.append(node)
-        stack.extend(node.children)
-    return FrozenList(found)
+def _functions(root: Node) -> Iterator[Node]:
+    return (node for node in preorder(root) if node.type == FUNCTION)
 
 
 def _decorator_name(decorator: Node) -> str:
@@ -126,10 +119,10 @@ def _parameters(function: Node) -> FrozenList[str]:
 
 
 def _declared(
-    root: Node, named: Mapping[Position, Function]
+    root: Node, *, named: Mapping[Position, Function]
 ) -> FrozenList[FunctionSyntax]:
     return FrozenList(
-        FunctionSyntax(found.id, found.id.name, node)
+        FunctionSyntax(id=found.id, name=found.id.name, node=node)
         for node in _functions(root)
         if (name := node.child_by_field_name("name")) is not None
         and (found := named.get(start_of(name))) is not None
@@ -148,23 +141,23 @@ def _function(symbol: Symbol) -> Function | None:
             return None
 
 
-def fixture_sites(path: RepoPath, source: bytes) -> FixtureSites:
+def fixture_sites(path: RepoPath, *, source: bytes) -> FixtureSites:
     if spec_for(str(path)) is not PYTHON:
         return NO_SITES
     named = FrozenOrderedDict(
         (function.name_at, function)
-        for symbol in extract(path, source).values()
+        for symbol in extract(path, source=source).values()
         if (function := _function(symbol)) is not None
     )
-    functions = _declared(parse(PYTHON, source).root_node, named)
+    functions = _declared(parse(PYTHON, source=source).root_node, named=named)
     return FixtureSites(
-        FrozenList(
-            Fixture(function.id, function.name)
+        fixtures=FrozenList(
+            Fixture(id=function.id, name=function.name)
             for function in functions
             if _is_fixture(function.node)
         ),
-        FrozenList(
-            FixtureRequest(function.id, name)
+        requests=FrozenList(
+            FixtureRequest(requester=function.id, name=name)
             for function in functions
             if _requests_fixtures(function)
             for name in _parameters(function.node)
@@ -173,7 +166,7 @@ def fixture_sites(path: RepoPath, source: bytes) -> FixtureSites:
 
 
 def _resolution(
-    file: File | Untracked | NotAFile, tree: FileTree
+    file: File | Untracked | NotAFile, *, tree: FileTree
 ) -> FrozenList[RepoPath]:
     match file:
         case File():
@@ -187,13 +180,16 @@ def _resolution(
 
 def _resolved(
     request: FixtureRequest,
+    *,
     defined: Mapping[tuple[RepoPath, str], SymbolId],
     tree: FileTree,
 ) -> SymbolId | None:
     return next(
         (
             found
-            for module in _resolution(tree.file(request.requester.path), tree)
+            for module in _resolution(
+                tree.file(request.requester.path), tree=tree
+            )
             if (found := defined.get((module, request.name))) is not None
             and found != request.requester
         ),
@@ -203,6 +199,7 @@ def _resolved(
 
 def fixture_edges(
     requests: Sequence[FixtureRequest],
+    *,
     fixtures: Sequence[Fixture],
     tree: FileTree,
 ) -> FrozenList[Edge]:
@@ -211,12 +208,13 @@ def fixture_edges(
     )
     return FrozenList(
         Edge(
-            request.requester,
-            fixture,
-            EdgeKind.CALL,
-            request.requester.path,
-            Evidence.FIXTURE,
+            src=request.requester,
+            dst=fixture,
+            kind=EdgeKind.CALL,
+            path=request.requester.path,
+            evidence=Evidence.FIXTURE,
         )
         for request in requests
-        if (fixture := _resolved(request, defined, tree)) is not None
+        if (fixture := _resolved(request, defined=defined, tree=tree))
+        is not None
     )

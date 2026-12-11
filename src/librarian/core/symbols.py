@@ -1,12 +1,17 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
+from functools import total_ordering
 from hashlib import sha256
-from itertools import chain
+from itertools import chain, pairwise
 from typing import Annotated, Final, NewType, assert_never, final, override
 lazy from collections.abc import Callable, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from pydantic import PlainSerializer, PlainValidator
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 from tree_sitter import Node
 
 from librarian.core.digests import Digest
@@ -52,9 +57,13 @@ class IdFault(StrEnum):
 
 
 @final
-@dataclass(frozen=True, slots=True, order=True)
+@total_ordering
+@record
 class QualName:
     parts: FrozenList[Name]
+
+    def __lt__(self, other: QualName) -> bool:
+        return self.parts < other.parts
 
     @override
     def __str__(self) -> str:
@@ -65,7 +74,7 @@ class QualName:
         return next(reversed(self.parts), NO_NAME)
 
     def child(self, name: Name) -> QualName:
-        return QualName(FrozenList((*self.parts, name)))
+        return QualName(parts=FrozenList((*self.parts, name)))
 
     def encloses(self, inner: QualName) -> bool:
         return (
@@ -75,16 +84,20 @@ class QualName:
         )
 
 
-MODULE: Final = QualName(FrozenList())
-TOPLEVEL: Final = QualName(FrozenList((Name("<toplevel>"),)))
-WHOLE_FILE: Final = QualName(FrozenList((Name("*"),)))
+MODULE: Final = QualName(parts=FrozenList())
+TOPLEVEL: Final = QualName(parts=FrozenList((Name("<toplevel>"),)))
+WHOLE_FILE: Final = QualName(parts=FrozenList((Name("*"),)))
 
 
 @final
-@dataclass(frozen=True, slots=True, order=True)
+@total_ordering
+@record
 class SymbolId:
     path: RepoPath
     qualname: QualName
+
+    def __lt__(self, other: SymbolId) -> bool:
+        return (self.path, self.qualname) < (other.path, other.qualname)
 
     @override
     def __str__(self) -> str:
@@ -101,7 +114,7 @@ class SymbolId:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class InvalidSymbolId:
     text: str
     fault: IdFault | InvalidPath
@@ -118,21 +131,25 @@ class InvalidSymbolIdError(ValueError):
 
 
 @final
-@dataclass(frozen=True, slots=True, order=True)
+@total_ordering
+@record
 class Position:
     line: int
     column: int
 
+    def __lt__(self, other: Position) -> bool:
+        return (self.line, self.column) < (other.line, other.column)
+
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Span:
     start: Position
     end: Position
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Function:
     id: WireId
     parent: WireId | None
@@ -143,7 +160,7 @@ class Function:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Class:
     id: WireId
     parent: WireId | None
@@ -154,7 +171,7 @@ class Class:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Contract:
     id: WireId
     parent: WireId | None
@@ -164,7 +181,7 @@ class Contract:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Constant:
     id: WireId
     span: Span
@@ -174,7 +191,7 @@ class Constant:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Alias:
     id: WireId
     span: Span
@@ -183,7 +200,7 @@ class Alias:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class TopLevel:
     path: WirePath
     span: Span
@@ -191,18 +208,18 @@ class TopLevel:
 
     @property
     def id(self) -> SymbolId:
-        return SymbolId(self.path, TOPLEVEL)
+        return SymbolId(path=self.path, qualname=TOPLEVEL)
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class File:
     path: WirePath
     content: Digest
 
     @property
     def id(self) -> SymbolId:
-        return SymbolId(self.path, WHOLE_FILE)
+        return SymbolId(path=self.path, qualname=WHOLE_FILE)
 
 
 type Declaration = Function | Class | Contract | Constant | Alias
@@ -210,7 +227,7 @@ type Symbol = Declaration | TopLevel | File
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Scope:
     path: RepoPath
     prefix: QualName
@@ -220,23 +237,11 @@ class Scope:
         return self.prefix.child(name)
 
 
-@final
-@dataclass(frozen=True, slots=True)
-class Header:
-    id: SymbolId
-    parent: SymbolId | None
-    span: Span
-    name_at: Position
-    start: Node
-
-
-type Build = Callable[
-    [Scope, DeclarationSyntax, Header, LanguageSpec, bytes], FrozenList[Symbol]
-]
+type Build = Callable[[Declaring], FrozenList[Symbol]]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class DeclarationSyntax:
     name: Name
     child_prefix: Name
@@ -247,21 +252,34 @@ class DeclarationSyntax:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
+class Declaring:
+    scope: Scope
+    syntax: DeclarationSyntax
+    id: SymbolId
+    span: Span
+    name_at: Position
+    start: Node
+    spec: LanguageSpec
+    source: bytes
+
+
+@final
+@record
 class Run:
     lead: FrozenList[Node]
     node: Node
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Found:
     symbols: FrozenList[Symbol]
     loose: FrozenList[bytes]
 
 
 def module_id(path: RepoPath) -> SymbolId:
-    return SymbolId(path, MODULE)
+    return SymbolId(path=path, qualname=MODULE)
 
 
 def parse_qualname(text: str) -> QualName | IdFault:
@@ -270,28 +288,30 @@ def parse_qualname(text: str) -> QualName | IdFault:
     parts = text.split(QUALIFIER)
     if not all(parts):
         return IdFault.NAME
-    return QualName(FrozenList(Name(part) for part in parts))
+    return QualName(parts=FrozenList(Name(part) for part in parts))
 
 
 def _qualified(
-    text: str, path: RepoPath, qualname: QualName | IdFault
+    text: str, *, path: RepoPath, qualname: QualName | IdFault
 ) -> SymbolId | InvalidSymbolId:
     match qualname:
         case QualName():
-            return SymbolId(path, qualname)
+            return SymbolId(path=path, qualname=qualname)
         case _:
-            return InvalidSymbolId(text, qualname)
+            return InvalidSymbolId(text=text, fault=qualname)
 
 
 def parse_symbol_id(text: str) -> SymbolId | InvalidSymbolId:
     path, separator, qualname = text.partition(ID_SEPARATOR)
     if not separator:
-        return InvalidSymbolId(text, IdFault.SEPARATOR)
+        return InvalidSymbolId(text=text, fault=IdFault.SEPARATOR)
     match parse_path(path):
         case InvalidPath() as invalid:
-            return InvalidSymbolId(text, invalid)
+            return InvalidSymbolId(text=text, fault=invalid)
         case found:
-            return _qualified(text, found, parse_qualname(qualname))
+            return _qualified(
+                text, path=found, qualname=parse_qualname(qualname)
+            )
 
 
 def read_symbol_id(text: str) -> SymbolId:
@@ -379,11 +399,13 @@ def scope_of(symbol: Symbol) -> SymbolId:
 
 
 def start_of(node: Node) -> Position:
-    return Position(node.start_point.row + 1, node.start_point.column)
+    return Position(
+        line=node.start_point.row + 1, column=node.start_point.column
+    )
 
 
 def end_of(node: Node) -> Position:
-    return Position(node.end_point.row + 1, node.end_point.column)
+    return Position(line=node.end_point.row + 1, column=node.end_point.column)
 
 
 def _hash(data: bytes) -> Digest:
@@ -394,7 +416,7 @@ def _normalize(data: bytes) -> bytes:
     return b"".join(data.split())
 
 
-def _bytes(source: bytes, node: Node) -> bytes:
+def _bytes(node: Node, *, source: bytes) -> bytes:
     return source[node.start_byte : node.end_byte]
 
 
@@ -403,38 +425,42 @@ def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
 
 
 def extract(
-    path: RepoPath, source: bytes
+    path: RepoPath, *, source: bytes
 ) -> FrozenOrderedDict[SymbolId, Symbol]:
     spec = spec_for(str(path))
     if spec is None:
-        return keyed((File(path, _hash(source)),))
+        return keyed((File(path=path, content=_hash(source)),))
     found = _scope(
-        Scope(path, MODULE, None),
-        parse(spec, source).root_node.children,
-        spec,
-        source,
+        Scope(path=path, prefix=MODULE, parent=None),
+        children=parse(spec, source=source).root_node.children,
+        spec=spec,
+        source=source,
     )
-    end = Position(source.count(b"\n") + 1, 0)
+    end = Position(line=source.count(b"\n") + 1, column=0)
     toplevel = TopLevel(
-        path, Span(Position(1, 0), end), _hash(b"\n".join(found.loose))
+        path=path,
+        span=Span(start=Position(line=1, column=0), end=end),
+        body=_hash(b"\n".join(found.loose)),
     )
     return keyed((*found.symbols, toplevel))
 
 
-def _contains(declaration: Declaration, position: Position) -> bool:
+def _contains(declaration: Declaration, *, position: Position) -> bool:
     return declaration.span.start <= position <= declaration.span.end
 
 
 def _size(declaration: Declaration) -> Position:
     start, end = declaration.span.start, declaration.span.end
-    return Position(end.line - start.line, end.column - start.column)
+    return Position(
+        line=end.line - start.line, column=end.column - start.column
+    )
 
 
 def innermost(
-    symbols: Sequence[Declaration], position: Position
+    symbols: Sequence[Declaration], *, position: Position
 ) -> Declaration | None:
     return min(
-        (symbol for symbol in symbols if _contains(symbol, position)),
+        (symbol for symbol in symbols if _contains(symbol, position=position)),
         key=_size,
         default=None,
     )
@@ -458,91 +484,104 @@ def declarations(symbols: Sequence[Symbol]) -> FrozenList[Declaration]:
     )
 
 
-def import_lines(path: RepoPath, source: bytes) -> FrozenOrderedSet[int]:
+def import_lines(path: RepoPath, *, source: bytes) -> FrozenOrderedSet[int]:
     spec = spec_for(str(path))
     if spec is None:
         return FrozenOrderedSet()
     return FrozenOrderedSet(
         line
-        for child in parse(spec, source).root_node.children
+        for child in parse(spec, source=source).root_node.children
         if child.type in spec.import_types
         for line in range(child.start_point.row + 1, child.end_point.row + 2)
     )
 
 
+def _run_of(segment: Sequence[Node]) -> Run:
+    *lead, node = segment
+    return Run(lead=FrozenList(lead), node=node)
+
+
 def _runs(
-    children: Sequence[Node], spec: LanguageSpec
+    children: Sequence[Node], *, spec: LanguageSpec
 ) -> tuple[FrozenList[Run], FrozenList[Node]]:
-    runs: list[Run] = []
-    lead: list[Node] = []
-    for child in children:
-        if child.type in spec.leading_types:
-            lead.append(child)
-        else:
-            runs.append(Run(FrozenList(lead), child))
-            lead = []
-    return FrozenList(runs), FrozenList(lead)
+    ends = FrozenList(
+        index + 1
+        for index, child in enumerate(children)
+        if child.type not in spec.leading_types
+    )
+    return FrozenList(
+        _run_of(children[start:end]) for start, end in pairwise((0, *ends))
+    ), FrozenList(children[next(reversed(ends), 0) :])
 
 
 def _scope(
-    scope: Scope, children: Sequence[Node], spec: LanguageSpec, source: bytes
+    scope: Scope, *, children: Sequence[Node], spec: LanguageSpec, source: bytes
 ) -> Found:
-    runs, trailing = _runs(children, spec)
-    found = FrozenList(_run(scope, run, spec, source) for run in runs)
+    runs, trailing = _runs(children, spec=spec)
+    found = FrozenList(
+        _run(scope, run=run, spec=spec, source=source) for run in runs
+    )
     return Found(
-        FrozenList(chain.from_iterable(part.symbols for part in found)),
-        FrozenList((
+        symbols=FrozenList(chain.from_iterable(part.symbols for part in found)),
+        loose=FrozenList((
             *chain.from_iterable(part.loose for part in found),
-            *(_bytes(source, node) for node in trailing),
+            *(_bytes(node, source=source) for node in trailing),
         )),
     )
 
 
-def _run(scope: Scope, run: Run, spec: LanguageSpec, source: bytes) -> Found:
-    found = _declarations(scope, run.node, spec, source)
+def _run(scope: Scope, *, run: Run, spec: LanguageSpec, source: bytes) -> Found:
+    found = _declarations(scope, child=run.node, spec=spec, source=source)
     if not found:
         return Found(
-            FrozenList(),
-            FrozenList(_bytes(source, node) for node in (*run.lead, run.node)),
+            symbols=FrozenList(),
+            loose=FrozenList(
+                _bytes(node, source=source) for node in (*run.lead, run.node)
+            ),
         )
     first = next(iter(run.lead), run.node)
     return Found(
-        FrozenList(
+        symbols=FrozenList(
             chain.from_iterable(
                 _declared(
                     scope,
-                    syntax,
-                    (first, run.node) if index == 0 else None,
-                    spec,
-                    source,
+                    syntax=syntax,
+                    span=(first, run.node) if index == 0 else None,
+                    spec=spec,
+                    source=source,
                 )
                 for index, syntax in enumerate(found)
             )
         ),
-        FrozenList(),
+        loose=FrozenList(),
     )
 
 
 def _declared(
     scope: Scope,
+    *,
     syntax: DeclarationSyntax,
     span: tuple[Node, Node] | None,
     spec: LanguageSpec,
     source: bytes,
 ) -> FrozenList[Symbol]:
     start, end = span or (syntax.node, syntax.node)
-    header = Header(
-        SymbolId(scope.path, scope.qualify(syntax.name)),
-        scope.parent,
-        Span(start_of(start), end_of(end)),
-        start_of(syntax.name_node or syntax.node),
-        start,
+    return syntax.build(
+        Declaring(
+            scope=scope,
+            syntax=syntax,
+            id=SymbolId(path=scope.path, qualname=scope.qualify(syntax.name)),
+            span=Span(start=start_of(start), end=end_of(end)),
+            name_at=start_of(syntax.name_node or syntax.node),
+            start=start,
+            spec=spec,
+            source=source,
+        )
     )
-    return syntax.build(scope, syntax, header, spec, source)
 
 
-def _signature(header: Header, end: int, source: bytes) -> Digest:
-    return _hash(_normalize(source[header.start.start_byte : end]))
+def _signature(declaring: Declaring, *, end: int) -> Digest:
+    return _hash(_normalize(declaring.source[declaring.start.start_byte : end]))
 
 
 def _header_end(syntax: DeclarationSyntax) -> int:
@@ -550,147 +589,128 @@ def _header_end(syntax: DeclarationSyntax) -> int:
     return body.start_byte if body is not None else syntax.node.end_byte
 
 
-def _function(
-    _scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    _spec: LanguageSpec,
-    source: bytes,
-) -> FrozenList[Symbol]:
-    body = syntax.body
+def _function(declaring: Declaring) -> FrozenList[Symbol]:
+    body = declaring.syntax.body
     return FrozenList((
         Function(
-            header.id,
-            header.parent,
-            header.span,
-            header.name_at,
-            _signature(header, _header_end(syntax), source),
-            _hash(_bytes(source, body) if body is not None else b""),
+            id=declaring.id,
+            parent=declaring.scope.parent,
+            span=declaring.span,
+            name_at=declaring.name_at,
+            signature=_signature(declaring, end=_header_end(declaring.syntax)),
+            body=_hash(
+                _bytes(body, source=declaring.source)
+                if body is not None
+                else b""
+            ),
         ),
     ))
 
 
-def _members(
-    scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    spec: LanguageSpec,
-    source: bytes,
-) -> Found:
-    body = syntax.body
+def _members(declaring: Declaring) -> Found:
+    body = declaring.syntax.body
     if body is None:
-        return Found(FrozenList(), FrozenList())
-    nested = Scope(scope.path, scope.qualify(syntax.child_prefix), header.id)
-    return _scope(nested, body.children, spec, source)
+        return Found(symbols=FrozenList(), loose=FrozenList())
+    scope = declaring.scope
+    nested = Scope(
+        path=scope.path,
+        prefix=scope.qualify(declaring.syntax.child_prefix),
+        parent=declaring.id,
+    )
+    return _scope(
+        nested,
+        children=body.children,
+        spec=declaring.spec,
+        source=declaring.source,
+    )
 
 
-def _class(
-    scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    spec: LanguageSpec,
-    source: bytes,
-) -> FrozenList[Symbol]:
-    members = _members(scope, syntax, header, spec, source)
+def _class(declaring: Declaring) -> FrozenList[Symbol]:
+    members = _members(declaring)
     return FrozenList((
         *members.symbols,
         Class(
-            header.id,
-            header.parent,
-            header.span,
-            header.name_at,
-            _signature(header, _header_end(syntax), source),
-            _hash(b"\n".join(members.loose)),
+            id=declaring.id,
+            parent=declaring.scope.parent,
+            span=declaring.span,
+            name_at=declaring.name_at,
+            signature=_signature(declaring, end=_header_end(declaring.syntax)),
+            body=_hash(b"\n".join(members.loose)),
         ),
     ))
 
 
-def _contract(
-    _scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    _spec: LanguageSpec,
-    source: bytes,
-) -> FrozenList[Symbol]:
+def _contract(declaring: Declaring) -> FrozenList[Symbol]:
     return FrozenList((
         Contract(
-            header.id,
-            header.parent,
-            header.span,
-            header.name_at,
-            _signature(header, syntax.node.end_byte, source),
+            id=declaring.id,
+            parent=declaring.scope.parent,
+            span=declaring.span,
+            name_at=declaring.name_at,
+            signature=_signature(declaring, end=declaring.syntax.node.end_byte),
         ),
     ))
 
 
-def _constant(
-    _scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    _spec: LanguageSpec,
-    source: bytes,
-) -> FrozenList[Symbol]:
+def _constant(declaring: Declaring) -> FrozenList[Symbol]:
+    syntax, source = declaring.syntax, declaring.source
     declared = (syntax.name_node, syntax.node.child_by_field_name(ANNOTATION))
     value = syntax.node.child_by_field_name(BOUND_VALUE)
     return FrozenList((
         Constant(
-            header.id,
-            header.span,
-            header.name_at,
-            _hash(
+            id=declaring.id,
+            span=declaring.span,
+            name_at=declaring.name_at,
+            signature=_hash(
                 _normalize(
                     b":".join(
-                        _bytes(source, node)
+                        _bytes(node, source=source)
                         for node in declared
                         if node is not None
                     )
                 )
             ),
-            _hash(_bytes(source, value) if value is not None else b""),
+            body=_hash(
+                _bytes(value, source=source) if value is not None else b""
+            ),
         ),
     ))
 
 
-def _alias(
-    _scope: Scope,
-    syntax: DeclarationSyntax,
-    header: Header,
-    _spec: LanguageSpec,
-    source: bytes,
-) -> FrozenList[Symbol]:
+def _alias(declaring: Declaring) -> FrozenList[Symbol]:
     return FrozenList((
         Alias(
-            header.id,
-            header.span,
-            header.name_at,
-            _signature(header, syntax.node.end_byte, source),
+            id=declaring.id,
+            span=declaring.span,
+            name_at=declaring.name_at,
+            signature=_signature(declaring, end=declaring.syntax.node.end_byte),
         ),
     ))
 
 
-def _bound_names(node: Node | None, spec: LanguageSpec) -> FrozenList[Node]:
+def _bound_names(node: Node | None, *, spec: LanguageSpec) -> FrozenList[Node]:
     match node:
         case Node(type=kind) if kind in spec.identifier_types:
             return FrozenList((node,))
         case Node(type=kind, named_children=[first, *_]) if (
             kind in NAME_WRAPPERS
         ):
-            return _bound_names(first, spec)
+            return _bound_names(first, spec=spec)
         case Node(type=kind) if kind in NAME_PATTERNS:
             return FrozenList(
                 name
                 for child in node.named_children
-                for name in _bound_names(child, spec)
+                for name in _bound_names(child, spec=spec)
             )
         case _:
             return FrozenList()
 
 
 def _name_nodes(
-    definition: Node, spec: LanguageSpec
+    definition: Node, *, spec: LanguageSpec
 ) -> FrozenList[Node | None]:
     named = definition.child_by_field_name(spec.name_field)
-    bound = _bound_names(definition.child_by_field_name(BOUND_NAME), spec)
+    bound = _bound_names(definition.child_by_field_name(BOUND_NAME), spec=spec)
     if named is not None or not bound:
         return FrozenList((named,))
     return FrozenList(bound)
@@ -704,7 +724,7 @@ def _only_named_child(node: Node) -> Node | None:
             return None
 
 
-def _definition(child: Node, spec: LanguageSpec) -> Node:
+def _definition(child: Node, *, spec: LanguageSpec) -> Node:
     match spec.wrapper_fields.get(child.type):
         case None:
             return child
@@ -715,7 +735,7 @@ def _definition(child: Node, spec: LanguageSpec) -> Node:
 
 
 def _bindings(
-    scope: Scope, spec: LanguageSpec
+    scope: Scope, *, spec: LanguageSpec
 ) -> FrozenList[tuple[Build, FrozenOrderedSet[str]]]:
     if scope.parent is not None:
         return FrozenList()
@@ -725,12 +745,12 @@ def _bindings(
     ))
 
 
-def _builder(node: Node, spec: LanguageSpec, scope: Scope) -> Build | None:
+def _builder(node: Node, *, spec: LanguageSpec, scope: Scope) -> Build | None:
     builders = FrozenList[tuple[Build, FrozenOrderedSet[str]]]((
         (_function, spec.function_types),
         (_class, spec.class_types),
         (_contract, spec.contract_types),
-        *_bindings(scope, spec),
+        *_bindings(scope, spec=spec),
     ))
     return next(
         (build for build, types in builders if node.type in types), None
@@ -738,39 +758,48 @@ def _builder(node: Node, spec: LanguageSpec, scope: Scope) -> Build | None:
 
 
 def _declarations(
-    scope: Scope, child: Node, spec: LanguageSpec, source: bytes
+    scope: Scope, *, child: Node, spec: LanguageSpec, source: bytes
 ) -> FrozenList[DeclarationSyntax]:
-    definition = _definition(child, spec)
-    build = _builder(definition, spec, scope)
+    definition = _definition(child, spec=spec)
+    build = _builder(definition, spec=spec, scope=scope)
     if build is None:
-        return _bound_functions(definition, spec, source)
+        return _bound_functions(definition, spec=spec, source=source)
     return FrozenList(
         named
-        for name_node in _name_nodes(definition, spec)
-        if (named := _named(definition, build, spec, name_node)) is not None
+        for name_node in _name_nodes(definition, spec=spec)
+        if (
+            named := _named(
+                definition, build=build, spec=spec, name_node=name_node
+            )
+        )
+        is not None
     )
 
 
 def _named(
-    definition: Node, build: Build, spec: LanguageSpec, name_node: Node | None
+    definition: Node,
+    *,
+    build: Build,
+    spec: LanguageSpec,
+    name_node: Node | None,
 ) -> DeclarationSyntax | None:
-    names = _custom_names(definition, spec) or (
+    names = _custom_names(definition, spec=spec) or (
         (text(name_node), text(name_node)) if name_node is not None else None
     )
     if names is None:
         return None
     name, child_prefix = names
     return DeclarationSyntax(
-        Name(name),
-        Name(child_prefix),
-        build,
-        definition,
-        definition.child_by_field_name(spec.body_field),
-        name_node,
+        name=Name(name),
+        child_prefix=Name(child_prefix),
+        build=build,
+        node=definition,
+        body=definition.child_by_field_name(spec.body_field),
+        name_node=name_node,
     )
 
 
-def _custom_names(node: Node, spec: LanguageSpec) -> tuple[str, str] | None:
+def _custom_names(node: Node, *, spec: LanguageSpec) -> tuple[str, str] | None:
     if spec.naming is not Naming.RUST_IMPL or node.type != "impl_item":
         return None
     implemented = _rust_type_name(node.child_by_field_name("type"))
@@ -790,7 +819,7 @@ def _rust_type_name(node: Node | None) -> str:
     return _rust_type_name(node.child_by_field_name(inner))
 
 
-def _declarators(node: Node, spec: LanguageSpec) -> FrozenList[Node]:
+def _declarators(node: Node, *, spec: LanguageSpec) -> FrozenList[Node]:
     if node.type in spec.var_decl_types:
         return FrozenList(
             child
@@ -803,17 +832,18 @@ def _declarators(node: Node, spec: LanguageSpec) -> FrozenList[Node]:
 
 
 def _bound_functions(
-    node: Node, spec: LanguageSpec, source: bytes
+    node: Node, *, spec: LanguageSpec, source: bytes
 ) -> FrozenList[DeclarationSyntax]:
     return FrozenList(
         found
-        for declarator in _declarators(node, spec)
-        if (found := _bound_function(declarator, spec, source)) is not None
+        for declarator in _declarators(node, spec=spec)
+        if (found := _bound_function(declarator, spec=spec, source=source))
+        is not None
     )
 
 
 def _bound_function(
-    declarator: Node, spec: LanguageSpec, source: bytes
+    declarator: Node, *, spec: LanguageSpec, source: bytes
 ) -> DeclarationSyntax | None:
     match (
         declarator.child_by_field_name(spec.value_field),
@@ -822,14 +852,14 @@ def _bound_function(
         case Node() as value, Node() as name_node if (
             value.type in spec.fn_value_types
         ):
-            name = Name(_bytes(source, name_node).decode())
+            name = Name(_bytes(name_node, source=source).decode())
             return DeclarationSyntax(
-                name,
-                name,
-                _function,
-                declarator,
-                value.child_by_field_name(spec.body_field),
-                name_node,
+                name=name,
+                child_prefix=name,
+                build=_function,
+                node=declarator,
+                body=value.child_by_field_name(spec.body_field),
+                name_node=name_node,
             )
         case _:
             return None

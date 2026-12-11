@@ -32,12 +32,15 @@ NO_DIGEST: Final = Digest("")
 
 def _function(text: str, start: int, name: int, end: int) -> Function:
     return Function(
-        read_symbol_id(text),
-        None,
-        Span(Position(start, 0), Position(end, 0)),
-        Position(name, 4),
-        NO_DIGEST,
-        NO_DIGEST,
+        id=read_symbol_id(text),
+        parent=None,
+        span=Span(
+            start=Position(line=start, column=0),
+            end=Position(line=end, column=0),
+        ),
+        name_at=Position(line=name, column=4),
+        signature=NO_DIGEST,
+        body=NO_DIGEST,
     )
 
 

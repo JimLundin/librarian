@@ -28,6 +28,7 @@ from standards_runtime.collections import (
     FrozenOrderedSet,
 )
 from standards_runtime.records import record
+from standards_runtime.results import Err, Ok
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import (
@@ -43,6 +44,7 @@ from librarian.core.indexers import (
 )
 from librarian.core.scip import (
     NO_CONTENTS,
+    Decoded,
     IndexContents,
     IndexMeta,
     decode_index,
@@ -124,6 +126,14 @@ def _decoded(data: bytes | None) -> IndexMeta | None:
         return META.validate_json(data)
     except ValidationError:
         return None
+
+
+def unwrapped[T](decoded: Decoded[T]) -> T:
+    match decoded:
+        case Ok(value=value):
+            return value
+        case Err(error=failure):
+            raise failure
 
 
 @contextmanager
@@ -312,10 +322,13 @@ class IndexFiles:
         if data is None:
             return NO_CONTENTS
         meta = self.meta()
-        return IndexContents(scip_edges(decode_index(data), meta), meta)
+        return IndexContents(
+            edges=scip_edges(unwrapped(decode_index(data)), meta=meta),
+            meta=meta,
+        )
 
     def indexed_paths(self) -> FrozenList[str]:
-        return indexable(decode_index(self.path.read_bytes()))
+        return indexable(unwrapped(decode_index(self.path.read_bytes())))
 
     def write_meta(
         self,
@@ -324,7 +337,7 @@ class IndexFiles:
         commands: Sequence[str],
         sources: Mapping[str, bytes],
     ) -> IndexMeta:
-        meta = index_meta(commit, commands, sources)
+        meta = index_meta(commit, commands=commands, sources=sources)
         _ = self.meta_path.write_bytes(META.dump_json(meta))
         return meta
 

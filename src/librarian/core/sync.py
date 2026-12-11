@@ -127,12 +127,12 @@ def touched(
 
 
 def parsed(path: RepoPath, *, data: bytes) -> ParsedFile:
-    sites = fixture_sites(path, data)
+    sites = fixture_sites(path, source=data)
     return ParsedFile(
-        symbols=FrozenList(extract(path, data).values()),
+        symbols=FrozenList(extract(path, source=data).values()),
         names=FrozenList(
             NameRow(src=src, name=name, path=path)
-            for src, names in references(path, data).items()
+            for src, names in references(path, source=data).items()
             for name in names
         ),
         imports=imported_paths(str(path), source=data),

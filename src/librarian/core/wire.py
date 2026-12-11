@@ -1,7 +1,6 @@
 from typing import Annotated, Final, get_args
 lazy from collections.abc import Mapping
 
-from standards_runtime.collections import FrozenList
 from pydantic import (
     GetCoreSchemaHandler,
     GetPydanticSchema,
@@ -10,6 +9,7 @@ from pydantic import (
     TypeAdapter,
 )
 from pydantic_core import core_schema
+from standards_runtime.collections import FrozenList
 
 from librarian.core.symbols import (
     Alias,

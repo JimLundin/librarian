@@ -1,13 +1,17 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from itertools import chain
 from typing import Final, assert_never, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 from tree_sitter import Node
 
-from librarian.core.languages import PYTHON, parse, spec_for, text
+from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
 from librarian.core.names import callee
 from librarian.core.symbols import Position, Span, end_of, start_of
 lazy from librarian.core.tree import RepoPath
@@ -76,7 +80,7 @@ ITERATIONS: Final = FrozenOrderedSet(("for_in_clause", "for_statement"))
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Construction:
     callee: Span
 
@@ -86,7 +90,7 @@ class Construction:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Named:
     name: Span
 
@@ -99,7 +103,7 @@ type Receiver = Named | Construction
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Conversion:
     rendering: Rendering
     receiver: Receiver
@@ -113,21 +117,21 @@ type ImplicitCall = Construction | Conversion
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class TypeRef:
     name: Span
     text: str
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Elements:
     form: TypeRef
     types: Listed[TypeRef]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class DeclaredType:
     members: Listed[TypeRef]
     elements: Listed[Elements]
@@ -135,14 +139,14 @@ class DeclaredType:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Declared:
     name: Span
     declared: DeclaredType
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class TypeAlias:
     alias: TypeRef
     aliased: DeclaredType
@@ -150,21 +154,21 @@ class TypeAlias:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Iteration:
     variable: Span
     iterable: Span
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Access:
     receiver: Span
     member: Span
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Dispatch:
     declared: Listed[Declared]
     returns: Listed[Declared]
@@ -174,17 +178,7 @@ class Dispatch:
 
 
 def span_of(node: Node) -> Span:
-    return Span(start_of(node), end_of(node))
-
-
-def _nodes(root: Node) -> FrozenList[Node]:
-    found: list[Node] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        found.append(node)
-        stack.extend(reversed(node.children))
-    return FrozenList(found)
+    return Span(start=start_of(node), end=end_of(node))
 
 
 def _name(expression: Node | None) -> Span | None:
@@ -202,10 +196,14 @@ def _receiver(expression: Node | None) -> Receiver | None:
     match expression:
         case Node(type="identifier" | "attribute"):
             name = _name(expression)
-            return Named(name) if name is not None else None
+            return Named(name=name) if name is not None else None
         case Node(type="call"):
-            found = callee(expression, PYTHON)
-            return Construction(span_of(found)) if found is not None else None
+            found = callee(expression, spec=PYTHON)
+            return (
+                Construction(callee=span_of(found))
+                if found is not None
+                else None
+            )
         case _:
             return None
 
@@ -219,20 +217,24 @@ def _only_argument(call: Node) -> Node | None:
             return None
 
 
-def _conversion(call: Node, name: Node) -> Conversion | None:
+def _conversion(call: Node, *, name: Node) -> Conversion | None:
     rendering = CONVERTERS.get(text(name))
     if rendering is None or call.child_by_field_name("function") != name:
         return None
     receiver = _receiver(_only_argument(call))
-    return Conversion(rendering, receiver) if receiver is not None else None
+    return (
+        Conversion(rendering=rendering, receiver=receiver)
+        if receiver is not None
+        else None
+    )
 
 
 def _call(call: Node) -> FrozenList[ImplicitCall]:
-    name = callee(call, PYTHON)
+    name = callee(call, spec=PYTHON)
     if name is None:
         return FrozenList()
-    conversion = _conversion(call, name)
-    construction = Construction(span_of(name))
+    conversion = _conversion(call, name=name)
+    construction = Construction(callee=span_of(name))
     if conversion is None:
         return FrozenList((construction,))
     return FrozenList((construction, conversion))
@@ -255,14 +257,16 @@ def _interpolation(interpolation: Node) -> FrozenList[ImplicitCall]:
         _receiver(interpolation.child_by_field_name("expression")),
     ):
         case Rendering() as rendering, Named() | Construction() as receiver:
-            return FrozenList((Conversion(rendering, receiver),))
+            return FrozenList((
+                Conversion(rendering=rendering, receiver=receiver),
+            ))
         case _:
             return FrozenList()
 
 
 def _raised(raise_statement: Node) -> FrozenList[ImplicitCall]:
     return FrozenList(
-        Construction(name)
+        Construction(callee=name)
         for expression in raise_statement.named_children
         if (name := _name(expression)) is not None
     )
@@ -300,7 +304,7 @@ def _converters(metadata: Sequence[Node]) -> FrozenOrderedSet[Rendering]:
     return FrozenOrderedSet(
         rendering
         for each in metadata
-        for found in _nodes(each)
+        for found in preorder(each)
         if (rendering := _converter(found)) is not None
     )
 
@@ -310,7 +314,10 @@ def _annotated(node: Node) -> FrozenList[ImplicitCall]:
     match _type_ref(form), arguments:
         case TypeRef(text=name), [annotated, *metadata] if name == ANNOTATED:
             return FrozenList(
-                Conversion(rendering, Construction(member.name))
+                Conversion(
+                    rendering=rendering,
+                    receiver=Construction(callee=member.name),
+                )
                 for rendering in _converters(metadata)
                 for member in _declared_type(annotated).members
             )
@@ -318,12 +325,14 @@ def _annotated(node: Node) -> FrozenList[ImplicitCall]:
             return FrozenList()
 
 
-def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
+def implicit_calls(
+    path: RepoPath, *, source: bytes
+) -> FrozenList[ImplicitCall]:
     if spec_for(str(path)) is not PYTHON:
         return FrozenList()
     return FrozenList(
         call
-        for node in _nodes(parse(PYTHON, source).root_node)
+        for node in preorder(parse(PYTHON, source=source).root_node)
         for call in _site(node)
     )
 
@@ -331,27 +340,31 @@ def implicit_calls(path: RepoPath, source: bytes) -> FrozenList[ImplicitCall]:
 def _type_ref(node: Node | None) -> TypeRef | None:
     match node:
         case Node(type="identifier"):
-            return TypeRef(span_of(node), text(node))
+            return TypeRef(name=span_of(node), text=text(node))
         case Node(type="attribute"):
             return _type_ref(node.child_by_field_name("attribute"))
         case Node(
             type="string",
             named_children=[_, Node(type="string_content") as quoted, _],
         ):
-            return TypeRef(span_of(quoted), text(quoted))
+            return TypeRef(name=span_of(quoted), text=text(quoted))
         case _:
             return None
 
 
-NO_TYPE: Final = DeclaredType(FrozenList(), FrozenList(), FrozenList())
+NO_TYPE: Final = DeclaredType(
+    members=FrozenList(), elements=FrozenList(), calls=FrozenList()
+)
 
 
 def _joined(types: Iterable[DeclaredType]) -> DeclaredType:
     found = FrozenList(types)
     return DeclaredType(
-        FrozenList(member for each in found for member in each.members),
-        FrozenList(elements for each in found for elements in each.elements),
-        FrozenList(call for each in found for call in each.calls),
+        members=FrozenList(member for each in found for member in each.members),
+        elements=FrozenList(
+            elements for each in found for elements in each.elements
+        ),
+        calls=FrozenList(call for each in found for call in each.calls),
     )
 
 
@@ -378,9 +391,11 @@ def _generic_type(node: Node) -> DeclaredType:
         case TypeRef(text=name), [first, *_] if name in QUALIFIED_FORMS:
             return _declared_type(first)
         case TypeRef() as found, [first, *_]:
-            element = Elements(found, _declared_type(first).members)
+            element = Elements(form=found, types=_declared_type(first).members)
             return DeclaredType(
-                FrozenList(), FrozenList((element,)), FrozenList()
+                members=FrozenList(),
+                elements=FrozenList((element,)),
+                calls=FrozenList(),
             )
         case _:
             return NO_TYPE
@@ -411,7 +426,9 @@ def _declared_type(node: Node | None) -> DeclaredType:
             if found is None:
                 return NO_TYPE
             return DeclaredType(
-                FrozenList((found,)), FrozenList(), FrozenList()
+                members=FrozenList((found,)),
+                elements=FrozenList(),
+                calls=FrozenList(),
             )
 
 
@@ -472,23 +489,29 @@ def _bound(function: Node) -> Declared | None:
         case [Node(type="identifier") as first, *_], Node() as owner if (
             _binds_instance(function)
         ):
-            found = TypeRef(span_of(owner), text(owner))
+            found = TypeRef(name=span_of(owner), text=text(owner))
             return Declared(
-                span_of(first),
-                DeclaredType(FrozenList((found,)), FrozenList(), FrozenList()),
+                name=span_of(first),
+                declared=DeclaredType(
+                    members=FrozenList((found,)),
+                    elements=FrozenList(),
+                    calls=FrozenList(),
+                ),
             )
         case _:
             return None
 
 
-def _declared_at(name: Span | None, annotation: Node | None) -> Declared | None:
-    return _typed(name, _declared_type(annotation))
+def _declared_at(
+    name: Span | None, *, annotation: Node | None
+) -> Declared | None:
+    return _typed(name, declared=_declared_type(annotation))
 
 
-def _typed(name: Span | None, declared: DeclaredType) -> Declared | None:
+def _typed(name: Span | None, *, declared: DeclaredType) -> Declared | None:
     if name is None or declared == NO_TYPE:
         return None
-    return Declared(name, declared)
+    return Declared(name=name, declared=declared)
 
 
 def _property(function: Node) -> Declared | None:
@@ -496,18 +519,20 @@ def _property(function: Node) -> Declared | None:
         return None
     return _declared_at(
         _name(function.child_by_field_name("name")),
-        function.child_by_field_name("return_type"),
+        annotation=function.child_by_field_name("return_type"),
     )
 
 
 def _result(value: Node | None) -> DeclaredType:
     match value:
         case Node(type="call"):
-            name = callee(value, PYTHON)
+            name = callee(value, spec=PYTHON)
             if name is None:
                 return NO_TYPE
             return DeclaredType(
-                FrozenList(), FrozenList(), FrozenList((span_of(name),))
+                members=FrozenList(),
+                elements=FrozenList(),
+                calls=FrozenList((span_of(name),)),
             )
         case _:
             return NO_TYPE
@@ -528,7 +553,7 @@ def _assigned(assignment: Node) -> Declared | None:
     annotation = assignment.child_by_field_name("type")
     return _typed(
         _name(assignment.child_by_field_name("left")),
-        _result(assignment.child_by_field_name("right"))
+        declared=_result(assignment.child_by_field_name("right"))
         if _declares_no_type(annotation)
         else _declared_type(annotation),
     )
@@ -539,7 +564,7 @@ def _returned(node: Node) -> Declared | None:
         return None
     return _declared_at(
         _name(node.child_by_field_name("name")),
-        node.child_by_field_name("return_type"),
+        annotation=node.child_by_field_name("return_type"),
     )
 
 
@@ -550,7 +575,8 @@ def _declared(node: Node) -> FrozenList[Declared | None]:
         case "typed_parameter" | "typed_default_parameter":
             return FrozenList((
                 _declared_at(
-                    _parameter_name(node), node.child_by_field_name("type")
+                    _parameter_name(node),
+                    annotation=node.child_by_field_name("type"),
                 ),
             ))
         case "assignment":
@@ -589,8 +615,12 @@ def _alias(node: Node) -> TypeAlias | None:
         case _:
             return None
     aliased = _declared_type(node.child_by_field_name("right"))
-    alias = TypeRef(span_of(name), text(name))
-    return TypeAlias(alias, aliased, parameters) if aliased != NO_TYPE else None
+    alias = TypeRef(name=span_of(name), text=text(name))
+    return (
+        TypeAlias(alias=alias, aliased=aliased, parameters=parameters)
+        if aliased != NO_TYPE
+        else None
+    )
 
 
 def _iteration(node: Node) -> Iteration | None:
@@ -601,16 +631,16 @@ def _iteration(node: Node) -> Iteration | None:
         _iterated(node.child_by_field_name("right")),
     ):
         case Node(type="identifier") as variable, Span() as iterable:
-            return Iteration(span_of(variable), iterable)
+            return Iteration(variable=span_of(variable), iterable=iterable)
         case _:
             return None
 
 
 def _iterated(iterable: Node | None) -> Span | None:
     match _receiver(iterable):
-        case Named(name):
+        case Named(name=name):
             return name
-        case Construction(callee):
+        case Construction(callee=callee):
             return callee
         case None:
             return None
@@ -624,37 +654,41 @@ def _access(node: Node) -> Access | None:
         node.child_by_field_name("attribute"),
     ):
         case Span() as receiver, Node() as member:
-            return Access(receiver, span_of(member))
+            return Access(receiver=receiver, member=span_of(member))
         case _:
             return None
 
 
 NO_DISPATCH: Final = Dispatch(
-    FrozenList(), FrozenList(), FrozenList(), FrozenList(), FrozenList()
+    declared=FrozenList(),
+    returns=FrozenList(),
+    aliases=FrozenList(),
+    iterations=FrozenList(),
+    accesses=FrozenList(),
 )
 
 
-def dispatch(path: RepoPath, source: bytes) -> Dispatch:
+def dispatch(path: RepoPath, *, source: bytes) -> Dispatch:
     if spec_for(str(path)) is not PYTHON:
         return NO_DISPATCH
-    nodes = _nodes(parse(PYTHON, source).root_node)
+    nodes = FrozenList(preorder(parse(PYTHON, source=source).root_node))
     return Dispatch(
-        FrozenList(
+        declared=FrozenList(
             found
             for node in nodes
             for found in _declared(node)
             if found is not None
         ),
-        FrozenList(
+        returns=FrozenList(
             found for node in nodes if (found := _returned(node)) is not None
         ),
-        FrozenList(
+        aliases=FrozenList(
             found for node in nodes if (found := _alias(node)) is not None
         ),
-        FrozenList(
+        iterations=FrozenList(
             found for node in nodes if (found := _iteration(node)) is not None
         ),
-        FrozenList(
+        accesses=FrozenList(
             found for node in nodes if (found := _access(node)) is not None
         ),
     )
@@ -708,24 +742,26 @@ def _alias_names(node: Node) -> FrozenList[Node]:
             return FrozenList()
 
 
-def module_names(path: RepoPath, source: bytes) -> FrozenList[TypeRef]:
+def module_names(path: RepoPath, *, source: bytes) -> FrozenList[TypeRef]:
     if spec_for(str(path)) is not PYTHON:
         return FrozenList()
-    root = parse(PYTHON, source).root_node
+    root = parse(PYTHON, source=source).root_node
     bound = FrozenOrderedDict(
         pair for node in root.children for pair in _bound_names(node)
     )
     return FrozenList(
-        chain.from_iterable(_named_in(child, bound) for child in root.children)
+        chain.from_iterable(
+            _named_in(child, bound=bound) for child in root.children
+        )
     )
 
 
-def _named_in(node: Node, bound: Mapping[str, str]) -> FrozenList[TypeRef]:
+def _named_in(node: Node, *, bound: Mapping[str, str]) -> FrozenList[TypeRef]:
     if node.type in PYTHON.import_types:
         return FrozenList()
     return FrozenList(
-        TypeRef(span_of(found), name)
-        for found in _nodes(node)
+        TypeRef(name=span_of(found), text=name)
+        for found in preorder(node)
         if found.type == "identifier"
         and (name := bound.get(text(found))) is not None
     )

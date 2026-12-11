@@ -619,7 +619,7 @@ def _mark_exact(db: Connection, *, symbols: Sequence[SymbolHashes]) -> None:
     )
     _ = db.execute(
         "UPDATE graph_symbols SET exact = id IN (SELECT value FROM json_each(?)) WHERE id IN (SELECT value FROM json_each(?))",
-        (_ids(exact_symbols(symbols, indexed)), ids),
+        (_ids(exact_symbols(symbols, indexed=indexed)), ids),
     )
 
 
@@ -715,12 +715,12 @@ def _fixture_edges(db: Connection) -> FrozenList[Edge]:
                     adapter=FIXTURE_REQUESTS,
                     sql="SELECT requester, name FROM graph_requests",
                 ),
-                fetch(
+                fixtures=fetch(
                     db,
                     adapter=FIXTURES,
                     sql="SELECT id, name FROM graph_fixtures",
                 ),
-                file_tree(paths),
+                tree=file_tree(paths),
             )
 
 
@@ -915,7 +915,7 @@ class GraphStore:
                 *found,
                 *self._fixture_uses(FIXTURE_USES_FROM, symbol_id=symbol_id),
             ),
-            kinds,
+            kinds=kinds,
         )
 
     def stored_symbols(self) -> FrozenList[Symbol]:

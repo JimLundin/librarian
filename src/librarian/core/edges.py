@@ -1,9 +1,9 @@
-from dataclasses import dataclass
 from enum import StrEnum, auto
 from typing import assert_never, final
 lazy from collections.abc import Sequence
 
 from standards_runtime.collections import FrozenList, FrozenOrderedSet
+from standards_runtime.records import record
 
 from librarian.core.symbols import (
     Alias,
@@ -34,7 +34,7 @@ class Evidence(StrEnum):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Edge:
     src: WireId
     dst: WireId
@@ -56,7 +56,7 @@ def kind_for_target(target: Symbol | None) -> EdgeKind:
 
 
 def of_kinds(
-    edges: Sequence[Edge], kinds: Sequence[EdgeKind] | None
+    edges: Sequence[Edge], *, kinds: Sequence[EdgeKind] | None
 ) -> FrozenList[Edge]:
     wanted = FrozenOrderedSet(kinds) if kinds is not None else None
     return FrozenList(

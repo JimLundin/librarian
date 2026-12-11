@@ -22,8 +22,10 @@ def _symbol(sid: SymbolId, parent: SymbolId, body: str) -> Function:
     return Function(
         id=sid,
         parent=parent,
-        span=Span(Position(1, 0), Position(2, 0)),
-        name_at=Position(1, 4),
+        span=Span(
+            start=Position(line=1, column=0), end=Position(line=2, column=0)
+        ),
+        name_at=Position(line=1, column=4),
         signature=Digest("h"),
         body=Digest(body),
     )
@@ -46,7 +48,13 @@ def test_name_uses_point_at_the_symbol_from_their_path() -> None:
     assert edges_to(
         F, scip=(), names=uses, target=_symbol(F, NEW, "1"), kinds=None
     ) == FrozenList((
-        Edge(U, F, EdgeKind.CALL, repo_path("b.py"), Evidence.NAME),
+        Edge(
+            src=U,
+            dst=F,
+            kind=EdgeKind.CALL,
+            path=repo_path("b.py"),
+            evidence=Evidence.NAME,
+        ),
     ))
 
 

@@ -10,7 +10,11 @@ from standards_runtime.collections import FrozenList
 
 from librarian.core.indexers import plan
 from librarian.core.scip import fields
-from librarian.shell.infrastructure.index import ProcessIndexer, available
+from librarian.shell.infrastructure.index import (
+    ProcessIndexer,
+    available,
+    unwrapped,
+)
 from tools.recordings import (
     INDEXES,
     RECORDING,
@@ -30,7 +34,7 @@ TOOL_VERSION: Final = 2
 def _texts(data: bytes, *numbers: int) -> FrozenList[bytes]:
     return FrozenList(
         field.value
-        for field in fields(data)
+        for field in unwrapped(fields(data))
         if field.number in numbers and isinstance(field.value, bytes)
     )
 

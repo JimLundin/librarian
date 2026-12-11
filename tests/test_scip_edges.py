@@ -5,6 +5,7 @@ from standards_runtime.collections import FrozenList
 
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.scip import decode_index, index_meta, scip_edges
+from librarian.shell.infrastructure.index import unwrapped
 from tests.scip_fixtures import field_bytes, field_int, index, symbol_info
 from tests.support import repo_path, symbol
 
@@ -42,11 +43,16 @@ def document(path: str, *occurrences: bytes, infos: bytes = b"") -> bytes:
 
 
 def _edge(src: str, dst: str, kind: EdgeKind, path: str) -> Edge:
-    return Edge(symbol(src), symbol(dst), kind, repo_path(path))
+    return Edge(
+        src=symbol(src), dst=symbol(dst), kind=kind, path=repo_path(path)
+    )
 
 
 def edges(data: bytes, sources: Mapping[str, bytes]) -> FrozenList[Edge]:
-    return scip_edges(decode_index(data), index_meta("abc", (), sources))
+    return scip_edges(
+        unwrapped(decode_index(data)),
+        meta=index_meta("abc", commands=(), sources=sources),
+    )
 
 
 def test_references_become_typed_edges_from_their_innermost_owner() -> None:
@@ -153,7 +159,9 @@ def test_a_use_of_a_constant_links_the_constant_and_its_value_its_uses() -> (
 
 
 def test_index_meta_keeps_its_commit_and_a_snapshot_per_source() -> None:
-    meta = index_meta("abc", (), {"a.py": SOURCE, "b.py": BASE_SOURCE})
+    meta = index_meta(
+        "abc", commands=(), sources={"a.py": SOURCE, "b.py": BASE_SOURCE}
+    )
     assert meta.commit == "abc"
     assert list(meta.snapshots()) == ["a.py", "b.py"]
 

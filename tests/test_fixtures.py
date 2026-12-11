@@ -88,33 +88,41 @@ def second(first):
 
 def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
     sites = FrozenList(
-        fixture_sites(repo_path(path), source)
+        fixture_sites(repo_path(path), source=source)
         for path, source in sources.items()
     )
     return fixture_edges(
         FrozenList(request for site in sites for request in site.requests),
-        FrozenList(fixture for site in sites for fixture in site.fixtures),
-        file_tree(FrozenList(repo_path(path) for path in sources)),
+        fixtures=FrozenList(
+            fixture for site in sites for fixture in site.fixtures
+        ),
+        tree=file_tree(FrozenList(repo_path(path) for path in sources)),
     )
 
 
 def _use(requester: str, fixture: str) -> Edge:
     found = symbol(requester)
     return Edge(
-        found, symbol(fixture), EdgeKind.CALL, found.path, Evidence.FIXTURE
+        src=found,
+        dst=symbol(fixture),
+        kind=EdgeKind.CALL,
+        path=found.path,
+        evidence=Evidence.FIXTURE,
     )
 
 
 def test_sites_name_fixtures_and_the_parameters_of_tests() -> None:
     path = repo_path("tests/a/test_x.py")
     requester = symbol("tests/a/test_x.py::test_reads")
-    assert fixture_sites(path, SAME_MODULE).fixtures == (
-        FrozenList((Fixture(symbol("tests/a/test_x.py::repo"), "repo"),))
+    assert fixture_sites(path, source=SAME_MODULE).fixtures == (
+        FrozenList((
+            Fixture(id=symbol("tests/a/test_x.py::repo"), name="repo"),
+        ))
     )
-    assert fixture_sites(path, TEST).requests == FrozenList((
-        FixtureRequest(requester, "repo"),
-        FixtureRequest(requester, "other"),
-        FixtureRequest(requester, "flag"),
+    assert fixture_sites(path, source=TEST).requests == FrozenList((
+        FixtureRequest(requester=requester, name="repo"),
+        FixtureRequest(requester=requester, name="other"),
+        FixtureRequest(requester=requester, name="flag"),
     ))
 
 
