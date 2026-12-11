@@ -9,9 +9,17 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem, ThirdParty
 from librarian.core.packages import PackageName
-from librarian.core.settings import LOCKFILES, ConfigKey, Item, KeyPath, Named
+from librarian.core.settings import (
+    LOCKFILES,
+    NO_SETTINGS,
+    ConfigKey,
+    Item,
+    KeyPath,
+    Named,
+)
 from librarian.core.tree import RepoPath, parse_path
-lazy from librarian.core.settings import SettingDigests
+lazy from librarian.core.digests import Digest
+lazy from librarian.core.settings import Setting, SettingDigests
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
 MODULE_SUFFIXES: Final = FrozenOrderedSet((".py", ".so"))
@@ -41,6 +49,30 @@ class ThirdPartyGraph:
 
 
 NO_THIRD_PARTY: Final = ThirdPartyGraph(imports=NO_IMPORTS, modules=NO_MODULES)
+
+
+@final
+@record
+class Configs:
+    settings: FrozenOrderedDict[RepoPath, SettingDigests]
+    third_party: ThirdPartyGraph
+
+    def digest_of(self, setting: Setting) -> Digest | None:
+        found = self.settings.get(setting.file.path)
+        return found.get(setting.path) if found is not None else None
+
+    def locked(self, path: RepoPath) -> FrozenList[tuple[RepoPath, KeyPath]]:
+        modules = self.third_party.modules
+        return FrozenList(
+            found
+            for party in self.third_party.imports.get(path, ())
+            for found in _keys_of(
+                party, path=path, settings=self.settings, modules=modules
+            )
+        )
+
+
+NO_CONFIGS: Final = Configs(settings=NO_SETTINGS, third_party=NO_THIRD_PARTY)
 
 
 def third_party_paths(
@@ -145,19 +177,4 @@ def _keys_of(
         if _locks(found, party=party, path=path)
         for key in keys
         if any(key.overlaps(under) for under in unders)
-    )
-
-
-def locked_keys(
-    path: RepoPath,
-    *,
-    third_party: ThirdPartyGraph,
-    settings: Mapping[RepoPath, SettingDigests],
-) -> FrozenList[tuple[RepoPath, KeyPath]]:
-    return FrozenList(
-        found
-        for party in third_party.imports.get(path, ())
-        for found in _keys_of(
-            party, path=path, settings=settings, modules=third_party.modules
-        )
     )

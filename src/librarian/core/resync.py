@@ -114,6 +114,7 @@ def _stale_edges(
 
 def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
     stale = _stale_edges(graph, paths=rows.paths)
+    third_party = graph.configs.third_party
     edges = FrozenList(chain(rows.touching, rows.fixtures))
     defines = regrouped(
         graph.defines,
@@ -127,17 +128,20 @@ def resynced(graph: Graph, *, rows: ChangedRows, tree: FileTree) -> Graph:
     return replace(
         graph,
         files=_files(rows, graph=graph, tree=tree),
-        third_party=replace(
-            graph.third_party,
-            imports=FrozenOrderedDict(
-                chain(
-                    (
-                        (path, parties)
-                        for path, parties in graph.third_party.imports.items()
-                        if path not in rows.paths
-                    ),
-                    third_party_paths(rows.imports.third_party).items(),
-                )
+        configs=replace(
+            graph.configs,
+            third_party=replace(
+                third_party,
+                imports=FrozenOrderedDict(
+                    chain(
+                        (
+                            (path, parties)
+                            for path, parties in third_party.imports.items()
+                            if path not in rows.paths
+                        ),
+                        third_party_paths(rows.imports.third_party).items(),
+                    )
+                ),
             ),
         ),
         symbols=FrozenOrderedSet(chain.from_iterable(defines.values())),

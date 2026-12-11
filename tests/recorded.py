@@ -6,7 +6,11 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.lockfiles import third_party_paths
+from librarian.core.lockfiles import (
+    NO_CONFIGS,
+    NO_THIRD_PARTY,
+    third_party_paths,
+)
 from librarian.core.packages import NO_PACKAGES
 from librarian.core.scip import (
     IndexContents,
@@ -77,15 +81,15 @@ class RecordedRepo:
 
     def graph_of(self) -> Graph:
         rows = self.graph.file_imports(NO_PACKAGES)
-        graph = Graph.of(
+        return Graph.of(
             import_graph(rows.files, tree=self.tree),
             symbols=self.graph.stored_symbols(),
             edges=self.graph.symbol_edges(),
-        )
-        return replace(
-            graph,
-            third_party=replace(
-                graph.third_party, imports=third_party_paths(rows.third_party)
+            configs=replace(
+                NO_CONFIGS,
+                third_party=replace(
+                    NO_THIRD_PARTY, imports=third_party_paths(rows.third_party)
+                ),
             ),
         )
 

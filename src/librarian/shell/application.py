@@ -39,6 +39,7 @@ from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import IndexSource, configured, given, plan, stale
 from librarian.core.keys import KeySession
 from librarian.core.lockfiles import (
+    Configs,
     ThirdPartyGraph,
     module_distributions,
     third_party_paths,
@@ -558,20 +559,19 @@ class Librarian:
         self, tree: FileTree, *, packages: PackageGraph, decoded: Decoded
     ) -> KeySession:
         rows = self.graph.file_imports(packages)
-        graph = Graph.of(
-            import_graph(rows.files, tree=tree),
-            symbols=self.graph.stored_symbols(),
-            edges=self.graph.symbol_edges(),
-            packages=packages,
-            settings=decoded.settings,
-        )
         return KeySession(
             tree=tree,
-            graph=replace(
-                graph,
-                third_party=ThirdPartyGraph(
-                    imports=third_party_paths(rows.third_party),
-                    modules=_modules(self.checkout),
+            graph=Graph.of(
+                import_graph(rows.files, tree=tree),
+                symbols=self.graph.stored_symbols(),
+                edges=self.graph.symbol_edges(),
+                packages=packages,
+                configs=Configs(
+                    settings=decoded.settings,
+                    third_party=ThirdPartyGraph(
+                        imports=third_party_paths(rows.third_party),
+                        modules=_modules(self.checkout),
+                    ),
                 ),
             ),
             digests=decoded.digests,
@@ -598,7 +598,9 @@ class Librarian:
             tree,
             digests=digests,
             settings=unchanged(
-                session.graph.settings, before=session.digests, after=digests
+                session.graph.configs.settings,
+                before=session.digests,
+                after=digests,
             ),
             manifests=unchanged(
                 session.manifests, before=session.digests, after=digests
@@ -615,9 +617,12 @@ class Librarian:
                     graph=replace(
                         graph,
                         packages=packages,
-                        settings=decoded.settings,
-                        third_party=replace(
-                            graph.third_party, modules=_modules(self.checkout)
+                        configs=Configs(
+                            settings=decoded.settings,
+                            third_party=replace(
+                                graph.configs.third_party,
+                                modules=_modules(self.checkout),
+                            ),
                         ),
                     ),
                     digests=digests,

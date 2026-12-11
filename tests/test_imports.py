@@ -6,8 +6,8 @@ from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import (
     Anchor,
     ImportedPath,
-    importable,
     imported_paths,
+    resolved,
 )
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import FileImport
@@ -62,11 +62,11 @@ WORKSPACE: Final = FrozenOrderedDict({
 
 
 def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
-    found = importable(
+    found = resolved(
         imported_paths(path, source=source.encode()),
         files=FILES,
         packages=NO_PACKAGES,
-    )
+    ).reach
     return found.get(path, FrozenOrderedSet[str]())
 
 
@@ -98,11 +98,11 @@ def test_a_package_directory_is_not_a_source_root() -> None:
 
 def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     files = ("web/a.ts", "web/b.ts", "web/lib/index.tsx", "c.ts")
-    found = importable(
+    found = resolved(
         imported_paths("web/a.ts", source=SCRIPT.encode()),
         files=files,
         packages=NO_PACKAGES,
-    )
+    ).reach
     assert found == FrozenOrderedDict({
         "web/a.ts": FrozenOrderedSet(("web/b.ts", "web/lib/index.tsx", "c.ts"))
     })
@@ -118,11 +118,11 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         "util/src/lib.rs",
         "util/src/e.rs",
     )
-    found = importable(
+    found = resolved(
         imported_paths("core/src/a/b.rs", source=RUST.encode()),
         files=files,
         packages=NO_PACKAGES,
-    )
+    ).reach
     assert found == FrozenOrderedDict({
         "core/src/a/b.rs": FrozenOrderedSet((
             "core/src/lib.rs",
@@ -149,11 +149,11 @@ def _workspace() -> PackageGraph:
 
 
 def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
-    found = importable(
+    found = resolved(
         imported_paths(APP, source=APP_SOURCE.encode()),
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
-    )
+    ).reach
     assert found == FrozenOrderedDict({
         APP: FrozenOrderedSet((
             "packages/core/src/index.ts",
@@ -197,11 +197,11 @@ def test_alias() -> None:
 
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
-    reach = importable(
+    reach = resolved(
         imported_paths(path, source=ALIASED.encode()),
         files=FILES,
         packages=NO_PACKAGES,
-    )
+    ).reach
     assert file_imports((), reach=reach) == FrozenList((
         FileImport(path=path, target="pkg/src/pkg/__init__.py"),
         FileImport(path=path, target="pkg/src/pkg/a.py"),

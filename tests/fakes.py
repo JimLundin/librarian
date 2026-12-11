@@ -20,13 +20,13 @@ from librarian.core.claims import (
 )
 from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest, FileDigest, Mode
-from librarian.core.graph import Impact, Walk, start_walk, step
+from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.holds import HoldId
-from librarian.core.imports import importable, imported_paths, third_party
+from librarian.core.imports import imported_paths
 from librarian.core.indexers import IndexPlan
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Synced
-from librarian.core.selection import FileImport, ImportRows
+from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
 from librarian.core.sync import FileStat, Refresh, SyncReport
 from librarian.core.tree import (
@@ -544,15 +544,11 @@ class FakeGraph:
             for file in self._files.values()
             for found in imported_paths(file.path, source=file.data)
         )
-        files = FrozenList(file.path for file in self._files.values())
-        reach = importable(imported, files=files, packages=packages)
-        return ImportRows(
-            files=FrozenList(
-                FileImport(path=path, target=target)
-                for path, targets in reach.items()
-                for target in targets
-            ),
-            third_party=third_party(imported, files=files, packages=packages),
+        return import_rows(
+            imported,
+            names=(),
+            files=FrozenList(file.path for file in self._files.values()),
+            packages=packages,
         )
 
     def synced(self) -> Synced:

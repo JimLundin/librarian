@@ -1,6 +1,7 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Sequence
 
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -15,6 +16,7 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.lockfiles import NO_CONFIGS, Configs
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import (
@@ -37,7 +39,7 @@ from librarian.core.settings import (
     config_settings,
     key_path,
 )
-from librarian.core.tree import ROOT, file_tree
+from librarian.core.tree import ROOT, RepoPath, file_tree
 from librarian.shell.application import Librarian
 from librarian.shell.manifests import read_config
 from tests.fakes import (
@@ -111,6 +113,10 @@ def _settings(text: str, path: str = PYPROJECT) -> SettingDigests:
     )
 
 
+def _configs(settings: Iterable[tuple[RepoPath, SettingDigests]]) -> Configs:
+    return replace(NO_CONFIGS, settings=FrozenOrderedDict(settings))
+
+
 def _session(text: str) -> KeySession:
     return KeySession(
         tree=TREE,
@@ -118,9 +124,7 @@ def _session(text: str) -> KeySession:
             import_graph((), tree=TREE),
             symbols=(),
             edges=(),
-            settings=FrozenOrderedDict((
-                (repo_path(PYPROJECT), _settings(text)),
-            )),
+            configs=_configs(((repo_path(PYPROJECT), _settings(text)),)),
         ),
         digests=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
     )
@@ -288,8 +292,8 @@ def test_refreshed_keys_read_the_edited_config() -> None:
             session=before, changed=FrozenOrderedSet((repo_path(PYPROJECT),))
         ),
     )
-    assert after.graph.settings == _session(LINTER_EDITED).graph.settings
-    assert before.graph.settings == _session(CONFIG).graph.settings
+    assert after.graph.configs == _session(LINTER_EDITED).graph.configs
+    assert before.graph.configs == _session(CONFIG).graph.configs
 
 
 def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
@@ -349,7 +353,7 @@ def _ignores_session(text: str) -> KeySession:
             import_graph((), tree=IGNORED_TREE),
             symbols=(),
             edges=(),
-            settings=FrozenOrderedDict(
+            configs=_configs(
                 (repo_path(path), _settings(text, path))
                 for path in (PYPROJECT, NESTED)
             ),

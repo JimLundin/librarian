@@ -1,4 +1,3 @@
-from dataclasses import replace
 from typing import Final
 lazy from collections.abc import Mapping
 
@@ -17,10 +16,11 @@ from librarian.core.imports import (
     Ecosystem,
     ThirdParty,
     imported_paths,
-    third_party,
+    resolved,
 )
 from librarian.core.keys import CheckName, KeySession, Scope
 from librarian.core.lockfiles import (
+    Configs,
     Distribution,
     ThirdPartyGraph,
     module_distributions,
@@ -143,7 +143,7 @@ def _packages() -> PackageGraph:
 
 
 def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
-    return third_party(
+    return resolved(
         FrozenList(
             found
             for path, text in SOURCES.items()
@@ -151,32 +151,31 @@ def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
         ),
         files=FrozenList(SOURCES),
         packages=_packages(),
-    )
+    ).third_party
 
 
 def _session(locks: Mapping[str, str]) -> KeySession:
-    graph = Graph.of(
-        import_graph((), tree=TREE),
-        symbols=(),
-        edges=(),
-        settings=FrozenOrderedDict(
-            (
-                repo_path(path),
-                config_settings(
-                    read_config(repo_path(path), text=text),
-                    content=Digest(path),
-                ),
-            )
-            for path, text in locks.items()
-        ),
-    )
     return KeySession(
         tree=TREE,
-        graph=replace(
-            graph,
-            third_party=ThirdPartyGraph(
-                imports=third_party_paths(_third_party()),
-                modules=module_distributions(INSTALLED),
+        graph=Graph.of(
+            import_graph((), tree=TREE),
+            symbols=(),
+            edges=(),
+            configs=Configs(
+                settings=FrozenOrderedDict(
+                    (
+                        repo_path(path),
+                        config_settings(
+                            read_config(repo_path(path), text=text),
+                            content=Digest(path),
+                        ),
+                    )
+                    for path, text in locks.items()
+                ),
+                third_party=ThirdPartyGraph(
+                    imports=third_party_paths(_third_party()),
+                    modules=module_distributions(INSTALLED),
+                ),
             ),
         ),
         digests=FrozenOrderedDict(

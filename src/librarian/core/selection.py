@@ -1,12 +1,6 @@
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, final
-lazy from collections.abc import (
-    Callable,
-    Container,
-    Iterable,
-    Mapping,
-    Sequence,
-)
+lazy from collections.abc import Callable, Container, Iterable, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -14,7 +8,7 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.globs import globbed
 from librarian.core.grouping import group
-from librarian.core.lockfiles import NO_THIRD_PARTY, locked_keys
+from librarian.core.lockfiles import NO_CONFIGS
 from librarian.core.packages import (
     NO_NAMES,
     NO_PACKAGES,
@@ -22,7 +16,7 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.settings import NO_SETTINGS, Named, Setting
+from librarian.core.settings import Named, Setting
 from librarian.core.tree import (
     ROOT,
     SEPARATOR,
@@ -36,11 +30,10 @@ from librarian.core.tree import (
     language_of,
     parse_path,
 )
-lazy from librarian.core.digests import Digest
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.imports import ThirdParty
-lazy from librarian.core.lockfiles import ThirdPartyGraph
-lazy from librarian.core.settings import KeyPath, SettingDigests
+lazy from librarian.core.lockfiles import Configs
+lazy from librarian.core.settings import KeyPath
 lazy from librarian.core.symbols import Symbol, SymbolId
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
@@ -234,8 +227,7 @@ class Graph:
     uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     packages: PackageGraph
-    settings: FrozenOrderedDict[RepoPath, SettingDigests]
-    third_party: ThirdPartyGraph
+    configs: Configs
 
     @classmethod
     def of(
@@ -245,13 +237,12 @@ class Graph:
         symbols: Sequence[Symbol],
         edges: Sequence[Edge],
         packages: PackageGraph = NO_PACKAGES,
-        settings: Mapping[RepoPath, SettingDigests] = NO_SETTINGS,
+        configs: Configs = NO_CONFIGS,
     ) -> Graph:
         return cls(
             files=files,
             packages=packages,
-            settings=FrozenOrderedDict(settings),
-            third_party=NO_THIRD_PARTY,
+            configs=configs,
             symbols=FrozenOrderedSet(symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
@@ -259,10 +250,6 @@ class Graph:
             uses=group(FrozenList((edge.src, edge) for edge in edges)),
             users=group(FrozenList((edge.dst, edge) for edge in edges)),
         )
-
-    def digest_of(self, setting: Setting) -> Digest | None:
-        found = self.settings.get(setting.file.path)
-        return found.get(setting.path) if found is not None else None
 
 
 def _edge(use: FileImport) -> tuple[RepoPath, RepoPath] | None:
@@ -388,7 +375,7 @@ def _settings(
     return FrozenOrderedSet(
         Setting(file=file, path=path)
         for file in files_of(_select(selection.of, tree=tree, graph=graph))
-        for path in graph.settings.get(file.path, ())
+        for path in graph.configs.settings.get(file.path, ())
         if path.overlaps(selection.under)
     )
 
@@ -444,9 +431,7 @@ def _locked(
     return FrozenOrderedSet(
         Setting(file=lockfile, path=key)
         for path in _paths(_select(selection.of, tree=tree, graph=graph))
-        for found, key in locked_keys(
-            path, third_party=graph.third_party, settings=graph.settings
-        )
+        for found, key in graph.configs.locked(path)
         if isinstance(lockfile := tree.file(found), File)
     )
 
@@ -755,7 +740,7 @@ def _stored(
                 found
                 for found in (node,)
                 if tree.file(file.path) == file
-                and graph.digest_of(node) is not None
+                and graph.configs.digest_of(node) is not None
             )
         case _:
             return FrozenOrderedSet(
