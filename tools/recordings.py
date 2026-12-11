@@ -1,12 +1,12 @@
-from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from typing import Final, TypedDict, final
 lazy from collections.abc import Callable
 
-from standards_runtime.collections import FrozenList
 from pydantic import TypeAdapter
 from pygit2 import Repository, discover_repository
+from standards_runtime.collections import FrozenList
+from standards_runtime.records import record
 
 from librarian.core.wire import Listed
 
@@ -39,7 +39,7 @@ class StaleRecordingError(AssertionError):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Recorded:
     index: bytes
     commands: FrozenList[str]
@@ -82,11 +82,12 @@ def repo_digest(repo: Path) -> str:
 
 
 def recorded(
-    name: str, repos: Path = REPOS, indexes: Path = INDEXES
+    name: str, *, repos: Path = REPOS, indexes: Path = INDEXES
 ) -> Recorded:
     recording = RECORDING.validate_json((indexes / f"{name}.json").read_bytes())
     if recording["repo"] != repo_digest(repos / name):
         raise StaleRecordingError(name)
     return Recorded(
-        (indexes / f"{name}.scip").read_bytes(), recording["commands"]
+        index=(indexes / f"{name}.scip").read_bytes(),
+        commands=recording["commands"],
     )

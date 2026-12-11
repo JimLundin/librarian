@@ -1,5 +1,5 @@
 from collections.abc import Container, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from os import environ, killpg
 from pathlib import Path
 from shutil import rmtree, which
@@ -10,13 +10,14 @@ from tempfile import mkdtemp
 from time import monotonic
 from typing import Final, assert_never, final
 
+from pydantic import TypeAdapter
+from standards_runtime import records
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
     OrderedSet,
 )
-from pydantic import TypeAdapter
 
 from librarian.core.holds import CheckRun
 from librarian.core.keys import CheckName, Key, Scope, Tool, Version
@@ -112,7 +113,7 @@ class CommandError(RuntimeError):
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class RanCode:
     co_filename: str
     co_name: str
@@ -120,7 +121,7 @@ class RanCode:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class RanFile:
     test: str
     codes: Listed[RanCode]
@@ -131,7 +132,7 @@ DUMP: Final = TypeAdapter(Listed[RanFile])
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Finished:
     status: int
     output: str
@@ -139,13 +140,13 @@ class Finished:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class OutOfTime:
     pass
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Scratch:
     root: Path
     tree: Path
@@ -155,7 +156,7 @@ class Scratch:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Context:
     project: Path
     scratch: Scratch
@@ -166,7 +167,7 @@ class Context:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Launch:
     command: FrozenList[str]
     cwd: Path
@@ -175,7 +176,7 @@ class Launch:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Runs:
     keyed: Finished
     full: Finished
@@ -183,7 +184,7 @@ class Runs:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@records.record
 class Picked:
     keys: Keys
     files: FrozenList[File]
@@ -199,7 +200,7 @@ def _executable(name: str) -> str:
             return found
 
 
-def _run(launch: Launch, deadline: float) -> Finished | OutOfTime:
+def _run(launch: Launch, *, deadline: float) -> Finished | OutOfTime:
     started = monotonic()
     with launch.log.open("w", encoding="utf-8") as output:
         process = Popen(
@@ -217,7 +218,9 @@ def _run(launch: Launch, deadline: float) -> Finished | OutOfTime:
             _ = process.wait()
             return OutOfTime()
     return Finished(
-        status, launch.log.read_text(encoding="utf-8"), monotonic() - started
+        status=status,
+        output=launch.log.read_text(encoding="utf-8"),
+        seconds=monotonic() - started,
     )
 
 
@@ -229,14 +232,14 @@ def _environment() -> FrozenOrderedDict[str, str]:
     )
 
 
-def _git(scratch: Scratch, cwd: Path, *arguments: str) -> str:
+def _git(*arguments: str, scratch: Scratch, cwd: Path) -> str:
     launch = Launch(
-        FrozenList(("git", "-C", str(cwd), *arguments)),
-        cwd,
-        _environment(),
-        scratch.logs / "git.log",
+        command=FrozenList(("git", "-C", str(cwd), *arguments)),
+        cwd=cwd,
+        environment=_environment(),
+        log=scratch.logs / "git.log",
     )
-    match _run(launch, float("inf")):
+    match _run(launch, deadline=float("inf")):
         case Finished(status=0, output=output):
             return output
         case failed:
@@ -244,15 +247,19 @@ def _git(scratch: Scratch, cwd: Path, *arguments: str) -> str:
 
 
 def _in_tree(
-    context: Context, command: Sequence[str], log: str, extra: Mapping[str, str]
+    command: Sequence[str],
+    *,
+    context: Context,
+    log: str,
+    extra: Mapping[str, str],
 ) -> Finished | OutOfTime:
     launch = Launch(
-        FrozenList(command),
-        context.scratch.tree,
-        context.environment | FrozenOrderedDict(extra),
-        context.scratch.logs / log,
+        command=FrozenList(command),
+        cwd=context.scratch.tree,
+        environment=context.environment | FrozenOrderedDict(extra),
+        log=context.scratch.logs / log,
     )
-    return _run(launch, context.deadline)
+    return _run(launch, deadline=context.deadline)
 
 
 def _rebuilt(librarian: Librarian) -> float:
@@ -271,7 +278,7 @@ def _refreshed(librarian: Librarian) -> Keys:
 
 
 def _keys(
-    keys: Keys, files: Sequence[File]
+    keys: Keys, *, files: Sequence[File]
 ) -> FrozenOrderedDict[RepoPath, Key]:
     return FrozenOrderedDict(
         (file.path, keys.test_key(RUN, file)) for file in files
@@ -287,18 +294,18 @@ def _ran(dumps: Path) -> FrozenList[RanFile]:
 
 
 def _keyed(
-    context: Context, commit: str, paths: Sequence[RepoPath]
+    context: Context, *, commit: str, paths: Sequence[RepoPath]
 ) -> Finished | OutOfTime:
     if not paths:
-        return Finished(0, "", 0.0)
+        return Finished(status=0, output="", seconds=0.0)
     dumps = context.scratch.dumps / commit
     dumps.mkdir(parents=True)
     recorder = context.project.joinpath(*RECORDER_FILE)
     return _in_tree(
-        context,
         (*PYTEST, *RECORDING, *(str(path) for path in paths)),
-        f"{commit}-keyed.log",
-        FrozenOrderedDict((
+        context=context,
+        log=f"{commit}-keyed.log",
+        extra=FrozenOrderedDict((
             ("PYTHONPATH", str(context.project / "tools")),
             (RECORDER_ENV, str(recorder)),
             (DUMP_ENV, str(dumps)),
@@ -315,25 +322,32 @@ def _outcome(
 ) -> Finished | Skipped | Stopped:
     match result:
         case OutOfTime():
-            return Stopped(f"out of budget in {stage}")
+            return Stopped(reason=f"out of budget in {stage}")
         case Finished(status=status) if status not in ran_to_end:
-            return Skipped(commit, f"{stage} exited {status}")
+            return Skipped(commit=commit, reason=f"{stage} exited {status}")
         case Finished():
             return result
         case _:
             assert_never(result)
 
 
-def _suite(context: Context, commit: str) -> Finished | Skipped | Stopped:
+def _suite(context: Context, *, commit: str) -> Finished | Skipped | Stopped:
     match synced := _outcome(
-        _in_tree(context, SYNC, f"{commit}-sync.log", NO_EXTRA),
+        _in_tree(
+            SYNC, context=context, log=f"{commit}-sync.log", extra=NO_EXTRA
+        ),
         commit=commit,
         stage="uv sync",
         ran_to_end=SYNCED,
     ):
         case Finished():
             return _outcome(
-                _in_tree(context, PYTEST, f"{commit}-full.log", NO_EXTRA),
+                _in_tree(
+                    PYTEST,
+                    context=context,
+                    log=f"{commit}-full.log",
+                    extra=NO_EXTRA,
+                ),
                 commit=commit,
                 stage="the suite",
                 ran_to_end=RAN_TO_END,
@@ -343,39 +357,43 @@ def _suite(context: Context, commit: str) -> Finished | Skipped | Stopped:
 
 
 def _replayed(
-    commit: str, files: Sequence[File], ran: OrderedSet[str], runs: Runs
+    runs: Runs, *, commit: str, files: Sequence[File], ran: OrderedSet[str]
 ) -> Replayed:
     failed = failed_files(runs.full.output)
     return Replayed(
-        commit,
-        len(files),
-        FrozenOrderedSet(ran),
-        runs.keyed.seconds,
-        runs.full.seconds,
-        runs.timings,
-        failed,
-        FrozenOrderedSet(path for path in failed if path not in ran),
-        file_seconds(runs.keyed.output),
-        file_seconds(runs.full.output),
+        commit=commit,
+        tests=len(files),
+        ran=FrozenOrderedSet(ran),
+        keyed_seconds=runs.keyed.seconds,
+        full_seconds=runs.full.seconds,
+        timings=runs.timings,
+        failed=failed,
+        missed=FrozenOrderedSet(path for path in failed if path not in ran),
+        keyed_files=file_seconds(runs.keyed.output),
+        full_files=file_seconds(runs.full.output),
     )
 
 
-def _picked(librarian: Librarian, passed: Mapping[RepoPath, Key]) -> Picked:
+def _picked(librarian: Librarian, *, passed: Mapping[RepoPath, Key]) -> Picked:
     refreshing = monotonic()
     keys = _refreshed(librarian)
     files = suite_files(keys.tree)
     keying = monotonic()
-    selected = chosen(_keys(keys, files), passed)
+    selected = chosen(_keys(keys, files=files), passed=passed)
     keyed = monotonic()
     return Picked(
-        keys,
-        files,
-        selected,
-        Timings(_rebuilt(librarian), keying - refreshing, keyed - keying),
+        keys=keys,
+        files=files,
+        selected=selected,
+        timings=Timings(
+            rebuild=_rebuilt(librarian),
+            refresh=keying - refreshing,
+            keying=keyed - keying,
+        ),
     )
 
 
-def _record_run(librarian: Librarian, dumps: Path, commit: str) -> None:
+def _record_run(librarian: Librarian, *, dumps: Path, commit: str) -> None:
     dumped = _ran(dumps / commit)
     record(
         librarian,
@@ -392,12 +410,12 @@ def _record_run(librarian: Librarian, dumps: Path, commit: str) -> None:
 
 
 def _by_keys(
-    context: Context, commit: str, replay: Replay, full: Finished
+    replay: Replay, *, context: Context, commit: str, full: Finished
 ) -> Replay:
-    picked = _picked(context.librarian, replay.passed)
+    picked = _picked(context.librarian, passed=replay.passed)
     keys, files, selected = picked.keys, picked.files, picked.selected
     keyed = _outcome(
-        _keyed(context, commit, FrozenList(selected)),
+        _keyed(context, commit=commit, paths=FrozenList(selected)),
         commit=commit,
         stage="the keyed run",
         ran_to_end=RAN_TO_END,
@@ -406,54 +424,74 @@ def _by_keys(
         case Stopped():
             return replace(replay, stopped=keyed)
         case Skipped():
-            return _then(replay, keyed)
+            return _then(replay, step=keyed)
         case Finished():
             pass
         case _:
             assert_never(keyed)
     recording = monotonic()
     if selected:
-        _record_run(context.librarian, context.scratch.dumps, commit)
+        _record_run(
+            context.librarian, dumps=context.scratch.dumps, commit=commit
+        )
     rekeyed = _keys(
-        keys, FrozenList(file for file in files if file.path in selected)
+        keys, files=FrozenList(file for file in files if file.path in selected)
     )
     ran = FrozenOrderedSet(str(path) for path in selected)
     timings = replace(
         picked.timings, keying=picked.timings.keying + monotonic() - recording
     )
-    step = _replayed(commit, files, ran, Runs(keyed, full, timings))
+    step = _replayed(
+        Runs(keyed=keyed, full=full, timings=timings),
+        commit=commit,
+        files=files,
+        ran=ran,
+    )
     return replace(
-        _then(replay, step),
-        passed=passing(replay.passed, rekeyed, failed_files(keyed.output)),
+        _then(replay, step=step),
+        passed=passing(
+            replay.passed, rekeyed=rekeyed, failed=failed_files(keyed.output)
+        ),
     )
 
 
 def _after_suite(
+    suite: Finished | Skipped | Stopped,
+    *,
     context: Context,
     commit: str,
     replay: Replay,
-    suite: Finished | Skipped | Stopped,
 ) -> Replay:
     match suite:
         case Stopped():
             return replace(replay, stopped=suite)
         case Skipped():
-            return _then(replay, suite)
+            return _then(replay, step=suite)
         case Finished():
-            return _by_keys(context, commit, replay, suite)
+            return _by_keys(replay, context=context, commit=commit, full=suite)
         case _:
             assert_never(suite)
 
 
-def _step(context: Context, commit: str, replay: Replay) -> Replay:
-    tree = context.scratch.tree
+def _step(replay: Replay, *, context: Context, commit: str) -> Replay:
     _ = _git(
-        context.scratch, tree, "checkout", "-q", "--detach", "--force", commit
+        "checkout",
+        "-q",
+        "--detach",
+        "--force",
+        commit,
+        scratch=context.scratch,
+        cwd=context.scratch.tree,
     )
-    return _after_suite(context, commit, replay, _suite(context, commit))
+    return _after_suite(
+        _suite(context, commit=commit),
+        context=context,
+        commit=commit,
+        replay=replay,
+    )
 
 
-def _then(replay: Replay, step: Step) -> Replay:
+def _then(replay: Replay, *, step: Step) -> Replay:
     return replace(replay, steps=FrozenList((*replay.steps, step)))
 
 
@@ -462,24 +500,24 @@ def _scratch(project: Path) -> Scratch:
     parent.mkdir(exist_ok=True)
     root = Path(mkdtemp(dir=parent))
     scratch = Scratch(
-        root,
-        root / "tree",
-        root / "state" / "graph.db",
-        root / "dumps",
-        root / "logs",
+        root=root,
+        tree=root / "tree",
+        database=root / "state" / "graph.db",
+        dumps=root / "dumps",
+        logs=root / "logs",
     )
     for directory in (scratch.database.parent, scratch.dumps, scratch.logs):
         directory.mkdir(parents=True)
     return scratch
 
 
-def _timed(context: Context, commit: str, replay: Replay) -> Replay:
+def _timed(replay: Replay, *, context: Context, commit: str) -> Replay:
     started = monotonic()
     if started + replay.longest > context.deadline:
         return replace(
-            replay, stopped=Stopped(f"out of budget before {commit[:7]}")
+            replay, stopped=Stopped(reason=f"out of budget before {commit[:7]}")
         )
-    stepped = _step(context, commit, replay)
+    stepped = _step(replay, context=context, commit=commit)
     seconds = monotonic() - started
     if stepped.stopped is not None:
         return stepped
@@ -488,21 +526,27 @@ def _timed(context: Context, commit: str, replay: Replay) -> Replay:
     timed = replace(stepped, longest=max(replay.longest, seconds))
     if seconds > context.commit_limit:
         return replace(
-            timed, stopped=Stopped(f"{commit[:7]} took {seconds:.0f}s")
+            timed, stopped=Stopped(reason=f"{commit[:7]} took {seconds:.0f}s")
         )
     return timed
 
 
-def _replay(context: Context, commits: Sequence[str], replay: Replay) -> Replay:
+def _replay(
+    replay: Replay, *, context: Context, commits: Sequence[str]
+) -> Replay:
     match commits:
         case [commit, *rest] if replay.stopped is None:
-            return _replay(context, rest, _timed(context, commit, replay))
+            return _replay(
+                _timed(replay, context=context, commit=commit),
+                context=context,
+                commits=rest,
+            )
         case _:
             return replay
 
 
 def _librarian(scratch: Scratch) -> Librarian:
-    database = {DB_ENV: str(scratch.database)}
+    database = FrozenOrderedDict[str, str](((DB_ENV, str(scratch.database)),))
     match Librarian.at(scratch.tree, database):
         case None:
             raise SystemExit(USAGE)
@@ -510,41 +554,46 @@ def _librarian(scratch: Scratch) -> Librarian:
             return librarian
 
 
-def replay_history(project: Path, chosen_options: Options) -> Replay:
+def replay_history(project: Path, *, chosen_options: Options) -> Replay:
     started = monotonic()
     scratch = _scratch(project)
     try:
         commits = _git(
-            scratch,
-            project,
             "rev-list",
             "--first-parent",
             "--reverse",
             f"--max-count={chosen_options.commits}",
             "HEAD",
+            scratch=scratch,
+            cwd=project,
         ).split()
         _ = _git(
-            scratch,
-            project,
             "worktree",
             "add",
             "-q",
             "--detach",
             str(scratch.tree),
             commits[0],
+            scratch=scratch,
+            cwd=project,
         )
         context = Context(
-            project,
-            scratch,
-            _librarian(scratch),
-            _environment(),
-            started + chosen_options.budget,
-            chosen_options.commit_limit,
+            project=project,
+            scratch=scratch,
+            librarian=_librarian(scratch),
+            environment=_environment(),
+            deadline=started + chosen_options.budget,
+            commit_limit=chosen_options.commit_limit,
         )
-        return _replay(context, FrozenList(commits), Replay())
+        return _replay(Replay(), context=context, commits=FrozenList(commits))
     finally:
         _ = _git(
-            scratch, project, "worktree", "remove", "--force", str(scratch.tree)
+            "worktree",
+            "remove",
+            "--force",
+            str(scratch.tree),
+            scratch=scratch,
+            cwd=project,
         )
         rmtree(scratch.root)
 
@@ -556,7 +605,7 @@ def main(arguments: Sequence[str]) -> int:
         case found:
             _ = stdout.write(" | ".join(HEADER) + " | wall\n")
             _ = stdout.flush()
-            replay = replay_history(Path.cwd(), found)
+            replay = replay_history(Path.cwd(), chosen_options=found)
             _ = stdout.write(summary(replay))
             return 0
 

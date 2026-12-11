@@ -1,10 +1,8 @@
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
-from dataclasses import dataclass
 from functools import cache, partial
 from inspect import currentframe
-from itertools import starmap
 from os import getpid, sep
 from pathlib import Path
 from sys import argv, monitoring, stdout
@@ -15,6 +13,7 @@ from typing import Final, final
 
 import pytest
 from coverage import Coverage, CoverageData
+from pydantic import TypeAdapter
 from standards_runtime.collections import (
     FrozenList,
     FrozenOrderedDict,
@@ -22,7 +21,7 @@ from standards_runtime.collections import (
     OrderedCollection,
     OrderedSet,
 )
-from pydantic import TypeAdapter
+from standards_runtime.records import record
 
 from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
@@ -68,7 +67,7 @@ HEADER: Final = FrozenList((
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Call:
     context: str
     callee: str
@@ -81,25 +80,42 @@ CALL: Final = TypeAdapter(Call)
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Recorder:
     coverage: Coverage
     roots: FrozenList[str]
     record: Callable[[Call], None]
+
+    def __call__(self, code: CodeType, _offset: int) -> None:
+        context = CONTEXT.get()
+        if context and _ours(code.co_filename, roots=self.roots):
+            match _caller(_parent(_parent(currentframe())), roots=self.roots):
+                case None:
+                    pass
+                case frame:
+                    self.record(
+                        Call(
+                            context=context,
+                            callee=code.co_filename,
+                            callee_line=code.co_firstlineno,
+                            caller=frame.f_code.co_filename,
+                            caller_line=frame.f_lineno or 0,
+                        )
+                    )
 
 
 RECORDER: Final = pytest.StashKey[Recorder]()
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Miss:
     function: str
     called_from: Listed[str]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Row:
     name: str
     reached: int
@@ -109,7 +125,7 @@ class Row:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Report:
     tests: Listed[Row]
     files: Listed[Row]
@@ -121,7 +137,7 @@ type Callers = Mapping[SymbolId, OrderedSet[str]]
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Run:
     test: SymbolId
     reached: FrozenOrderedSet[SymbolId]
@@ -133,48 +149,32 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption(OPTION, default=None)
 
 
-def _ours(filename: str, roots: Iterable[str]) -> bool:
+def _ours(filename: str, *, roots: Iterable[str]) -> bool:
     return any(filename.startswith(root) for root in roots)
 
 
-def _caller(frame: FrameType | None, roots: Sequence[str]) -> FrameType | None:
+def _caller(
+    frame: FrameType | None, *, roots: Sequence[str]
+) -> FrameType | None:
     match frame:
         case None:
             return None
-        case _ if _ours(frame.f_code.co_filename, roots):
+        case _ if _ours(frame.f_code.co_filename, roots=roots):
             return frame
         case _:
-            return _caller(frame.f_back, roots)
+            return _caller(frame.f_back, roots=roots)
 
 
 def _parent(frame: FrameType | None) -> FrameType | None:
     return frame.f_back if frame is not None else None
 
 
-def _write(into: Path, call: Call) -> None:
+def _write(call: Call, *, into: Path) -> None:
     with (into / f"{CALLS}{getpid()}.jsonl").open("ab") as calls:
         _ = calls.write(CALL.dump_json(call) + b"\n")
 
 
-def _started(recorder: Recorder, code: CodeType, _offset: int) -> None:
-    context = CONTEXT.get()
-    if context and _ours(code.co_filename, recorder.roots):
-        match _caller(_parent(_parent(currentframe())), recorder.roots):
-            case None:
-                pass
-            case frame:
-                recorder.record(
-                    Call(
-                        context,
-                        code.co_filename,
-                        code.co_firstlineno,
-                        frame.f_code.co_filename,
-                        frame.f_lineno or 0,
-                    )
-                )
-
-
-def _record(root: Path, into: Path) -> Recorder:
+def _record(root: Path, *, into: Path) -> Recorder:
     roots = FrozenList(f"{root / source}{sep}" for source in SOURCES)
     coverage = Coverage(
         data_file=str(into / LINES),
@@ -183,11 +183,11 @@ def _record(root: Path, into: Path) -> Recorder:
         config_file=False,
     )
     coverage.set_option("run:core", "ctrace")
-    recorder = Recorder(coverage, roots, cache(partial(_write, into)))
-    monitoring.use_tool_id(TOOL, PLUGIN)
-    _ = monitoring.register_callback(
-        TOOL, monitoring.events.PY_START, partial(_started, recorder)
+    recorder = Recorder(
+        coverage=coverage, roots=roots, record=cache(partial(_write, into=into))
     )
+    monitoring.use_tool_id(TOOL, PLUGIN)
+    _ = monitoring.register_callback(TOOL, monitoring.events.PY_START, recorder)
     monitoring.set_events(TOOL, monitoring.events.PY_START)
     coverage.start()
     return recorder
@@ -197,7 +197,7 @@ def pytest_configure(config: pytest.Config) -> None:
     match config.getoption(OPTION):
         case str() as into:
             _ = config.stash.setdefault(
-                RECORDER, _record(config.rootpath, Path(into))
+                RECORDER, _record(config.rootpath, into=Path(into))
             )
         case _:
             pass
@@ -205,13 +205,12 @@ def pytest_configure(config: pytest.Config) -> None:
 
 @pytest.hookimpl(wrapper=True)
 def pytest_runtest_protocol(
-    item: pytest.Item, nextitem: pytest.Item | None
+    item: pytest.Item,
 ) -> Generator[None, object, object]:
     match item.config.stash.get(RECORDER, None):
         case None:
             return (yield)
         case recorder:
-            _ = nextitem
             _ = recorder.coverage.switch_context(item.nodeid)
             token = CONTEXT.set(item.nodeid)
             outcome = yield
@@ -243,7 +242,7 @@ def node_symbol(nodeid: str) -> SymbolId | None:
             return None
 
 
-def body_of(functions: Iterable[Function], line: int) -> Function | None:
+def body_of(functions: Iterable[Function], *, line: int) -> Function | None:
     inside = (
         function
         for function in functions
@@ -252,7 +251,7 @@ def body_of(functions: Iterable[Function], line: int) -> Function | None:
     return max(inside, key=lambda function: function.span.start, default=None)
 
 
-def defined_at(functions: Iterable[Function], line: int) -> Function | None:
+def defined_at(functions: Iterable[Function], *, line: int) -> Function | None:
     return next(
         (
             function
@@ -265,17 +264,21 @@ def defined_at(functions: Iterable[Function], line: int) -> Function | None:
 
 def row(
     name: str,
+    *,
     reached: OrderedSet[SymbolId],
     executed: OrderedSet[SymbolId],
     callers: Callers,
 ) -> Row:
     return Row(
-        name,
-        len(reached),
-        len(executed),
-        len(reached - executed),
-        FrozenList(
-            Miss(str(missed), FrozenList(callers.get(missed, ())))
+        name=name,
+        reached=len(reached),
+        executed=len(executed),
+        never_run=len(reached - executed),
+        misses=FrozenList(
+            Miss(
+                function=str(missed),
+                called_from=FrozenList(callers.get(missed, ())),
+            )
             for missed in executed - reached
         ),
     )
@@ -301,17 +304,17 @@ def _merged(
     )
 
 
-def file_row(path: RepoPath, runs: OrderedCollection[Run]) -> Row:
+def file_row(path: RepoPath, *, runs: OrderedCollection[Run]) -> Row:
     seeds = FrozenOrderedSet(run.test for run in runs)
     return row(
         str(path),
-        _union(run.reached for run in runs) - seeds,
-        _union(run.executed for run in runs) - seeds,
-        _merged(run.callers for run in runs),
+        reached=_union(run.reached for run in runs) - seeds,
+        executed=_union(run.executed for run in runs) - seeds,
+        callers=_merged(run.callers for run in runs),
     )
 
 
-def _total(level: str, rows: Sequence[Row]) -> FrozenList[str]:
+def _total(level: str, *, rows: Sequence[Row]) -> FrozenList[str]:
     return FrozenList((
         level,
         str(len(rows)),
@@ -331,7 +334,7 @@ def _levels(report: Report) -> FrozenList[tuple[str, Row]]:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Missed:
     level: str
     name: str
@@ -348,7 +351,7 @@ class Missed:
 
 def _misses(report: Report) -> FrozenList[Missed]:
     return FrozenList(
-        Missed(level, found.name, miss)
+        Missed(level=level, name=found.name, miss=miss)
         for level, found in _levels(report)
         for miss in found.misses
     )
@@ -357,22 +360,22 @@ def _misses(report: Report) -> FrozenList[Missed]:
 def table(report: Report) -> str:
     lines = FrozenList((
         HEADER,
-        _total("test", report.tests),
-        _total("test file", report.files),
+        _total("test", rows=report.tests),
+        _total("test file", rows=report.files),
     ))
     summary = (" | ".join(cell.rjust(WIDTH) for cell in line) for line in lines)
     misses = (missed.line for missed in _misses(report))
     return "\n".join((*summary, "", *misses))
 
 
-def new_misses(before: Report, after: Report) -> FrozenList[str]:
+def new_misses(before: Report, *, after: Report) -> FrozenList[str]:
     known = FrozenOrderedSet(missed.where for missed in _misses(before))
     return FrozenList(
         missed.line for missed in _misses(after) if missed.where not in known
     )
 
 
-def _repo_path(root: Path, file: str) -> RepoPath | None:
+def _repo_path(file: str, *, root: Path) -> RepoPath | None:
     match parse_path(Path(file).relative_to(root).as_posix()):
         case InvalidPath():
             return None
@@ -392,8 +395,9 @@ def _pytest(into: Path) -> int:
     ])
 
 
-def _index(root: Path, into: Path) -> Librarian:
-    match Librarian.at(root, {DB_ENV: str(into / "graph.db")}):
+def _index(root: Path, *, into: Path) -> Librarian:
+    database = FrozenOrderedDict[str, str](((DB_ENV, str(into / "graph.db")),))
+    match Librarian.at(root, database):
         case None:
             raise SystemExit(USAGE)
         case found:
@@ -421,49 +425,61 @@ def _data(data_file: Path) -> CoverageData:
 
 
 def _file_runs(
-    data: CoverageData, measured: str, functions: Iterable[Function]
+    data: CoverageData, *, measured: str, functions: Iterable[Function]
 ) -> FrozenList[tuple[str, SymbolId]]:
     return FrozenList(
         (context, function.id)
         for line, contexts in data.contexts_by_lineno(measured).items()
-        if (function := body_of(functions, line)) is not None
+        if (function := body_of(functions, line=line)) is not None
         for context in contexts
     )
 
 
 def _data_runs(
-    root: Path,
     data: CoverageData,
+    *,
+    root: Path,
     functions: Mapping[RepoPath, OrderedSet[Function]],
 ) -> FrozenList[tuple[str, SymbolId]]:
     return FrozenList(
         pair
         for measured in data.measured_files()
-        if (path := _repo_path(root, measured)) is not None
-        for pair in _file_runs(data, measured, functions.get(path, ()))
+        if (path := _repo_path(measured, root=root)) is not None
+        for pair in _file_runs(
+            data, measured=measured, functions=functions.get(path, ())
+        )
     )
 
 
 def _executed(
-    root: Path, into: Path, functions: Mapping[RepoPath, OrderedSet[Function]]
+    into: Path,
+    *,
+    root: Path,
+    functions: Mapping[RepoPath, OrderedSet[Function]],
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[SymbolId]]:
     return group(
         FrozenList(
             FrozenOrderedSet(
                 pair
                 for data in map(_data, into.glob(f"{LINES}.*"))
-                for pair in _data_runs(root, data, functions)
+                for pair in _data_runs(data, root=root, functions=functions)
             )
         )
     )
 
 
 def _resolved(
-    root: Path, functions: Mapping[RepoPath, OrderedSet[Function]], call: Call
+    call: Call,
+    *,
+    root: Path,
+    functions: Mapping[RepoPath, OrderedSet[Function]],
 ) -> tuple[str, tuple[SymbolId, str]] | None:
-    match (_repo_path(root, call.callee), _repo_path(root, call.caller)):
+    match (
+        _repo_path(call.callee, root=root),
+        _repo_path(call.caller, root=root),
+    ):
         case (RepoPath() as path, RepoPath() as caller):
-            match defined_at(functions.get(path, ()), call.callee_line):
+            match defined_at(functions.get(path, ()), line=call.callee_line):
                 case None:
                     return None
                 case function:
@@ -484,12 +500,16 @@ def _calls(into: Path) -> FrozenList[Call]:
 
 
 def _callers(
-    root: Path, into: Path, functions: Mapping[RepoPath, OrderedSet[Function]]
+    into: Path,
+    *,
+    root: Path,
+    functions: Mapping[RepoPath, OrderedSet[Function]],
 ) -> FrozenOrderedDict[str, FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]]:
     resolved = FrozenList(
         found
         for call in _calls(into)
-        if (found := _resolved(root, functions, call)) is not None
+        if (found := _resolved(call, root=root, functions=functions))
+        is not None
     )
     return FrozenOrderedDict(
         (context, group(FrozenList(pairs)))
@@ -497,7 +517,9 @@ def _callers(
     )
 
 
-def _reached(session: KeySession, seed: Symbol) -> FrozenOrderedSet[SymbolId]:
+def _reached(
+    seed: Symbol, *, session: KeySession
+) -> FrozenOrderedSet[SymbolId]:
     walk = Closure(
         Uses(One(seed), Defines(Under(session.tree.root)), ALL_KINDS)
     )
@@ -509,24 +531,26 @@ def _reached(session: KeySession, seed: Symbol) -> FrozenOrderedSet[SymbolId]:
 
 
 def _run(
-    session: KeySession,
     seed: Symbol,
+    *,
+    session: KeySession,
     contexts: Iterable[str],
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
 ) -> Run:
     ran = FrozenList(contexts)
     return Run(
-        seed.id,
-        _reached(session, seed),
-        _union(executed.get(context, NO_IDS) for context in ran)
+        test=seed.id,
+        reached=_reached(seed, session=session),
+        executed=_union(executed.get(context, NO_IDS) for context in ran)
         - FrozenOrderedSet((seed.id,)),
-        _merged(callers.get(context, NO_CALLERS) for context in ran),
+        callers=_merged(callers.get(context, NO_CALLERS) for context in ran),
     )
 
 
 def _runs(
     session: KeySession,
+    *,
     executed: Mapping[str, OrderedSet[SymbolId]],
     callers: Mapping[str, Callers],
 ) -> FrozenList[Run]:
@@ -541,7 +565,13 @@ def _runs(
         (symbol.id, symbol) for symbol in session.graph.symbols
     )
     return FrozenList(
-        _run(session, seed, contexts, executed, callers)
+        _run(
+            seed,
+            session=session,
+            contexts=contexts,
+            executed=executed,
+            callers=callers,
+        )
         for test, contexts in tests.items()
         if (seed := symbols.get(test)) is not None
     )
@@ -561,7 +591,7 @@ def measure(root: Path) -> Report:
     with TemporaryDirectory(dir=scratch_root) as scratch:
         into = Path(scratch)
         with ThreadPoolExecutor() as pool:
-            indexed = pool.submit(_index, root, into)
+            indexed = pool.submit(_index, root, into=into)
             status = _pytest(into)
             librarian = indexed.result()
         if status not in {0, 1}:
@@ -569,16 +599,23 @@ def measure(root: Path) -> Report:
         functions = _functions(librarian.graph.stored_symbols())
         runs = _runs(
             _session(librarian),
-            _executed(root, into, functions),
-            _callers(root, into, functions),
+            executed=_executed(into, root=root, functions=functions),
+            callers=_callers(into, root=root, functions=functions),
         )
     by_file = group(FrozenList((run.test.path, run) for run in runs))
     return Report(
-        FrozenList(
-            row(str(run.test), run.reached, run.executed, run.callers)
+        tests=FrozenList(
+            row(
+                str(run.test),
+                reached=run.reached,
+                executed=run.executed,
+                callers=run.callers,
+            )
             for run in runs
         ),
-        FrozenList(starmap(file_row, by_file.items())),
+        files=FrozenList(
+            file_row(path, runs=found) for path, found in by_file.items()
+        ),
     )
 
 
@@ -600,7 +637,7 @@ def main(arguments: Sequence[str]) -> int:
             )
             return 0
         case ["compare", before, after]:
-            found = new_misses(_read(before), _read(after))
+            found = new_misses(_read(before), after=_read(after))
             _ = stdout.write("\n".join(found or ("no new misses",)) + "\n")
             return 1 if found else 0
         case _:

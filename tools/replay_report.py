@@ -1,13 +1,18 @@
+import re
 from collections.abc import Container, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import field
 from fnmatch import fnmatchcase
 from heapq import nlargest
 from itertools import batched
-from re import compile as pattern
 from statistics import median
 from typing import Final, assert_never, final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
+from standards_runtime.records import record
 
 from librarian.core.keys import Key
 from librarian.core.tree import File, FileTree, Language, RepoPath, Role
@@ -36,7 +41,7 @@ NODE_SEPARATOR: Final = "::"
 REASON_SEPARATOR: Final = " - "
 
 
-DURATION: Final = pattern(
+DURATION: Final = re.compile(
     r"(\d+(?:\.\d+)?)s (?:setup|call|teardown) +([^\s:]+)::"
 )
 
@@ -59,7 +64,7 @@ HEADER: Final = FrozenList((
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Options:
     commits: int = 50
     budget: float = 2300.0
@@ -67,7 +72,7 @@ class Options:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Timings:
     rebuild: float
     refresh: float
@@ -75,7 +80,7 @@ class Timings:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Replayed:
     commit: str
     tests: int
@@ -94,7 +99,7 @@ class Replayed:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Slow:
     path: str
     keyed_seconds: float
@@ -103,7 +108,7 @@ class Slow:
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Skipped:
     commit: str
     reason: str
@@ -113,13 +118,13 @@ type Step = Replayed | Skipped
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Stopped:
     reason: str
 
 
 @final
-@dataclass(frozen=True, slots=True)
+@record
 class Replay:
     steps: FrozenList[Step] = field(default_factory=FrozenList[Step])
     passed: FrozenOrderedDict[RepoPath, Key] = field(
@@ -146,9 +151,9 @@ def options(arguments: Sequence[str]) -> Options | None:
         return None
     defaults = Options()
     return Options(
-        int(given.get(COMMITS, defaults.commits)),
-        float(given.get(BUDGET, defaults.budget)),
-        float(given.get(COMMIT_LIMIT, defaults.commit_limit)),
+        commits=int(given.get(COMMITS, defaults.commits)),
+        budget=float(given.get(BUDGET, defaults.budget)),
+        commit_limit=float(given.get(COMMIT_LIMIT, defaults.commit_limit)),
     )
 
 
@@ -169,7 +174,7 @@ def suite_files(tree: FileTree) -> FrozenList[File]:
 
 
 def chosen(
-    keys: Mapping[RepoPath, Key], passed: Mapping[RepoPath, Key]
+    keys: Mapping[RepoPath, Key], *, passed: Mapping[RepoPath, Key]
 ) -> FrozenOrderedSet[RepoPath]:
     return FrozenOrderedSet(
         path for path, key in keys.items() if passed.get(path) != key
@@ -178,12 +183,13 @@ def chosen(
 
 def passing(
     passed: Mapping[RepoPath, Key],
+    *,
     rekeyed: Mapping[RepoPath, Key],
     failed: Container[str],
 ) -> FrozenOrderedDict[RepoPath, Key]:
     return FrozenOrderedDict(
         (path, key)
-        for path, key in {**passed, **rekeyed}.items()
+        for path, key in (FrozenOrderedDict(passed) | rekeyed).items()
         if str(path) not in failed
     )
 
@@ -231,10 +237,14 @@ def slowest(replayed: Sequence[Replayed]) -> FrozenList[Slow]:
     )
     every = (
         Slow(
-            path,
-            sum(step.keyed_files.get(path, 0.0) for step in replayed),
-            sum(path in step.ran for step in replayed),
-            sum(step.full_files.get(path, 0.0) for step in replayed),
+            path=path,
+            keyed_seconds=sum(
+                step.keyed_files.get(path, 0.0) for step in replayed
+            ),
+            reruns=sum(path in step.ran for step in replayed),
+            full_seconds=sum(
+                step.full_files.get(path, 0.0) for step in replayed
+            ),
         )
         for path in paths
     )

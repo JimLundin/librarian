@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 from typing import Final
 lazy from collections.abc import Sequence
 
-from standards_runtime.collections import FrozenList
 from pygit2 import Signature, init_repository
+from standards_runtime.collections import FrozenList
 
 from librarian.core.indexers import plan
 from librarian.core.scip import fields
@@ -38,10 +38,9 @@ def _texts(data: bytes, *numbers: int) -> FrozenList[bytes]:
 def _tool(info: bytes) -> Tool:
     name = _texts(info, TOOL_NAME)
     version = _texts(info, TOOL_VERSION)
-    return {
-        "name": b"".join(name).decode(),
-        "version": b"".join(version).decode(),
-    }
+    return Tool(
+        name=b"".join(name).decode(), version=b"".join(version).decode()
+    )
 
 
 def _tools(index: bytes) -> FrozenList[Tool]:
@@ -58,11 +57,11 @@ def _committed(root: Path) -> None:
     repository.index.write()
     author = Signature("recorder", "recorder@example.com")
     _ = repository.create_commit(
-        "HEAD", author, author, "record", repository.index.write_tree(), []
+        "HEAD", author, author, "record", repository.index.write_tree(), ()
     )
 
 
-def _record(repo: Path, scratch: Path) -> None:
+def _record(repo: Path, *, scratch: Path) -> None:
     root = scratch / repo.name
     files = FrozenList(
         path.relative_to(repo).as_posix() for path in repo_files(repo)
@@ -82,11 +81,9 @@ def _record(repo: Path, scratch: Path) -> None:
         root, chosen, output
     )
     index = output.read_bytes()
-    recording: Recording = {
-        "repo": repo_digest(repo),
-        "commands": chosen.commands,
-        "indexers": _tools(index),
-    }
+    recording = Recording(
+        repo=repo_digest(repo), commands=chosen.commands, indexers=_tools(index)
+    )
     INDEXES.mkdir(parents=True, exist_ok=True)
     _ = (INDEXES / f"{repo.name}.scip").write_bytes(index)
     _ = (INDEXES / f"{repo.name}.json").write_bytes(
@@ -104,7 +101,7 @@ def main(names: Sequence[str]) -> int:
     )
     for repo in repos:
         with TemporaryDirectory() as scratch:
-            _record(repo, Path(scratch))
+            _record(repo, scratch=Path(scratch))
     return 0
 
 

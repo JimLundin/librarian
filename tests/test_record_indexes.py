@@ -26,7 +26,7 @@ def test_a_changed_repo_fails_with_the_rerecord_command(tmp_path: Path) -> None:
         StaleRecordingError,
         match=r"uv run python -m tools\.record_indexes narrowed",
     ):
-        _ = recorded("narrowed", repos, INDEXES)
+        _ = recorded("narrowed", repos=repos, indexes=INDEXES)
 
 
 def test_a_renamed_file_changes_the_digest(tmp_path: Path) -> None:
