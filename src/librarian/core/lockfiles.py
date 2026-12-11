@@ -9,8 +9,8 @@ from std.record import record
 from librarian.core.grouping import group
 from librarian.core.imports import Ecosystem, ThirdParty
 from librarian.core.packages import PackageName
-from librarian.core.settings import ConfigKey, Item, KeyPath, Named
-from librarian.core.tree import RepoPath, Segment, parse_path
+from librarian.core.settings import LOCKFILES, ConfigKey, Item, KeyPath, Named
+from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.settings import SettingDigests
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
@@ -18,14 +18,6 @@ MODULE_SUFFIXES: Final = FrozenOrderedSet((".py", ".so"))
 BYTECODE: Final = "__pycache__"
 PACKAGE: Final = Named(name=ConfigKey("package"))
 NPM_PACKAGES: Final = Named(name=ConfigKey("packages"))
-LOCKFILES: Final = FrozenOrderedDict[Ecosystem, FrozenOrderedSet[Segment]]((
-    (
-        Ecosystem.PYTHON,
-        FrozenOrderedSet(map(Segment, ("uv.lock", "poetry.lock"))),
-    ),
-    (Ecosystem.CARGO, FrozenOrderedSet((Segment("Cargo.lock"),))),
-    (Ecosystem.NPM, FrozenOrderedSet((Segment("package-lock.json"),))),
-))
 
 type Modules = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]
 
@@ -134,7 +126,7 @@ def _locked_under(
 def _locks(lockfile: RepoPath, *, party: ThirdParty, path: RepoPath) -> bool:
     directory = lockfile.parts[:-1]
     return (
-        lockfile.name in LOCKFILES.get(party.ecosystem, ())
+        LOCKFILES.get(lockfile.name or "") is party.ecosystem
         and path.parts[: len(directory)] == directory
     )
 

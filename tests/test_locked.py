@@ -36,8 +36,8 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import Setting, config_settings
 from librarian.core.tree import ROOT, file_tree
-from librarian.shell.manifests import read_config, read_manifest
-from tests.support import regular, repo_path, tracked_file
+from librarian.shell.manifests import read_config
+from tests.support import manifest_of, regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
 
 UV_LOCK: Final = """\
@@ -128,7 +128,7 @@ RUN: Final = CheckRun(
 
 def _packages() -> PackageGraph:
     found = (
-        read_manifest(repo_path(path), text=text)
+        manifest_of(path, text=text)
         for path, text in SOURCES.items()
         if path.endswith("package.json")
     )

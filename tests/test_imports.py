@@ -12,8 +12,7 @@ from librarian.core.imports import (
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import FileImport
 from librarian.core.tree import file_tree
-from librarian.shell.manifests import read_manifest
-from tests.support import repo_path, symbol
+from tests.support import manifest_of, repo_path, symbol
 
 FILES: Final = (
     "pkg/src/pkg/__init__.py",
@@ -138,10 +137,7 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
 
 
 def _workspace() -> PackageGraph:
-    found = (
-        read_manifest(repo_path(path), text=text)
-        for path, text in WORKSPACE.items()
-    )
+    found = (manifest_of(path, text=text) for path, text in WORKSPACE.items())
     match package_graph(
         FrozenList(manifest for manifest in found if manifest is not None),
         tree=file_tree(FrozenList(map(repo_path, WORKSPACE))),

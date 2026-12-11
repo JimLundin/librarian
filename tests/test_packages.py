@@ -22,8 +22,7 @@ from librarian.core.selection import (
     select,
 )
 from librarian.core.tree import file_tree
-from librarian.shell.manifests import read_manifest
-from tests.support import repo_path, tracked_file
+from tests.support import manifest_of, repo_path, tracked_file
 
 SOURCES: Final = FrozenOrderedDict({
     "Cargo.toml": """
@@ -97,10 +96,7 @@ TREE: Final = file_tree(FrozenList(map(repo_path, SOURCES)))
 
 
 def _packages(sources: Mapping[str, str]) -> PackageGraph | DuplicatePackage:
-    found = (
-        read_manifest(repo_path(path), text=text)
-        for path, text in sources.items()
-    )
+    found = (manifest_of(path, text=text) for path, text in sources.items())
     return package_graph(
         FrozenList(manifest for manifest in found if manifest is not None),
         tree=file_tree(FrozenList(map(repo_path, sources))),
@@ -195,11 +191,11 @@ def test_dependents_select_the_packages_that_depend_on_one() -> None:
 
 
 def test_a_malformed_manifest_declares_nothing() -> None:
-    assert read_manifest(repo_path("Cargo.toml"), text="[package") is None
+    assert manifest_of("Cargo.toml", text="[package") is None
 
 
 def test_package_json_entries_prefer_types_then_import_then_default() -> None:
-    manifest = read_manifest(repo_path("package.json"), text=EXPORTS)
+    manifest = manifest_of("package.json", text=EXPORTS)
     assert manifest is not None
     assert manifest.entries == FrozenOrderedDict({
         "./sub": FrozenList(("./t.d.ts", "./d.js")),

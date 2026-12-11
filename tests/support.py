@@ -16,6 +16,8 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import Directory, File, RepoPath, parse_path
+from librarian.shell.manifests import read_config, read_manifest
+lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
 BILLING: Final = '''\
@@ -146,6 +148,11 @@ def repo_path(text: str) -> RepoPath:
     parsed = parse_path(text)
     assert isinstance(parsed, RepoPath)
     return parsed
+
+
+def manifest_of(path: str, *, text: str) -> Manifest | None:
+    found = repo_path(path)
+    return read_manifest(found, value=read_config(found, text=text))
 
 
 def tracked_file(tree: FileTree, text: str) -> File:

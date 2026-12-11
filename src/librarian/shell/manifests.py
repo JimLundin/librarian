@@ -1,16 +1,14 @@
 import re
 from collections.abc import Callable, Mapping, Sequence
 from functools import partial
-from importlib import metadata
-from pathlib import Path
 from typing import Final, Never, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decode_json, decode_toml
+from std.decode import decode_json, decode_toml, validate
 from std.result import Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
-from librarian.core.lockfiles import Distribution, distribution_name
+from librarian.core.lockfiles import distribution_name
 from librarian.core.packages import (
     NO_ENTRIES,
     ByName,
@@ -25,8 +23,6 @@ from librarian.core.packages import (
 from librarian.core.settings import ConfigFormat, ConfigValue, config_format
 from librarian.core.tree import RepoPath
 
-VENV: Final = ".venv"
-DIST_INFO: Final = "lib/python*/site-packages/*.dist-info"
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
 CONDITIONS: Final = ("types", "import", "default")
@@ -325,17 +321,21 @@ def _converted[T](
             return None
 
 
-def read_manifest(path: RepoPath, *, text: str) -> Manifest | None:
+def read_manifest(
+    path: RepoPath, *, value: ConfigValue | None
+) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = decode_toml(text, schema=CargoToml)
+            decoded = validate(value, schema=CargoToml)
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = decode_toml(text, schema=Pyproject)
+            decoded = validate(value, schema=Pyproject)
             return _converted(decoded, convert=partial(_uv, path=path))
-        case _:
-            decoded = decode_json(text, schema=PackageJson)
+        case "package.json":
+            decoded = validate(value, schema=PackageJson)
             return _converted(decoded, convert=partial(_npm, path=path))
+        case _:
+            return None
 
 
 def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
@@ -354,19 +354,3 @@ def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
             return _value(decode_json(text, schema=Mapping[str, JsonValue]))
         case None:
             return None
-
-
-def _installed(found: metadata.Distribution) -> Distribution:
-    names = found.read_text("top_level.txt")
-    return Distribution(
-        name=found.name,
-        top_level=FrozenList(names.splitlines()) if names is not None else None,
-        files=FrozenList(str(path) for path in found.files or ()),
-    )
-
-
-def installed(root: Path) -> FrozenList[Distribution]:
-    return FrozenList(
-        _installed(metadata.PathDistribution(found))
-        for found in (root / VENV).glob(DIST_INFO)
-    )

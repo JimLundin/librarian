@@ -267,7 +267,7 @@ def _stamp(data: bytes) -> int:
 
 @final
 class FakeWorktree:
-    __slots__ = ("_commits", "_files", "_staged", "root")
+    __slots__ = ("_commits", "_files", "_staged", "read_paths", "root")
 
     def __init__(self, root: Path, files: Mapping[str, str]) -> None:
         self.root = root
@@ -277,6 +277,7 @@ class FakeWorktree:
         self._files = encoded
         self._staged = encoded
         self._commits = FrozenList((encoded,))
+        self.read_paths = FrozenList[str]()
 
     def write(self, path: str, data: bytes) -> None:
         self._files = FrozenOrderedDict({**self._files, path: data})
@@ -319,6 +320,7 @@ class FakeWorktree:
         return FrozenList(self._files if untracked else self._staged)
 
     def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
+        self.read_paths = FrozenList((*self.read_paths, *paths))
         return FrozenOrderedDict(
             (path, data)
             for path in paths

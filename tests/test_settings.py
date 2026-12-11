@@ -292,6 +292,33 @@ def test_refreshed_keys_read_the_edited_config() -> None:
     assert before.graph.settings == _session(CONFIG).graph.settings
 
 
+def test_a_session_decodes_each_config_once_and_a_source_edit_none() -> None:
+    worktree = FakeWorktree(
+        Path("/repo"),
+        FrozenOrderedDict((
+            (PYPROJECT, CONFIG),
+            ("a.py", ""),
+            ("b.json", "{}"),
+        )),
+    )
+    librarian = _librarian(worktree)
+    before = _opened(librarian)
+    opened = worktree.read_paths
+    worktree.write("a.py", b"x = 1\n")
+    worktree.stage()
+    after = _opened(
+        librarian,
+        since=Since(
+            session=before, changed=FrozenOrderedSet((repo_path("a.py"),))
+        ),
+    )
+    assert sorted(opened) == ["b.json", PYPROJECT]
+    assert worktree.read_paths == opened
+    assert FrozenList(after.manifests) == FrozenList((repo_path(PYPROJECT),))
+    assert after.manifests == before.manifests
+    assert after.graph.packages == before.graph.packages
+
+
 IGNORES: Final = """\
 [tool.ruff.lint]
 select = ["E"]
