@@ -1,6 +1,6 @@
 import sqlite3
 from contextlib import contextmanager
-from sqlite3 import Connection, Row
+from sqlite3 import Connection, Cursor, Row
 from typing import Final
 lazy from collections.abc import Generator, Sequence
 lazy from pathlib import Path
@@ -34,6 +34,10 @@ def transaction(path: Path) -> Generator[Connection]:
         _ = db.execute("COMMIT")
 
 
+def _fetched(cursor: Cursor) -> Sequence[Sequence[object]]:
+    return cursor.fetchall()
+
+
 def fetch[T](
     db: Connection,
     *,
@@ -42,8 +46,7 @@ def fetch[T](
     parameters: Parameters = (),
 ) -> FrozenList[T]:
     cursor = db.execute(sql, parameters)
-    fetched: Sequence[Sequence[object]] = cursor.fetchall()
-    rows = (Row(cursor, FrozenList(row)) for row in fetched)
+    rows = (Row(cursor, FrozenList(row)) for row in _fetched(cursor))
     return adapter.validate_python(FrozenList(map(dict, rows)))
 
 

@@ -564,7 +564,9 @@ class FakeGraph:
 class RecordedIndex:
     data: bytes
 
-    def index(self, _root: Path, /, *, output: Path, **_: object) -> None:
+    def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
         _ = output.write_bytes(self.data)
 
 
@@ -595,8 +597,10 @@ class FakeIndex:
         self.log.add("rebuild", root, environment)
         return True
 
-    def write_meta(self, _commit: str | None, /, **_: object) -> IndexMeta:
+    def write_meta(
+        self, _commit: str | None, /, **_options: object
+    ) -> IndexMeta:
         return self.stored.meta
 
-    def build(self, _root: Path, /, **_: object) -> IndexMeta | None:
+    def build(self, _root: Path, /, **_options: object) -> IndexMeta | None:
         return self.built()

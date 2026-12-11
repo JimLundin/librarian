@@ -25,9 +25,9 @@ class InProcessLaunch:
     log: CallLog = field(default_factory=CallLog)
 
     def opened(
-        self, root: Path, environment: Mapping[str, str]
+        self, start: Path, *, environment: Mapping[str, str]
     ) -> Librarian | None:
-        found = Librarian.at(root, environment=environment)
+        found = Librarian.at(start, environment=environment)
         return self.wired(found) if found is not None else None
 
     def wired(self, found: Librarian) -> Librarian:
@@ -68,7 +68,9 @@ def dependents(
 
 
 def librarian_at(repo: Path, indexers: str = "") -> Librarian:
-    found = InProcessLaunch(EMPTY_INDEX).opened(repo, {INDEXER_ENV: indexers})
+    found = InProcessLaunch(EMPTY_INDEX).opened(
+        repo, environment={INDEXER_ENV: indexers}
+    )
     assert found is not None
     return found
 
