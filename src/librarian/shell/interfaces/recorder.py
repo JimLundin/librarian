@@ -12,7 +12,11 @@ lazy from collections.abc import (
 lazy from types import CodeType
 
 import pytest
-from standards_runtime.collections import FrozenList
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 from standards_runtime.records import record
 
 lazy from librarian.shell.application import Librarian, record_run
@@ -64,23 +68,42 @@ def _free_tool() -> int:
 class Recorder:
     def __init__(self, save: Save) -> None:
         self._save = save
-        self._ran: dict[Path, list[CodeType]] = {}
-        self._fixtures: dict[str, list[FixtureRun]] = {}
-        self._current: list[CodeType] = []
-        self._opened: dict[Path, dict[Path, None]] = {}
-        self._opening: dict[Path, None] | None = None
+        self._ran = FrozenOrderedDict[Path, FrozenList[CodeType]]()
+        self._fixtures = FrozenOrderedDict[str, FrozenList[FixtureRun]]()
+        self._opened = FrozenOrderedDict[Path, FrozenOrderedSet[Path]]()
         self._path: Path | None = None
         self._tool = _free_tool()
         addaudithook(self._audit)
 
+    def _codes(self, path: Path | None) -> FrozenList[CodeType]:
+        return (
+            self._ran.get(path, FrozenList())
+            if path is not None
+            else FrozenList()
+        )
+
+    def _add_codes(
+        self, path: Path | None, *, codes: Sequence[CodeType]
+    ) -> None:
+        if path is not None:
+            self._ran |= FrozenOrderedDict((
+                (path, self._codes(path) + FrozenList(codes)),
+            ))
+
+    def _add_opened(self, path: Path, *, files: Sequence[Path]) -> None:
+        opened = self._opened.get(path, FrozenOrderedSet())
+        self._opened |= FrozenOrderedDict((
+            (path, FrozenOrderedSet((*opened, *files))),
+        ))
+
     def _audit(self, event: str, args: Sequence[object]) -> None:
-        opening = self._opening
-        if opening is None or event != OPEN:
+        path = self._path
+        if path is None or event != OPEN:
             return
-        match _text(args[0]):
-            case str() as path:
-                opening[Path(path).absolute()] = None
-            case None:
+        match args:
+            case [target, *_] if (text := _text(target)) is not None:
+                self._add_opened(path, files=(Path(text).absolute(),))
+            case _:
                 return
 
     def pytest_configure(self) -> None:
@@ -98,15 +121,15 @@ class Recorder:
         monitoring.free_tool_id(self._tool)
 
     def _started(self, code: CodeType, _offset: int) -> object:
-        self._current.append(code)
+        self._add_codes(self._path, codes=(code,))
         return monitoring.DISABLE
 
     def _enter(self, path: Path) -> None:
         if path == self._path:
             return
         self._path = path
-        self._current = self._ran.setdefault(path, [])
-        self._opening = self._opened.setdefault(path, {})
+        self._add_codes(path, codes=())
+        self._add_opened(path, files=())
         monitoring.restart_events()
 
     @pytest.hookimpl(wrapper=True)
@@ -121,14 +144,16 @@ class Recorder:
     def pytest_fixture_setup(
         self, fixturedef: pytest.FixtureDef[object]
     ) -> Generator[None, object, object]:
-        current = self._current
-        before = len(current)
+        path = self._path
+        before = len(self._codes(path))
         found = yield
-        self._fixtures.setdefault(fixturedef.argname, []).append(
-            FixtureRun(
-                baseid=fixturedef.baseid, codes=FrozenList(current[before:])
-            )
+        name = fixturedef.argname
+        run = FixtureRun(
+            baseid=fixturedef.baseid, codes=self._codes(path)[before:]
         )
+        self._fixtures |= FrozenOrderedDict((
+            (name, FrozenList((*self._fixtures.get(name, ()), run))),
+        ))
         return found
 
     def _fixtures_of(self, item: pytest.Function) -> FrozenList[FixtureRun]:
@@ -151,14 +176,13 @@ class Recorder:
         self, item: pytest.Item
     ) -> Generator[None, object, object]:
         self._enter(item.path)
-        current = self._current
         found = yield
         if isinstance(item, pytest.Function):
-            current.extend(self._fixture_codes(item))
+            self._add_codes(item.path, codes=self._fixture_codes(item))
         return found
 
     def pytest_sessionfinish(self) -> None:
-        self._opening = None
+        self._path = None
         self._stop()
         self._save(self._ran, self._opened)
 
