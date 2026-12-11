@@ -1,3 +1,5 @@
+import sys
+from importlib import import_module
 from typing import Final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
@@ -192,3 +194,27 @@ def test_map_summary_writes_markdown(
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map", "--summary") == OK
     assert capsys.readouterr().out == summary(CHANGED_MAP)
+
+
+def _without_mcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in tuple(sys.modules):
+        if name.startswith((
+            "librarian.__main__",
+            "librarian.shell.interfaces.",
+        )):
+            parent, _, child = name.rpartition(".")
+            monkeypatch.delattr(sys.modules[parent], child, raising=False)
+            monkeypatch.delitem(sys.modules, name)
+        elif name == "mcp" or name.startswith("mcp."):
+            monkeypatch.delitem(sys.modules, name)
+    monkeypatch.setitem(sys.modules, "mcp", None)
+
+
+@pytest.mark.parametrize(
+    "module", ["librarian.__main__", "librarian.shell.interfaces.library"]
+)
+def test_imports_without_the_mcp_extra(
+    module: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _without_mcp(monkeypatch)
+    assert import_module(module).__name__ == module

@@ -2,9 +2,9 @@ from pathlib import PurePath
 from typing import Final, NotRequired, Protocol, TypedDict, final
 lazy from collections.abc import Sequence
 
-from mcp.server.mcpserver import MCPServer
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
+lazy from mcp.server.mcpserver import MCPServer
 
 from librarian.core.claims import (
     ClaimResult,
