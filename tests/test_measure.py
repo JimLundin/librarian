@@ -1,6 +1,10 @@
 from typing import Final
 
-from standards_runtime.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from standards_runtime.collections import (
+    FrozenList,
+    FrozenOrderedDict,
+    FrozenOrderedSet,
+)
 
 from librarian.core.digests import Digest
 from librarian.core.symbols import (
@@ -51,19 +55,19 @@ def _ids(*symbols: SymbolId) -> FrozenOrderedSet[SymbolId]:
 
 
 def test_a_body_line_maps_to_the_innermost_function() -> None:
-    assert body_of(FUNCTIONS, 7) == INNER
-    assert body_of(FUNCTIONS, 9) == OUTER
+    assert body_of(FUNCTIONS, line=7) == INNER
+    assert body_of(FUNCTIONS, line=9) == OUTER
 
 
 def test_header_lines_belong_to_the_enclosing_body() -> None:
-    assert body_of(FUNCTIONS, 6) == OUTER
-    assert body_of(FUNCTIONS, 4) is None
+    assert body_of(FUNCTIONS, line=6) == OUTER
+    assert body_of(FUNCTIONS, line=4) is None
 
 
 def test_a_first_line_from_decorator_to_name_finds_the_definition() -> None:
-    assert defined_at(FUNCTIONS, 3) == OUTER
-    assert defined_at(FUNCTIONS, 6) == INNER
-    assert defined_at(FUNCTIONS, 7) is None
+    assert defined_at(FUNCTIONS, line=3) == OUTER
+    assert defined_at(FUNCTIONS, line=6) == INNER
+    assert defined_at(FUNCTIONS, line=7) is None
 
 
 def test_a_node_id_names_its_test_without_parameters() -> None:
@@ -74,31 +78,71 @@ def test_a_node_id_names_its_test_without_parameters() -> None:
 
 def test_the_tally_counts_never_run_and_traces_misses() -> None:
     callers = FrozenOrderedDict(((C, FrozenOrderedSet(("src/a.py:5",))),))
-    assert row("t", _ids(A, B), _ids(B, C), callers) == Row(
-        "t", 2, 2, 1, FrozenList((Miss(str(C), FrozenList(("src/a.py:5",))),))
+    assert row(
+        "t", reached=_ids(A, B), executed=_ids(B, C), callers=callers
+    ) == Row(
+        name="t",
+        reached=2,
+        executed=2,
+        never_run=1,
+        misses=FrozenList((
+            Miss(function=str(C), called_from=FrozenList(("src/a.py:5",))),
+        )),
     )
 
 
 def test_a_file_row_unions_its_tests_and_leaves_them_out() -> None:
     other = read_symbol_id("tests/test_a.py::test_b")
     runs = FrozenList((
-        Run(TEST, _ids(A, other), _ids(A), FrozenOrderedDict()),
-        Run(other, _ids(B), _ids(TEST, C), FrozenOrderedDict()),
+        Run(
+            test=TEST,
+            reached=_ids(A, other),
+            executed=_ids(A),
+            callers=FrozenOrderedDict(),
+        ),
+        Run(
+            test=other,
+            reached=_ids(B),
+            executed=_ids(TEST, C),
+            callers=FrozenOrderedDict(),
+        ),
     ))
-    assert file_row(TEST.path, runs) == Row(
-        "tests/test_a.py", 2, 2, 1, FrozenList((Miss(str(C), FrozenList()),))
+    assert file_row(TEST.path, runs=runs) == Row(
+        name="tests/test_a.py",
+        reached=2,
+        executed=2,
+        never_run=1,
+        misses=FrozenList((Miss(function=str(C), called_from=FrozenList()),)),
     )
 
 
 def test_compare_lists_only_misses_new_in_the_second_tree() -> None:
-    old = Miss(str(A), FrozenList())
-    new = Miss(str(B), FrozenList(("src/a.py:2",)))
+    old = Miss(function=str(A), called_from=FrozenList())
+    new = Miss(function=str(B), called_from=FrozenList(("src/a.py:2",)))
     before = Report(
-        FrozenList((Row("t", 1, 1, 0, FrozenList((old,))),)), FrozenList()
+        tests=FrozenList((
+            Row(
+                name="t",
+                reached=1,
+                executed=1,
+                never_run=0,
+                misses=FrozenList((old,)),
+            ),
+        )),
+        files=FrozenList(),
     )
     after = Report(
-        FrozenList((Row("t", 1, 2, 0, FrozenList((old, new))),)), FrozenList()
+        tests=FrozenList((
+            Row(
+                name="t",
+                reached=1,
+                executed=2,
+                never_run=0,
+                misses=FrozenList((old, new)),
+            ),
+        )),
+        files=FrozenList(),
     )
-    assert new_misses(before, after) == FrozenList((
+    assert new_misses(before, after=after) == FrozenList((
         f"test t: {B} <- src/a.py:2",
     ))
