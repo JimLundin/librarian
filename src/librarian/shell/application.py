@@ -208,7 +208,9 @@ class SymbolGraph(Protocol):
 
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
-    def file_imports(self) -> FrozenList[FileImport]: ...
+    def file_imports(
+        self, packages: PackageGraph
+    ) -> FrozenList[FileImport]: ...
 
     def edges_to(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
@@ -517,7 +519,7 @@ class Librarian:
         return KeySession(
             tree=tree,
             graph=Graph.of(
-                import_graph(self.graph.file_imports(), tree=tree),
+                import_graph(self.graph.file_imports(packages), tree=tree),
                 symbols=self.graph.stored_symbols(),
                 edges=self.graph.symbol_edges(),
                 packages=packages,

@@ -21,7 +21,7 @@ from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, start_walk, step
 from librarian.core.holds import HoldId
-from librarian.core.imports import imported_paths
+from librarian.core.imports import importable, imported_paths
 from librarian.core.indexers import IndexPlan
 from librarian.core.notices import Notice
 from librarian.core.selection import FileImport
@@ -43,6 +43,7 @@ lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.notices import Drift
+lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
@@ -523,11 +524,20 @@ class FakeGraph:
     def symbol_edges(self) -> FrozenList[Edge]:
         return self._edges
 
-    def file_imports(self) -> FrozenList[FileImport]:
+    def file_imports(self, packages: PackageGraph) -> FrozenList[FileImport]:
+        reach = importable(
+            FrozenList(
+                imported
+                for file in self._files.values()
+                for imported in imported_paths(file.path, source=file.data)
+            ),
+            files=FrozenList(file.path for file in self._files.values()),
+            packages=packages,
+        )
         return FrozenList(
-            FileImport(path=imported.path, target=imported.target)
-            for file in self._files.values()
-            for imported in imported_paths(file.path, source=file.data)
+            FileImport(path=path, target=target)
+            for path, targets in reach.items()
+            for target in targets
         )
 
     def edges_to(

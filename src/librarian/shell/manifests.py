@@ -9,8 +9,10 @@ from std.result import Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
 from librarian.core.packages import (
+    NO_ENTRIES,
     ByName,
     ByPath,
+    Entries,
     Inherited,
     Manifest,
     PackageName,
@@ -22,6 +24,8 @@ from librarian.core.tree import RepoPath
 SEPARATORS: Final = re.compile(r"[-_.]+")
 REQUIREMENT: Final = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 EMPTY: Final = FrozenOrderedDict[str, Never]()
+CONDITIONS: Final = ("types", "import", "default")
+CURRENT: Final = "."
 
 
 class Source(TypedDict, total=False, extra_items=TomlValue):
@@ -30,6 +34,7 @@ class Source(TypedDict, total=False, extra_items=TomlValue):
 
 
 type Declared = str | Source | Sequence[Source]
+type Exports = str | Sequence[Exports] | Mapping[str, Exports] | None
 type Table = Mapping[str, Declared]
 
 CargoTables: Final = TypedDict(
@@ -103,6 +108,9 @@ PackageJson: Final = TypedDict(
         "devDependencies": Mapping[str, str],
         "peerDependencies": Mapping[str, str],
         "optionalDependencies": Mapping[str, str],
+        "exports": Exports,
+        "types": str,
+        "main": str,
     },
     total=False,
     extra_items=JsonValue,
@@ -170,6 +178,7 @@ def _cargo(toml: CargoToml, *, path: RepoPath) -> Manifest:
             if workspace is not None
             else EMPTY,
         ),
+        entries=NO_ENTRIES,
     )
 
 
@@ -234,6 +243,7 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
                 if (found := _uv_requirement(name, sources=sources)) is not None
             ),
         ),
+        entries=NO_ENTRIES,
     )
 
 
@@ -245,6 +255,41 @@ def _npm_members(json: PackageJson) -> Members | None:
             return Members(members=declared.get("packages", ()))
         case declared:
             return Members(members=declared)
+
+
+def _targets(exports: Exports) -> FrozenList[str]:
+    match exports:
+        case str():
+            return FrozenList((exports,))
+        case None:
+            return FrozenList()
+        case Mapping():
+            return FrozenList(
+                target
+                for condition in CONDITIONS
+                for target in _targets(exports.get(condition))
+            )
+        case _:
+            return FrozenList(
+                target for each in exports for target in _targets(each)
+            )
+
+
+def _subpaths(exports: Exports) -> Mapping[str, Exports]:
+    match exports:
+        case Mapping() if any(key.startswith(CURRENT) for key in exports):
+            return exports
+        case _:
+            return FrozenOrderedDict({CURRENT: exports})
+
+
+def _entries(json: PackageJson) -> Entries:
+    subpaths = _subpaths(json.get("exports"))
+    fallbacks = _targets((json.get("types"), json.get("main")))
+    return FrozenOrderedDict({
+        **{key: _targets(value) for key, value in subpaths.items()},
+        CURRENT: FrozenList((*_targets(subpaths.get(CURRENT)), *fallbacks)),
+    })
 
 
 def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
@@ -261,6 +306,7 @@ def _npm(json: PackageJson, *, path: RepoPath) -> Manifest:
             ByName(name=PackageName(name)) for table in tables for name in table
         ),
         workspace=_workspace(_npm_members(json), provides=EMPTY),
+        entries=_entries(json),
     )
 
 

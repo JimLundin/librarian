@@ -1,3 +1,4 @@
+from enum import StrEnum, auto
 from functools import reduce
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
@@ -18,6 +19,8 @@ from librarian.core.languages import (
     spec_for,
     text,
 )
+from librarian.core.packages import Package, PackageGraph, PackageName
+from librarian.core.tree import Directory
 
 PYTHON_MODULE: Final = ("{}.py", "{}/__init__.py")
 PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
@@ -33,6 +36,14 @@ SCRIPT_MODULE: Final = (
 )
 SOURCE_ROOT: Final = "src"
 CURRENT: Final = "."
+SCOPE: Final = "@"
+PACKAGE_INDEX: Final = "src/index.ts"
+
+
+class Anchor(StrEnum):
+    REPO = auto()
+    SOURCES = auto()
+    PACKAGE = auto()
 
 
 @final
@@ -40,7 +51,7 @@ CURRENT: Final = "."
 class ImportedPath:
     path: str
     target: str
-    rooted: bool
+    anchor: Anchor
 
 
 def _join(left: str, right: str) -> str:
@@ -115,7 +126,7 @@ def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
                 ),
             )
             return FrozenList(
-                ImportedPath(path=path, target=target, rooted=True)
+                ImportedPath(path=path, target=target, anchor=Anchor.REPO)
                 for target in _under(base, targets=targets)
             )
         case Node():
@@ -128,7 +139,7 @@ def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
                 ),
             )
             return FrozenList(
-                ImportedPath(path=path, target=target, rooted=False)
+                ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
                 for target in targets
             )
         case _:
@@ -139,7 +150,7 @@ def _python(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     match node.type:
         case "import_statement":
             return FrozenList(
-                ImportedPath(path=path, target=target, rooted=False)
+                ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
                 for name in node.children_by_field_name("name")
                 for target in _modules(_dotted(name), forms=PYTHON_MODULE)
             )
@@ -149,23 +160,30 @@ def _python(path: str, *, node: Node) -> FrozenList[ImportedPath]:
             return FrozenList()
 
 
+def _script_targets(target: str) -> FrozenOrderedSet[str]:
+    stems = FrozenOrderedSet((
+        target,
+        str(PurePosixPath(target).with_suffix("")),
+    ))
+    return FrozenOrderedSet(
+        form.format(stem) for stem in stems for form in SCRIPT_MODULE
+    )
+
+
 def _script(path: str, *, node: Node) -> FrozenList[ImportedPath]:
     match node.child_by_field_name("source"):
         case Node() as source:
             spec = text(source).strip("\"'")
         case _:
             return FrozenList()
-    if not spec.startswith("."):
-        return FrozenList()
+    if not spec.startswith(CURRENT):
+        return FrozenList((
+            ImportedPath(path=path, target=spec, anchor=Anchor.PACKAGE),
+        ))
     target = _normalized(f"{PurePosixPath(path).parent}/{spec}")
-    stems = FrozenOrderedSet((
-        target,
-        str(PurePosixPath(target).with_suffix("")),
-    ))
     return FrozenList(
-        ImportedPath(path=path, target=form.format(stem), rooted=True)
-        for stem in stems
-        for form in SCRIPT_MODULE
+        ImportedPath(path=path, target=found, anchor=Anchor.REPO)
+        for found in _script_targets(target)
     )
 
 
@@ -274,11 +292,11 @@ def _rust_use(
     )
     return FrozenList((
         *(
-            ImportedPath(path=path, target=target, rooted=True)
+            ImportedPath(path=path, target=target, anchor=Anchor.REPO)
             for target in _under(root, targets=local)
         ),
         *(
-            ImportedPath(path=path, target=target, rooted=False)
+            ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
             for target in external
         ),
     ))
@@ -345,16 +363,51 @@ def _source_roots(
     ))
 
 
+def _named(specifier: str) -> tuple[PackageName, str]:
+    parts = specifier.split("/")
+    size = 2 if specifier.startswith(SCOPE) else 1
+    return PackageName("/".join(parts[:size])), "/".join((
+        CURRENT,
+        *parts[size:],
+    ))
+
+
+def _existing(
+    root: Directory, *, candidate: str, files: OrderedSet[str]
+) -> FrozenList[str]:
+    targets = _script_targets(_normalized(f"{root.path}/{candidate}"))
+    return FrozenList(target for target in targets if target in files)
+
+
+def _entry(
+    specifier: str, *, packages: PackageGraph, files: OrderedSet[str]
+) -> FrozenList[str]:
+    name, subpath = _named(specifier)
+    match packages.packages.get(name):
+        case Package(root=root, entries=entries):
+            fallback = PACKAGE_INDEX if subpath == CURRENT else subpath
+            found = (
+                _existing(root, candidate=candidate, files=files)
+                for candidate in (*entries.get(subpath, ()), fallback)
+            )
+            return next((targets for targets in found if targets), FrozenList())
+        case _:
+            return FrozenList()
+
+
 def _resolved(
     found: ImportedPath,
     *,
     roots: Sequence[str],
     files: OrderedSet[str],
     found_under: Mapping[str, OrderedSet[str]],
+    packages: PackageGraph,
 ) -> FrozenList[str]:
-    match found, found_under.get(found.target):
-        case ImportedPath(rooted=True), _:
+    match found.anchor, found_under.get(found.target):
+        case Anchor.REPO, _:
             return FrozenList((found.target,) if found.target in files else ())
+        case Anchor.PACKAGE, _:
+            return _entry(found.target, packages=packages, files=files)
         case _, None:
             return FrozenList()
         case _, under:
@@ -388,11 +441,14 @@ def _roots_by_target(
 
 
 def importable(
-    imports: Sequence[ImportedPath], *, files: Sequence[str]
+    imports: Sequence[ImportedPath],
+    *,
+    files: Sequence[str],
+    packages: PackageGraph,
 ) -> FrozenOrderedDict[str, FrozenOrderedSet[str]]:
     known = FrozenOrderedSet(files)
     parents = FrozenList(PurePosixPath(path) for path in known)
-    packages = FrozenOrderedSet(
+    python_packages = FrozenOrderedSet(
         str(path.parent) for path in parents if path.name in PYTHON_PACKAGE
     )
     sources = FrozenList(
@@ -411,7 +467,11 @@ def importable(
             FrozenOrderedSet(
                 chain.from_iterable(
                     _resolved(
-                        found, roots=roots, files=known, found_under=found_under
+                        found,
+                        roots=roots,
+                        files=known,
+                        found_under=found_under,
+                        packages=packages,
                     )
                     for found in rows
                 )
@@ -419,6 +479,8 @@ def importable(
         )
         for path, rows in by_path.items()
         for roots in (
-            FrozenList(_source_roots(path, packages=packages, sources=sources)),
+            FrozenList(
+                _source_roots(path, packages=python_packages, sources=sources)
+            ),
         )
     )

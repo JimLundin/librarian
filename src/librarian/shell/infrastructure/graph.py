@@ -76,10 +76,11 @@ from librarian.shell.infrastructure.shared.database import (
     transaction,
 )
 from librarian.shell.wire import Listed, WireId, WirePath
+lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "10"
+SCHEMA_VERSION: Final = "11"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -134,8 +135,8 @@ CREATE INDEX IF NOT EXISTS graph_names_path ON graph_names(path);
 CREATE TABLE IF NOT EXISTS graph_imports (
     path   TEXT NOT NULL,
     target TEXT NOT NULL,
-    rooted INTEGER NOT NULL,
-    PRIMARY KEY (path, target, rooted)
+    anchor TEXT NOT NULL,
+    PRIMARY KEY (path, target, anchor)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_fixtures (
     id   TEXT PRIMARY KEY,
@@ -758,7 +759,7 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
     _ = db.executemany(
         "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?)",
         (
-            (row.path, row.target, row.rooted)
+            (row.path, row.target, row.anchor.value)
             for _, contents in found
             for row in contents.imports
         ),
@@ -1054,7 +1055,7 @@ class GraphStore:
         )
         return FrozenList(chain(scip, name_edges(named), fixtures))
 
-    def file_imports(self) -> FrozenList[FileImport]:
+    def file_imports(self, packages: PackageGraph) -> FrozenList[FileImport]:
         with connect(self.path) as db:
             names = fetch(
                 db,
@@ -1065,12 +1066,12 @@ class GraphStore:
             imported = fetch(
                 db,
                 adapter=IMPORTED_PATHS,
-                sql="SELECT path, target, rooted FROM graph_imports",
+                sql="SELECT path, target, anchor FROM graph_imports",
             )
             files = FrozenList(_stored(db))
         return file_imports(
             FrozenList(row.symbol_import for row in names),
-            reach=importable(imported, files=files),
+            reach=importable(imported, files=files, packages=packages),
         )
 
     def record(self, run: str, *, recordings: Sequence[Recording]) -> None:

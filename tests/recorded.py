@@ -5,6 +5,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.packages import NO_PACKAGES
 from librarian.core.scip import (
     IndexContents,
     decode_index,
@@ -74,7 +75,7 @@ class RecordedRepo:
 
     def graph_of(self) -> Graph:
         return Graph.of(
-            import_graph(self.graph.file_imports(), tree=self.tree),
+            import_graph(self.graph.file_imports(NO_PACKAGES), tree=self.tree),
             symbols=self.graph.stored_symbols(),
             edges=self.graph.symbol_edges(),
         )
