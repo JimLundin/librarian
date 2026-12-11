@@ -7,7 +7,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-from librarian.core import edges, holds, keys, selection, settings, symbols
+from librarian.core import edges, holds, keys, selection, settings
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -48,8 +48,6 @@ EdgeKind: Final = edges.EdgeKind
 CheckRun: Final = holds.CheckRun
 Scope: Final = keys.Scope
 Part: Final = keys.Part
-
-TYPED: Final = FrozenOrderedSet(EdgeKind)
 Settings: Final = selection.Settings
 ByPath: Final = selection.ByPath
 Locked: Final = selection.Locked
@@ -110,21 +108,11 @@ class Keys:
     def tree(self) -> FileTree:
         return self.session.tree
 
-    def symbols_in(self, file: File) -> FrozenList[Symbol]:
-        found = self.session.graph.defines.get(file.path)
-        if found is not None:
-            return FrozenList(found)
-        content = self.session.content(file.path)
-        if content is None:
-            return FrozenList()
-        return FrozenList((symbols.File(path=file.path, content=content),))
+    def symbols_in(self, file: File) -> FrozenList[Symbol] | Untracked:
+        return self.session.symbols_in(file)
 
     def owner(self, file: File, *, line: int) -> Symbol | Untracked:
-        match symbols.owner_of(self.symbols_in(file), line=line):
-            case None:
-                return Untracked(path=file.path)
-            case found:
-                return found
+        return self.session.owner(file, line=line)
 
     def test_key(self, run: holds.CheckRun, *, test: File) -> Key:
         recording = self.librarian.graph.recording(test.path)

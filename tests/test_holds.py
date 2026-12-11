@@ -104,7 +104,6 @@ SESSION: Final = _session()
 USES_OF_RUN: Final = Uses(
     of=Union(parts=FrozenList((One(symbol=RUN),))),
     within=Defines(of=Under(directory=TREE.root)),
-    kinds=FrozenOrderedSet(EdgeKind),
 )
 GRAPH: Final = SESSION.graph
 

@@ -23,7 +23,6 @@ from std.collections import (
 )
 from std.record import record
 
-from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -48,7 +47,6 @@ SOURCES: Final = FrozenList(("src", "tests"))
 PARAMETERS: Final = "["
 WIDTH: Final = 10
 TOOL: Final = monitoring.PROFILER_ID
-ALL_KINDS: Final = FrozenOrderedSet(EdgeKind)
 NO_IDS: Final = FrozenOrderedSet[SymbolId]()
 NO_CALLERS: Final = FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]()
 CONTEXT: Final = ContextVar[str]("measure_context", default="")
@@ -525,7 +523,6 @@ def _reached(
         step=Uses(
             of=One(symbol=seed),
             within=Defines(of=Under(directory=session.tree.root)),
-            kinds=ALL_KINDS,
         )
     )
     return FrozenOrderedSet(

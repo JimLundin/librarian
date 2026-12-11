@@ -191,7 +191,6 @@ def _static(test: File, *, tree: FileTree) -> FrozenList[Read]:
     uses = Uses(
         of=Defines(of=Exactly(file=test)),
         within=Defines(of=Under(directory=tree.root)),
-        kinds=FrozenOrderedSet(EdgeKind),
     )
     return FrozenList((
         Read(selection=Exactly(file=test), aspect=Aspect.BODY),

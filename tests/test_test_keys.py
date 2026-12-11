@@ -268,7 +268,6 @@ def _static(session: KeySession, test: str) -> Key:
     uses = Uses(
         of=Defines(of=exactly),
         within=Defines(of=Under(directory=session.tree.root)),
-        kinds=FrozenOrderedSet(EdgeKind),
     )
     reads = Union(parts=FrozenList((exactly, Closure(step=uses))))
     return _key(
