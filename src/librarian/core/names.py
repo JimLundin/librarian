@@ -2,22 +2,15 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from tree_sitter import Node
 
 from librarian.core.grouping import group
-from librarian.core.languages import (
-    LanguageSpec,
-    parse,
-    preorder,
-    spec_for,
-    text,
-)
+from librarian.core.languages import LanguageSpec, preorder, text
 from librarian.core.symbols import (
     TOPLEVEL,
     SymbolId,
     declarations,
-    extract,
     innermost,
     start_of,
 )
-lazy from librarian.core.tree import RepoPath
+lazy from librarian.core.symbols import ParsedSource
 
 
 def _final(node: Node | None, *, spec: LanguageSpec) -> Node | None:
@@ -43,17 +36,15 @@ def callee_name(call: Node, *, spec: LanguageSpec) -> str | None:
 
 
 def references(
-    path: RepoPath, *, source: bytes
+    parsed: ParsedSource,
 ) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[str]]:
-    spec = spec_for(str(path))
-    if spec is None:
-        return FrozenOrderedDict()
-    symbols = declarations(FrozenList(extract(path, source=source).values()))
-    toplevel = SymbolId(path=path, qualname=TOPLEVEL)
+    spec = parsed.spec
+    symbols = declarations(FrozenList(parsed.symbols.values()))
+    toplevel = SymbolId(path=parsed.path, qualname=TOPLEVEL)
     return group(
         FrozenList(
             (owner.id if owner else toplevel, name)
-            for call in preorder(parse(spec, source=source).root_node)
+            for call in preorder(parsed.root)
             if call.type in spec.call_fields
             and (name := callee_name(call, spec=spec))
             for owner in (innermost(symbols, position=start_of(call)),)

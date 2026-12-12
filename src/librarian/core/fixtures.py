@@ -6,17 +6,11 @@ from std.record import record
 from tree_sitter import Node
 
 from librarian.core.edges import Edge, EdgeKind, Evidence
-from librarian.core.languages import PYTHON, parse, preorder, spec_for, text
+from librarian.core.languages import PYTHON, preorder, text
 from librarian.core.selection import conftests
-from librarian.core.symbols import (
-    Function,
-    Position,
-    SymbolId,
-    extract,
-    start_of,
-)
+from librarian.core.symbols import Function, Position, SymbolId, start_of
 from librarian.core.tree import File, FileTree, NotAFile, RepoPath, Untracked
-lazy from librarian.core.symbols import Symbol
+lazy from librarian.core.symbols import ParsedSource, Symbol
 
 FIXTURE_DECORATORS: Final = FrozenOrderedSet(("pytest.fixture", "fixture"))
 TEST_FUNCTION: Final = "test"
@@ -136,15 +130,15 @@ def _function(symbol: Symbol) -> Function | None:
             return None
 
 
-def fixture_sites(path: RepoPath, *, source: bytes) -> FixtureSites:
-    if spec_for(str(path)) is not PYTHON:
+def fixture_sites(parsed: ParsedSource) -> FixtureSites:
+    if parsed.spec is not PYTHON:
         return NO_SITES
     named = FrozenOrderedDict(
         (function.name_at, function)
-        for symbol in extract(path, source=source).values()
+        for symbol in parsed.symbols.values()
         if (function := _function(symbol)) is not None
     )
-    functions = _declared(parse(PYTHON, source=source).root_node, named=named)
+    functions = _declared(parsed.root, named=named)
     return FixtureSites(
         fixtures=FrozenList(
             Fixture(id=function.id, name=function.name)

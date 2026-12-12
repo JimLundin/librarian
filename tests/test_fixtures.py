@@ -11,7 +11,7 @@ from librarian.core.fixtures import (
     fixture_sites,
 )
 from librarian.core.tree import file_tree
-from tests.support import repo_path, symbol
+from tests.support import repo_path, source_of, symbol
 
 FIXTURE: Final = b"""\
 import pytest
@@ -88,7 +88,7 @@ def second(first):
 
 def _edges(sources: Mapping[str, bytes]) -> FrozenList[Edge]:
     sites = FrozenList(
-        fixture_sites(repo_path(path), source=source)
+        fixture_sites(source_of(path, source=source))
         for path, source in sources.items()
     )
     return fixture_edges(
@@ -114,12 +114,14 @@ def _use(requester: str, fixture: str) -> Edge:
 def test_sites_name_fixtures_and_the_parameters_of_tests() -> None:
     path = repo_path("tests/a/test_x.py")
     requester = symbol("tests/a/test_x.py::test_reads")
-    assert fixture_sites(path, source=SAME_MODULE).fixtures == (
+    assert fixture_sites(source_of(str(path), source=SAME_MODULE)).fixtures == (
         FrozenList((
             Fixture(id=symbol("tests/a/test_x.py::repo"), name="repo"),
         ))
     )
-    assert fixture_sites(path, source=TEST).requests == FrozenList((
+    assert fixture_sites(
+        source_of(str(path), source=TEST)
+    ).requests == FrozenList((
         FixtureRequest(requester=requester, name="repo"),
         FixtureRequest(requester=requester, name="other"),
         FixtureRequest(requester=requester, name="flag"),

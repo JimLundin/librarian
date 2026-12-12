@@ -34,6 +34,7 @@ from librarian.core.imports import (
     UsedBy,
     WholeModule,
 )
+from librarian.core.languages import parser_for
 from librarian.core.recordings import Recording
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.scip import (
@@ -777,7 +778,7 @@ def _update_stats(db: Connection, *, files: Sequence[ReadFile]) -> None:
 
 def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
     found = FrozenList(
-        (path, parsed(path, data=file.data))
+        (path, parsed(path, data=file.data, parsers=parser_for))
         for file in files
         if isinstance(path := parse_path(file.path), RepoPath)
     )

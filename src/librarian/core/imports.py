@@ -16,7 +16,6 @@ from librarian.core.languages import (
     TYPESCRIPT,
     Grammar,
     LanguageSpec,
-    parse,
     preorder,
     spec_for,
     text,
@@ -26,12 +25,11 @@ from librarian.core.symbols import (
     TOPLEVEL,
     SymbolId,
     declarations,
-    extract,
     innermost,
     start_of,
 )
-from librarian.core.tree import Directory, RepoPath, normalized
-lazy from librarian.core.symbols import Declaration
+from librarian.core.tree import Directory, normalized
+lazy from librarian.core.symbols import Declaration, ParsedSource
 
 PYTHON_MODULE: Final = ("{}.py", "{}/__init__.py")
 PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
@@ -517,13 +515,9 @@ def _bound_names(binds: Binding) -> FrozenOrderedSet[str]:
             return names
 
 
-def imported_paths(
-    path: RepoPath, *, source: bytes
-) -> FrozenList[ImportedPath]:
-    named = str(path)
-    spec = spec_for(named)
-    if spec is None:
-        return FrozenList()
+def imported_paths(parsed: ParsedSource) -> FrozenList[ImportedPath]:
+    named = str(parsed.path)
+    spec = parsed.spec
     match spec.grammar:
         case Grammar.PYTHON:
             candidates = _python
@@ -533,21 +527,18 @@ def imported_paths(
             candidates = _rust
         case _:
             assert_never(spec.grammar)
-    root = parse(spec, source=source).root_node
     found = FrozenList(
         (node, candidate)
-        for node in _import_nodes(root, types=spec.import_types)
+        for node in _import_nodes(parsed.root, types=spec.import_types)
         for candidate in candidates(named, node=node)
     )
     owners = _Owners(
-        declared=declarations(
-            FrozenList(extract(path, source=source).values())
-        ),
-        toplevel=SymbolId(path=path, qualname=TOPLEVEL),
+        declared=declarations(FrozenList(parsed.symbols.values())),
+        toplevel=SymbolId(path=parsed.path, qualname=TOPLEVEL),
     )
     bound = chain.from_iterable(_bound_names(each.binds) for _, each in found)
     uses = _named_uses(
-        root, names=FrozenOrderedSet(bound), spec=spec, owners=owners
+        parsed.root, names=FrozenOrderedSet(bound), spec=spec, owners=owners
     )
     users = group(
         FrozenList(

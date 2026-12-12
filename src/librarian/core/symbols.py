@@ -10,7 +10,15 @@ from std.record import record
 from tree_sitter import Node
 
 from librarian.core.digests import Digest
-from librarian.core.languages import LanguageSpec, Naming, parse, spec_for, text
+from librarian.core.languages import (
+    LanguageSpec,
+    Naming,
+    Parsers,
+    parse,
+    parser_for,
+    spec_for,
+    text,
+)
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
 
 Name = NewType("Name", str)
@@ -400,15 +408,25 @@ def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
     return FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
 
 
-def extract(
-    path: RepoPath, *, source: bytes
-) -> FrozenOrderedDict[SymbolId, Symbol]:
+@final
+@record
+class ParsedSource:
+    path: RepoPath
+    spec: LanguageSpec
+    root: Node
+    symbols: FrozenOrderedDict[SymbolId, Symbol]
+
+
+def parsed_source(
+    path: RepoPath, *, source: bytes, parsers: Parsers
+) -> ParsedSource | None:
     spec = spec_for(str(path))
     if spec is None:
-        return keyed((File(path=path, content=_hash(source)),))
+        return None
+    root = parsers(spec.grammar).parse(source).root_node
     found = _scope(
         Scope(path=path, prefix=MODULE, parent=None),
-        children=parse(spec, source=source).root_node.children,
+        children=root.children,
         spec=spec,
         source=source,
     )
@@ -418,7 +436,22 @@ def extract(
         span=Span(start=Position(line=1, column=0), end=end),
         body=_hash(b"\n".join(found.loose)),
     )
-    return keyed((*found.symbols, toplevel))
+    return ParsedSource(
+        path=path,
+        spec=spec,
+        root=root,
+        symbols=keyed((*found.symbols, toplevel)),
+    )
+
+
+def extract(
+    path: RepoPath, *, source: bytes
+) -> FrozenOrderedDict[SymbolId, Symbol]:
+    match parsed_source(path, source=source, parsers=parser_for):
+        case ParsedSource(symbols=symbols):
+            return symbols
+        case None:
+            return keyed((File(path=path, content=_hash(source)),))
 
 
 def _contains(declaration: Declaration, *, position: Position) -> bool:

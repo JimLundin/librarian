@@ -8,13 +8,16 @@ from std.record import record
 
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import NameMatched, Provenance, Version
+from librarian.core.languages import parser_for
 from librarian.core.symbols import (
     Class,
     Function,
+    ParsedSource,
     Position,
     Span,
     SymbolId,
     parse_symbol_id,
+    parsed_source,
 )
 from librarian.core.tree import Directory, File, RepoPath, parse_path
 from librarian.shell.manifests import read_config, read_manifest
@@ -153,6 +156,12 @@ def helper():
 def repo_path(text: str) -> RepoPath:
     parsed = parse_path(text)
     assert isinstance(parsed, RepoPath)
+    return parsed
+
+
+def source_of(path: str, *, source: bytes) -> ParsedSource:
+    parsed = parsed_source(repo_path(path), source=source, parsers=parser_for)
+    assert parsed is not None
     return parsed
 
 

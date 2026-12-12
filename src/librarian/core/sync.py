@@ -9,7 +9,14 @@ from librarian.core.imports import ImportedPath, imported_paths
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.scip import content_hash
-from librarian.core.symbols import Symbol, SymbolId, extract
+from librarian.core.symbols import (
+    ParsedSource,
+    Symbol,
+    SymbolId,
+    extract,
+    parsed_source,
+)
+lazy from librarian.core.languages import Parsers
 lazy from librarian.core.tree import RepoPath
 
 
@@ -126,16 +133,30 @@ def touched(
     )
 
 
-def parsed(path: RepoPath, *, data: bytes) -> ParsedFile:
-    sites = fixture_sites(path, source=data)
+def _parsed(found: ParsedSource) -> ParsedFile:
+    sites = fixture_sites(found)
     return ParsedFile(
-        symbols=FrozenList(extract(path, source=data).values()),
+        symbols=FrozenList(found.symbols.values()),
         names=FrozenList(
-            NameRow(src=src, name=name, path=path)
-            for src, names in references(path, source=data).items()
+            NameRow(src=src, name=name, path=found.path)
+            for src, names in references(found).items()
             for name in names
         ),
-        imports=imported_paths(path, source=data),
+        imports=imported_paths(found),
         fixtures=sites.fixtures,
         requests=sites.requests,
     )
+
+
+def parsed(path: RepoPath, *, data: bytes, parsers: Parsers) -> ParsedFile:
+    match parsed_source(path, source=data, parsers=parsers):
+        case ParsedSource() as found:
+            return _parsed(found)
+        case None:
+            return ParsedFile(
+                symbols=FrozenList(extract(path, source=data).values()),
+                names=FrozenList(),
+                imports=FrozenList(),
+                fixtures=FrozenList(),
+                requests=FrozenList(),
+            )
