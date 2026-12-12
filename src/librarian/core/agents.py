@@ -62,13 +62,3 @@ def name_of(agent: Identity) -> AgentName:
             return AgentName(f"{session}/{subagent}")
         case _:
             assert_never(agent)
-
-
-def session_of(agent: Identity) -> SessionId | None:
-    match agent:
-        case Named():
-            return None
-        case Session(id=session) | Subagent(session=session):
-            return session
-        case _:
-            assert_never(agent)

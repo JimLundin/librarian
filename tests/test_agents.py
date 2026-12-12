@@ -11,7 +11,6 @@ from librarian.core.agents import (
     Subagent,
     identity,
     name_of,
-    session_of,
 )
 from librarian.core.claims import Held, Terms, owner_of, owns
 from librarian.core.holds import AgentName, HoldId, Stated, WorktreeRoot
@@ -42,17 +41,17 @@ def test_librarian_agent_wins_then_the_subagent_then_the_session() -> None:
 
 
 @pytest.mark.parametrize(
-    ("agent", "name", "session"),
+    ("agent", "name"),
     FrozenList((
-        (Named(name=AgentName("a")), "a", None),
-        (Session(id=S), "s", S),
-        (LANE, "s/x", S),
+        (Named(name=AgentName("a")), "a"),
+        (Session(id=S), "s"),
+        (LANE, "s/x"),
     )),
 )
 def test_a_name_joins_the_session_and_the_subagent(
-    agent: Named | Session | Subagent, name: str, session: SessionId | None
+    agent: Named | Session | Subagent, name: str
 ) -> None:
-    assert (name_of(agent), session_of(agent)) == (name, session)
+    assert name_of(agent) == name
 
 
 def test_a_session_owns_its_subagents_holds_in_its_worktree_only() -> None:
