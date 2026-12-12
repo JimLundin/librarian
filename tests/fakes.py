@@ -62,6 +62,7 @@ lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
 lazy from librarian.core.writes import Caller, WriteRequest
+lazy from librarian.shell.wire import WireRecording
 
 ALLOWED: Final = Decision(
     allowed=True, changes=FrozenList(), conflicts=FrozenList(), message=""
@@ -159,18 +160,16 @@ class FakeRecordings:
 
 @final
 class FakeNotes:
-    __slots__ = ("_shared",)
+    __slots__ = ("_notes",)
 
     def __init__(self) -> None:
-        self._shared = FrozenOrderedDict[Digest, Recording]()
+        self._notes = FrozenOrderedDict[Digest, WireRecording]()
 
-    def share(self, recordings: Sequence[Recording]) -> None:
-        self._shared |= FrozenOrderedDict(
-            (each.content, each) for each in recordings
-        )
+    def put(self, about: Digest, *, value: WireRecording) -> None:
+        self._notes |= FrozenOrderedDict(((about, value),))
 
-    def shared(self, content: Digest) -> Recording | None:
-        return self._shared.get(content)
+    def get(self, about: Digest) -> WireRecording | None:
+        return self._notes.get(about)
 
 
 @final

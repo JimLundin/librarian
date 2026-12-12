@@ -1,0 +1,207 @@
+from typing import Final, final
+lazy from pathlib import Path
+
+import pytest
+from pydantic import TypeAdapter
+from pygit2 import Commit, Oid, Repository, Signature, init_repository
+from std.collections import FrozenList, FrozenOrderedSet
+from std.record import record
+lazy from pygit2.remotes import Remote
+
+from librarian.core import holds
+from librarian.core.digests import Digest
+from librarian.core.observations import (
+    Accumulate,
+    Kind,
+    Refused,
+    Replace,
+    Synced,
+)
+from librarian.core.recordings import Recording
+from librarian.shell.infrastructure.notes import (
+    RECORDING_WIRE,
+    RECORDINGS,
+    Log,
+    Rejected,
+    Single,
+    pushed,
+    sync,
+    synced_through,
+)
+from librarian.shell.interfaces.cli import OK, REFUSED, main
+from tests.fakes import CallLog, FakeOpener, call
+from tests.support import repo_path, symbols
+
+WRITER: Final = Signature("t", "t@example.com")
+RECORDINGS_REF: Final = "refs/notes/librarian-recordings"
+RAN: Final = '"symbols":["billing.py::total"],"opened":["rates.json"]}'
+NOTED_BY_171: Final = (
+    f'{{"test":"tests/test_billing.py","content":"1a","commit":"abc",{RAN}'
+)
+LATEST: Final = Kind(name="latest", merge=Replace())
+RUNS: Final = Kind(name="runs", merge=Accumulate())
+NUMBERS: Final = TypeAdapter(int)
+BOTH: Final = FrozenList((LATEST, RUNS))
+TWO: Final = 2
+THREE: Final = 3
+
+
+@final
+@record
+class Clones:
+    remote: Repository
+    ours: Repository
+    theirs: Repository
+
+
+@pytest.fixture
+def clones(tmp_path: Path) -> Clones:
+    remote = tmp_path / "remote.git"
+    _ = init_repository(remote, bare=True)
+
+    def cloned(name: str) -> Repository:
+        found = init_repository(tmp_path / name)
+        _ = found.remotes.create("origin", str(remote))
+        return found
+
+    return Clones(
+        remote=Repository(remote), ours=cloned("ours"), theirs=cloned("theirs")
+    )
+
+
+def _about(repository: Repository, text: str) -> Digest:
+    return Digest(str(repository.create_blob(text.encode())))
+
+
+def _latest(repository: Repository) -> Single[int]:
+    return Single(repository=repository, kind=LATEST, wire=NUMBERS)
+
+
+def _runs(repository: Repository) -> Log[int]:
+    return Log(repository=repository, kind=RUNS, wire=NUMBERS)
+
+
+def _tip(repository: Repository, kind: Kind) -> Oid | None:
+    found = repository.references.get(f"refs/notes/librarian-{kind.name}")
+    return found.peel(Commit).id if found is not None else None
+
+
+def test_a_recording_noted_by_171_reads_back_unchanged(clones: Clones) -> None:
+    about = _about(clones.ours, "test file")
+    _ = clones.ours.create_note(
+        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
+    )
+    store = Single(repository=clones.ours, kind=RECORDINGS, wire=RECORDING_WIRE)
+    found = store.get(about)
+    assert found is not None
+    assert found.recording == Recording(
+        test=repo_path("tests/test_billing.py"),
+        content=Digest("1a"),
+        commit=holds.Commit("abc"),
+        symbols=FrozenOrderedSet(symbols("billing.py::total")),
+        opened=FrozenOrderedSet((repo_path("rates.json"),)),
+    )
+    store.put(about, value=found)
+    assert clones.ours.lookup_note(about, RECORDINGS_REF).message == (
+        NOTED_BY_171
+    )
+
+
+def test_a_single_keeps_the_last_value_put(clones: Clones) -> None:
+    about = _about(clones.ours, "a")
+    store = _latest(clones.ours)
+    assert store.get(about) is None
+    store.put(about, value=1)
+    store.put(about, value=2)
+    assert store.get(about) == TWO
+
+
+def test_a_log_keeps_every_value_added(clones: Clones) -> None:
+    about = _about(clones.ours, "a")
+    log = _runs(clones.ours)
+    assert log.get(about) == FrozenList[int]()
+    log.add(about, value=1)
+    log.add(about, value=2)
+    assert log.get(about) == FrozenList((1, 2))
+
+
+def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
+    shared = _about(clones.ours, "shared")
+    ours = _about(clones.ours, "ours")
+    _latest(clones.ours).put(shared, value=1)
+    _latest(clones.theirs).put(shared, value=2)
+    _latest(clones.ours).put(ours, value=3)
+    _runs(clones.ours).add(shared, value=4)
+    _runs(clones.theirs).add(shared, value=5)
+    for repository in (clones.ours, clones.theirs, clones.ours):
+        assert sync(repository, kinds=BOTH, remote="origin") == Synced(
+            kinds=BOTH
+        )
+    for kind in BOTH:
+        assert _tip(clones.ours, kind) == _tip(clones.theirs, kind)
+        assert _tip(clones.ours, kind) == _tip(clones.remote, kind)
+    assert _latest(clones.ours).get(shared) == _latest(clones.theirs).get(
+        shared
+    )
+    assert _latest(clones.theirs).get(ours) == THREE
+    assert _runs(clones.theirs).get(shared) == FrozenList((4, 5))
+
+
+def test_a_push_the_moved_remote_rejects_is_retried(clones: Clones) -> None:
+    kinds = FrozenList((LATEST,))
+    ours = _about(clones.ours, "ours")
+    theirs = _about(clones.theirs, "theirs")
+    _latest(clones.ours).put(ours, value=1)
+    _latest(clones.theirs).put(theirs, value=2)
+    log = CallLog()
+
+    def moving(remote: Remote, *, ref: str, tip: Oid) -> Rejected | None:
+        if _tip(clones.remote, LATEST) is None:
+            assert sync(clones.theirs, kinds=kinds, remote="origin") == Synced(
+                kinds=kinds
+            )
+        found = pushed(remote, ref=ref, tip=tip)
+        log.add("pushed", "rejected" if found is not None else "accepted")
+        return found
+
+    origin = next(each for each in clones.ours.remotes if each.name == "origin")
+    assert synced_through(
+        clones.ours, kinds=kinds, remote=origin, push=moving
+    ) == Synced(kinds=kinds)
+    assert log.calls == FrozenList((
+        call("pushed", "rejected"),
+        call("pushed", "accepted"),
+    ))
+    assert _latest(clones.remote).get(ours) == 1
+    assert _latest(clones.remote).get(theirs) == TWO
+
+
+def test_an_unreachable_remote_is_refused(
+    clones: Clones, tmp_path: Path
+) -> None:
+    _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
+    found = sync(clones.ours, kinds=BOTH, remote=str(tmp_path / "missing"))
+    assert isinstance(found, Refused)
+    assert found.kind == LATEST
+
+
+def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
+    about = _about(clones.ours, "test file")
+    _ = clones.ours.create_note(
+        NOTED_BY_171, WRITER, WRITER, about, RECORDINGS_REF
+    )
+    assert (
+        main(
+            ("--repo", clones.ours.workdir, "notes", "sync"),
+            open_application=FakeOpener(application=None),
+        )
+        == OK
+    )
+    assert _tip(clones.remote, RECORDINGS) == _tip(clones.ours, RECORDINGS)
+    assert (
+        main(
+            ("--repo", clones.ours.workdir, "notes", "sync", "nowhere"),
+            open_application=FakeOpener(application=None),
+        )
+        == REFUSED
+    )

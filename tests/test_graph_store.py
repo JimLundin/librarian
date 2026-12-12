@@ -21,6 +21,7 @@ from librarian.core.recordings import Recording
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import ImportRows
 from librarian.core.tree import FileTree, file_tree
+from librarian.shell.application import share
 from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
@@ -205,11 +206,13 @@ def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
                 opened=FrozenOrderedSet(),
             ),
         )),
-        share=notes.share,
+        share=partial(share, notes=notes),
     )
     found = graph.recording(TEST_FILE)
     assert found is not None
-    assert notes.shared(Digest("1a")) == found
+    shared = notes.get(Digest("1a"))
+    assert shared is not None
+    assert shared.recording == found
     return FrozenOrderedSet(map(str, found.symbols))
 
 

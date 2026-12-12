@@ -22,6 +22,7 @@ lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath, Untracked
+lazy from librarian.shell.wire import WireRecording
 
 
 class Recordings(Protocol):
@@ -35,7 +36,7 @@ class Recordings(Protocol):
 
 
 class Notes(Protocol):
-    def shared(self, content: Digest) -> Recording | None: ...
+    def get(self, about: Digest) -> WireRecording | None: ...
 
 
 class Application(Protocol):
@@ -120,6 +121,10 @@ class Keys:
     def owner(self, file: File, *, line: int) -> symbols.Symbol | Untracked:
         return self.session.owner(file, line=line)
 
+    def _shared(self, content: Digest) -> Recording | None:
+        found = self.librarian.notes.get(content)
+        return found.recording if found is not None else None
+
     def _recordings(
         self, paths: Iterable[RepoPath]
     ) -> FrozenOrderedDict[RepoPath, Recording]:
@@ -139,7 +144,7 @@ class Keys:
                 path,
                 graph.recording(path)
                 if path in local
-                else self.librarian.notes.shared(content),
+                else self._shared(content),
             )
             for path, content in contents.items()
         )

@@ -110,7 +110,11 @@ modules = ["librarian.shell.infrastructure.*"]
 ignore_imports = ["librarian.shell.infrastructure.* -> librarian.shell.infrastructure.shared.**"]
 
 [tool.standards]
-interfaces = ["librarian.shell.interfaces.library"]
+interfaces = [
+    "librarian.shell.interfaces.library",
+    "librarian.core.observations",
+    "librarian.shell.infrastructure.notes",
+]
 
 [tool.pytest]
 strict = true

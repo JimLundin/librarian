@@ -11,8 +11,9 @@ from std.record import record
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
+from librarian.core.observations import Refused
 from librarian.core.writes import report
-from librarian.shell.application import Librarian, worktrees
+from librarian.shell.application import Librarian, sync_notes, worktrees
 from librarian.shell.interfaces import hook, mcp
 lazy from librarian.core.agents import Committer
 
@@ -100,17 +101,41 @@ class MapCommand:
 
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"
 
-type Command = HookCommand | GateCommand | McpCommand | MapCommand
+
+@final
+@record
+class NotesSyncCommand:
+    repo: str
+    remote: str
+
+    def run(self) -> int:
+        match sync_notes(Path(self.repo), remote=self.remote):
+            case None:
+                raise SystemExit(NOT_A_REPOSITORY)
+            case Refused(kind=kind, reason=reason):
+                failed = f"{kind.name} notes did not sync with {self.remote}"
+                _ = sys.stderr.write(f"librarian: {failed}: {reason}\n")
+                return REFUSED
+            case synced:
+                names = ", ".join(kind.name for kind in synced.kinds)
+                _ = sys.stdout.write(f"librarian: synced {names} notes\n")
+                return OK
+
+
+type Command = (
+    HookCommand | GateCommand | McpCommand | MapCommand | NotesSyncCommand
+)
 
 
 @final
 class Arguments:
-    command: Literal["hook", "gate", "mcp", "map"] = "mcp"
+    command: Literal["hook", "gate", "mcp", "map", "notes"] = "mcp"
     repo: str = "."
     agent: str | None = None
     no_notify: bool = False
     base: str | None = None
     summary: bool = False
+    remote: str = "origin"
 
     def parsed(self) -> Command:
         match self.command:
@@ -122,6 +147,8 @@ class Arguments:
                 )
             case "mcp":
                 return McpCommand(repo=self.repo)
+            case "notes":
+                return NotesSyncCommand(repo=self.repo, remote=self.remote)
             case _:
                 return MapCommand(
                     repo=self.repo, base=self.base, summary=self.summary
@@ -159,6 +186,14 @@ def build_parser() -> ArgumentParser:
         action="store_true",
         help="write a Markdown summary instead of the HTML",
     )
+    notes = sub.add_parser("notes", help="share observed metadata in git notes")
+    actions = notes.add_subparsers(dest="action", required=True)
+    synced = actions.add_parser(
+        "sync", help="fetch, merge and push every kind of note"
+    )
+    _ = synced.add_argument(
+        "remote", nargs="?", default="origin", help="default: origin"
+    )
     return parser
 
 
@@ -176,6 +211,8 @@ def main(
     match parse(argv):
         case HookCommand():
             return hook.run(stdin=stdin, env=environment)
+        case NotesSyncCommand() as notes:
+            return notes.run()
         case command:
             return _in_repository(
                 command,

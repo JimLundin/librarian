@@ -93,9 +93,17 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
-from librarian.shell.infrastructure.notes import RecordingNotes
+from librarian.shell.infrastructure.notes import (
+    KINDS,
+    RECORDING_WIRE,
+    RECORDINGS,
+    Single,
+    sync,
+)
 from librarian.shell.manifests import read_config, read_manifest
 from librarian.shell.version import VERSION
+from librarian.shell.wire import WireRecording, wire_recording
+lazy from librarian.core import resync
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.agents import Committer, Identity, ToolUseId
 lazy from librarian.core.claims import (
@@ -113,9 +121,10 @@ lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
+lazy from librarian.core.observations import Refused, Synced
 lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.recordings import Start
-lazy from librarian.core.resync import ChangedRows, Synced
+lazy from librarian.core.resync import ChangedRows
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
@@ -234,9 +243,14 @@ class Worktree(Protocol):
 
 
 class Notes(Protocol):
-    def share(self, recordings: Sequence[Recording]) -> None: ...
+    def put(self, about: Digest, *, value: WireRecording) -> None: ...
 
-    def shared(self, content: Digest) -> Recording | None: ...
+    def get(self, about: Digest) -> WireRecording | None: ...
+
+
+def share(recordings: Sequence[Recording], *, notes: Notes) -> None:
+    for each in recordings:
+        notes.put(each.content, value=wire_recording(each))
 
 
 type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
@@ -308,7 +322,7 @@ class SymbolGraph(Protocol):
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
     ) -> ChangedRows: ...
 
-    def synced(self) -> Synced: ...
+    def synced(self) -> resync.Synced: ...
 
     def edges_to(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
@@ -416,7 +430,11 @@ class Librarian:
                     holds=holds,
                     callers=holds,
                     graph=GraphStore.open(path),
-                    notes=RecordingNotes(repository=checkout.repository),
+                    notes=Single(
+                        repository=checkout.repository,
+                        kind=RECORDINGS,
+                        wire=RECORDING_WIRE,
+                    ),
                     index=IndexFiles.beside(
                         path, override=environment.get(INDEX_ENV)
                     ),
@@ -940,6 +958,14 @@ class Librarian:
         return chosen
 
 
+def sync_notes(start: Path, *, remote: str) -> Synced | Refused | None:
+    match Checkout.at(start):
+        case None:
+            return None
+        case checkout:
+            return sync(checkout.repository, kinds=KINDS, remote=remote)
+
+
 def worktrees[T](
     open_application: Callable[[Path], T | None],
 ) -> Callable[[Path], T | None]:
@@ -1106,5 +1132,5 @@ def record_run(
     librarian.graph.record(
         run,
         recordings=FrozenList(each for each in recordings if each is not None),
-        share=librarian.notes.share,
+        share=partial(share, notes=librarian.notes),
     )
