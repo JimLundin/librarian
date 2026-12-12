@@ -17,6 +17,7 @@ from librarian.core.claims import (
     Edit,
     Held,
     Module,
+    Reading,
     Terms,
 )
 from librarian.core.holds import Aspect
@@ -44,7 +45,7 @@ lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "7"
+SCHEMA_VERSION: Final = "8"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -121,9 +122,16 @@ class WireEdit:
 
 @final
 @record
+class WireReading:
+    target: WireTarget
+    aspect: Aspect
+
+
+@final
+@record
 class WireTerms:
     edits: Listed[WireEdit]
-    reads: Listed[WireTarget]
+    reads: Listed[WireReading]
     intent: WireIntent
 
     @property
@@ -133,7 +141,10 @@ class WireTerms:
                 Edit(target=_target(edit.target), aspect=edit.aspect)
                 for edit in self.edits
             ),
-            reads=FrozenList(map(_target, self.reads)),
+            reads=FrozenList(
+                Reading(target=_target(reading.target), aspect=reading.aspect)
+                for reading in self.reads
+            ),
             intent=self.intent.intent,
         )
 
@@ -144,7 +155,12 @@ def _wire_terms(terms: Terms) -> WireTerms:
             WireEdit(target=_wire_target(edit.target), aspect=edit.aspect)
             for edit in terms.edits
         ),
-        reads=FrozenList(map(_wire_target, terms.reads)),
+        reads=FrozenList(
+            WireReading(
+                target=_wire_target(reading.target), aspect=reading.aspect
+            )
+            for reading in terms.reads
+        ),
         intent=wire_intent(terms.intent),
     )
 

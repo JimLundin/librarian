@@ -203,8 +203,8 @@ def agent_claim(
     )
 
 
-def widened(claim: Claim, *, wider: Read) -> Claim:
-    return replace(claim, reads=FrozenList((*claim.reads, wider)))
+def widened(claim: Claim, *, wider: Sequence[Read]) -> Claim:
+    return replace(claim, reads=FrozenList((*claim.reads, *wider)))
 
 
 def overlaps(subject: Subject, *, other: Subject) -> bool:

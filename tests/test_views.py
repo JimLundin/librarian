@@ -7,6 +7,7 @@ from librarian.core.claims import (
     Edit,
     Held,
     Module,
+    Reading,
     Terms,
     describe,
 )
@@ -29,8 +30,8 @@ from librarian.core.keys import Key
 from librarian.core.symbols import Function, Position, Span, TopLevel
 from librarian.core.views import Hop
 from librarian.shell.interfaces.mcp import (
+    AspectView,
     HoldView,
-    WriteView,
     claim_view,
     hold_views,
     impact_view,
@@ -91,10 +92,12 @@ def test_a_hold_view_names_every_field() -> None:
             id=7,
             agent="ann",
             writes=FrozenList((
-                WriteView(symbol="a.py::f", aspect="body"),
-                WriteView(symbol="a.py::", aspect="members"),
+                AspectView(symbol="a.py::f", aspect="body"),
+                AspectView(symbol="a.py::", aspect="members"),
             )),
-            reads=FrozenList(("b.py::",)),
+            reads=FrozenList((
+                AspectView(symbol="b.py::", aspect="signature"),
+            )),
             intent=WireStated(kind="stated", text="fix"),
             base="abc",
             expires_at=5.0,
@@ -110,7 +113,11 @@ HELD: Final = Held(
             Edit(target=FUNCTION, aspect=Aspect.BODY),
             Edit(target=Module(path=repo_path("a.py")), aspect=Aspect.MEMBERS),
         )),
-        reads=FrozenList((Module(path=repo_path("b.py")),)),
+        reads=FrozenList((
+            Reading(
+                target=Module(path=repo_path("b.py")), aspect=Aspect.SIGNATURE
+            ),
+        )),
         intent=Stated(text="fix"),
     ),
     fingerprint=Key("k"),

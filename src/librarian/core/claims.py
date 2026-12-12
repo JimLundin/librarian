@@ -85,9 +85,16 @@ class Edit:
 
 @final
 @record
+class Reading:
+    target: Target
+    aspect: Aspect
+
+
+@final
+@record
 class Terms:
     edits: FrozenList[Edit]
-    reads: FrozenList[Target]
+    reads: FrozenList[Reading]
     intent: Intent
 
     @property
@@ -233,8 +240,21 @@ def claim_of(agent: AgentName, *, terms: Terms, tree: FileTree) -> Claim:
     claim = agent_claim(
         Agent(name=agent), writes=writes, intent=terms.intent, tree=tree
     )
-    reads = Union(parts=FrozenList(map(_selection, terms.reads)))
-    return widened(claim, wider=Read(selection=reads, aspect=Aspect.SIGNATURE))
+    aspects = FrozenOrderedSet(reading.aspect for reading in terms.reads)
+    reads = FrozenList(
+        Read(
+            selection=Union(
+                parts=FrozenList(
+                    _selection(reading.target)
+                    for reading in terms.reads
+                    if reading.aspect is aspect
+                )
+            ),
+            aspect=aspect,
+        )
+        for aspect in aspects
+    )
+    return widened(claim, wider=reads)
 
 
 def hold_of(held: Held, *, tree: FileTree) -> Hold:
@@ -372,9 +392,9 @@ def released(
             if target_subject(edit.target) not in subjects
         ),
         reads=FrozenList(
-            target
-            for target in held.terms.reads
-            if target_subject(target) not in subjects
+            reading
+            for reading in held.terms.reads
+            if target_subject(reading.target) not in subjects
         ),
     )
     if not terms.size:

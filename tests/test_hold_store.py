@@ -12,6 +12,7 @@ from librarian.core.claims import (
     ClaimResult,
     Edit,
     Module,
+    Reading,
     Terms,
     dropped,
     plan_claim,
@@ -45,7 +46,7 @@ INVOICE: Final = symbol("billing.py::Invoice")
 A: Final = AgentName("a")
 BILLING_PY: Final = repo_path("billing.py")
 STATED: Final = Stated(text="")
-STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":{"kind":"stated","text":""}}'
+STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"target":{"path":"billing.py"},"aspect":"signature"}],"intent":{"kind":"stated","text":""}}'
 
 
 def _session() -> KeySession:
@@ -83,7 +84,12 @@ def _claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=intent
+        edits=edits,
+        reads=FrozenList(
+            Reading(target=target, aspect=Aspect.SIGNATURE)
+            for target in widening.values()
+        ),
+        intent=intent,
     )
     name = AgentName(agent)
     return store.claim(
@@ -225,7 +231,9 @@ def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     db.close()
     (held,) = store.active()
     assert stored == [(STORED_TERMS,)]
-    assert held.terms.reads == (Module(path=BILLING_PY),)
+    assert held.terms.reads == (
+        Reading(target=Module(path=BILLING_PY), aspect=Aspect.SIGNATURE),
+    )
 
 
 @pytest.mark.parametrize("intent", FrozenList((Auto(), Stated(text="tidy"))))
@@ -261,7 +269,9 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
     ruff = symbol("pyproject.toml::tool.ruff")
     assert _claim(store, "a", Aspect.BODY, ruff, reads=(ruff,)).ok
     (held,) = store.active()
-    assert held.terms.reads == (subject_of(ruff),)
+    assert FrozenList(reading.target for reading in held.terms.reads) == (
+        subject_of(ruff),
+    )
     assert FrozenList(edit.target for edit in held.terms.edits) == (
         subject_of(ruff),
     )

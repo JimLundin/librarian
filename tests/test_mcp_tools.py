@@ -5,7 +5,7 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.claims import Terms, UnknownSymbol
+from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
@@ -24,9 +24,9 @@ from librarian.shell.interfaces.mcp import (
     RENEW,
     SYMBOLS,
     WHO_OWNS,
+    AspectItem,
     MissingAgentError,
     Tools,
-    WriteItem,
     build_server,
     impact_view,
 )
@@ -74,23 +74,38 @@ def test_tools_without_an_agent_refuse() -> None:
 
 
 def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
-    application = FakeApplication()
-    writes = FrozenList((WriteItem(symbol=str(TOTAL), aspect=Aspect.BODY),))
+    billing, caller = Module(path=TOTAL.path), Module(path=REPORT.path)
+    application = FakeApplication(
+        targets=FrozenOrderedDict({TOTAL: billing, REPORT: caller})
+    )
     view = Tools(librarian=application, agent="a").claim(
-        writes, reads=FrozenList((str(REPORT),)), intent="fsum"
+        FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),)),
+        reads=FrozenList((
+            AspectItem(symbol=str(REPORT), aspect=Aspect.SIGNATURE),
+        )),
+        intent="fsum",
     )
     assert view.get("ok")
     assert application.log.calls == FrozenList((
-        call("resolve", FrozenList((TOTAL,))),
-        call("resolve", FrozenList((REPORT,))),
-        call("claim", A, NO_TERMS),
+        call("resolve", FrozenList((TOTAL, REPORT))),
+        call(
+            "claim",
+            A,
+            Terms(
+                edits=FrozenList((Edit(target=billing, aspect=Aspect.BODY),)),
+                reads=FrozenList((
+                    Reading(target=caller, aspect=Aspect.SIGNATURE),
+                )),
+                intent=Stated(text="fsum"),
+            ),
+        ),
     ))
 
 
 def test_an_unresolved_claim_is_refused_without_claiming() -> None:
     application = FakeApplication(targets=UnknownSymbol(symbol=TOTAL))
     view = Tools(librarian=application, agent="a").claim(
-        reads=FrozenList((str(TOTAL),))
+        reads=FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),))
     )
     assert view.get("error") == str(UnknownSymbol(symbol=TOTAL))
     assert [found.method for found in application.log.calls] == ["resolve"]

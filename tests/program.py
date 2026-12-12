@@ -6,7 +6,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.holds import HoldStore
@@ -61,7 +61,12 @@ def claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=Stated(text="")
+        edits=edits,
+        reads=FrozenList(
+            Reading(target=target, aspect=Aspect.SIGNATURE)
+            for target in widening.values()
+        ),
+        intent=Stated(text=""),
     )
     return found.claim(AgentName(agent), terms=terms)
 

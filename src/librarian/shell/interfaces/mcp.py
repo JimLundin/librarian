@@ -9,6 +9,7 @@ lazy from mcp.server.mcpserver import MCPServer
 from librarian.core.claims import (
     ClaimResult,
     Edit,
+    Reading,
     Terms,
     UnknownSymbol,
     agent_name,
@@ -34,7 +35,7 @@ lazy from librarian.core.symbols import Symbol, SymbolId
 
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 
-CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads what your writes use; list in reads any other symbols you rely on, or "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
+CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
 RELEASE: Final = (
     "Release your holds on the given symbols, or all of them when you finish."
@@ -53,7 +54,7 @@ PREVIEW: Final = (
 )
 
 
-class WriteView(TypedDict, closed=True):
+class AspectView(TypedDict, closed=True):
     symbol: str
     aspect: str
 
@@ -61,8 +62,8 @@ class WriteView(TypedDict, closed=True):
 class HoldView(TypedDict, closed=True):
     id: int
     agent: str
-    writes: Listed[WriteView]
-    reads: Listed[str]
+    writes: Listed[AspectView]
+    reads: Listed[AspectView]
     intent: WireIntent
     base: str | None
     expires_at: float
@@ -96,20 +97,22 @@ class ImpactView(TypedDict, closed=True):
     tests: Listed[str]
 
 
+def _aspect_view(target: Target, *, aspect: Aspect) -> AspectView:
+    return AspectView(symbol=str(target_subject(target)), aspect=aspect.value)
+
+
 def hold_views(holds: Sequence[Held]) -> Listed[HoldView]:
     return FrozenList(
         HoldView(
             id=held.id,
             agent=held.agent,
             writes=FrozenList(
-                WriteView(
-                    symbol=str(target_subject(edit.target)),
-                    aspect=edit.aspect.value,
-                )
+                _aspect_view(edit.target, aspect=edit.aspect)
                 for edit in held.terms.edits
             ),
             reads=FrozenList(
-                str(target_subject(target)) for target in held.terms.reads
+                _aspect_view(reading.target, aspect=reading.aspect)
+                for reading in held.terms.reads
             ),
             intent=wire_intent(held.terms.intent),
             base=held.base,
@@ -200,7 +203,7 @@ class Application(Protocol):
 
 @final
 @record
-class WriteItem:
+class AspectItem:
     symbol: str
     aspect: Aspect
 
@@ -231,15 +234,18 @@ class Tools:
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
         return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
 
-    def _claim(
+    def claim(
         self,
-        agent: AgentName,
+        writes: Sequence[AspectItem] = (),
         *,
-        edits: Sequence[Edit],
-        reads: Sequence[str],
-        intent: str,
+        reads: Sequence[AspectItem] = (),
+        intent: str = "",
+        agent: str | None = None,
     ) -> ClaimView:
-        match self._resolve(reads):
+        who = self._who(agent)
+        match self._resolve(
+            FrozenList(item.symbol for item in (*writes, *reads))
+        ):
             case UnknownSymbol() | InvalidPath() as refused:
                 return claim_view(
                     ClaimResult(
@@ -250,38 +256,21 @@ class Tools:
                 )
             case targets:
                 terms = Terms(
-                    edits=FrozenList(edits),
-                    reads=FrozenList(targets.values()),
+                    edits=FrozenList(
+                        Edit(target=target, aspect=item.aspect)
+                        for item in writes
+                        if (target := targets.get(read_symbol_id(item.symbol)))
+                        is not None
+                    ),
+                    reads=FrozenList(
+                        Reading(target=target, aspect=item.aspect)
+                        for item in reads
+                        if (target := targets.get(read_symbol_id(item.symbol)))
+                        is not None
+                    ),
                     intent=Stated(text=intent),
                 )
-                return claim_view(self.librarian.claim(agent, terms=terms))
-
-    def claim(
-        self,
-        writes: Sequence[WriteItem] = (),
-        *,
-        reads: Sequence[str] = (),
-        intent: str = "",
-        agent: str | None = None,
-    ) -> ClaimView:
-        who = self._who(agent)
-        match self._resolve(FrozenList(item.symbol for item in writes)):
-            case UnknownSymbol() | InvalidPath() as refused:
-                return claim_view(
-                    ClaimResult(
-                        granted=FrozenList(),
-                        conflicts=FrozenList(),
-                        error=str(refused),
-                    )
-                )
-            case targets:
-                edits = FrozenList(
-                    Edit(target=target, aspect=item.aspect)
-                    for item in writes
-                    if (target := targets.get(read_symbol_id(item.symbol)))
-                    is not None
-                )
-                return self._claim(who, edits=edits, reads=reads, intent=intent)
+                return claim_view(self.librarian.claim(who, terms=terms))
 
     def renew(self, agent: str | None = None) -> Renewed:
         return Renewed(renewed=self.librarian.renew(self._who(agent)))

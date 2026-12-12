@@ -5,7 +5,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
-from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.edges import Edge, EdgeKind
@@ -144,6 +144,7 @@ def _claim(
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
+    read_as: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
     targets = found.resolve(FrozenList(symbol_ids))
     widening = found.resolve(FrozenList(reads))
@@ -153,13 +154,23 @@ def _claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=Stated(text="")
+        edits=edits,
+        reads=FrozenList(
+            Reading(target=target, aspect=read_as)
+            for target in widening.values()
+        ),
+        intent=Stated(text=""),
     )
     return found.claim(AgentName(agent), terms=terms)
 
 
-def _read(found: Librarian, agent: str, *symbol_ids: SymbolId) -> ClaimResult:
-    return _claim(found, agent, Aspect.BODY, reads=symbol_ids)
+def _read(
+    found: Librarian,
+    agent: str,
+    *symbol_ids: SymbolId,
+    aspect: Aspect = Aspect.SIGNATURE,
+) -> ClaimResult:
+    return _claim(found, agent, Aspect.BODY, reads=symbol_ids, read_as=aspect)
 
 
 def _edit(
@@ -256,6 +267,23 @@ def test_head_moving_notifies_holds_whose_reads_drifted() -> None:
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith(f"HEAD moved to {head}. Your hold ")
     assert not found.notices(AGENT_B)
+
+
+def _notified_after(change: bytes, *, read: Aspect) -> bool:
+    worktree, found = _billing()
+    assert _read(found, "b", TOTAL, aspect=read).ok
+    _staged(worktree, change)
+    worktree.commit()
+    return bool(found.notices(AGENT_B))
+
+
+def test_a_signature_read_is_notified_by_a_signature_change_only() -> None:
+    assert not _notified_after(BODY_EDIT, read=Aspect.SIGNATURE)
+    assert _notified_after(SIG_EDIT, read=Aspect.SIGNATURE)
+
+
+def test_a_body_read_is_notified_by_a_body_change() -> None:
+    assert _notified_after(BODY_EDIT, read=Aspect.BODY)
 
 
 def test_gate_checks_staged_changes() -> None:
