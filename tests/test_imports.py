@@ -12,10 +12,12 @@ from librarian.core.imports import (
     imported_paths,
     resolved,
 )
+from librarian.core.languages import parser_for
 from librarian.core.packages import NO_PACKAGES, PackageGraph, package_graph
 from librarian.core.selection import FileImport
+from librarian.core.sync import parsed
 from librarian.core.tree import file_tree
-from tests.support import manifest_of, repo_path, symbol
+from tests.support import manifest_of, repo_path, source_of, symbol
 
 FILES: Final = (
     "pkg/src/pkg/__init__.py",
@@ -66,7 +68,7 @@ WORKSPACE: Final = FrozenOrderedDict({
 
 def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
     found = resolved(
-        imported_paths(repo_path(path), source=source.encode()),
+        imported_paths(source_of(path, source=source.encode())),
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
@@ -102,7 +104,7 @@ def test_a_package_directory_is_not_a_source_root() -> None:
 def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     files = ("web/a.ts", "web/b.ts", "web/lib/index.tsx", "c.ts")
     found = resolved(
-        imported_paths(repo_path("web/a.ts"), source=SCRIPT.encode()),
+        imported_paths(source_of("web/a.ts", source=SCRIPT.encode())),
         files=files,
         packages=NO_PACKAGES,
     ).reach
@@ -122,7 +124,7 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         "util/src/e.rs",
     )
     found = resolved(
-        imported_paths(repo_path("core/src/a/b.rs"), source=RUST.encode()),
+        imported_paths(source_of("core/src/a/b.rs", source=RUST.encode())),
         files=files,
         packages=NO_PACKAGES,
     ).reach
@@ -153,7 +155,7 @@ def _workspace() -> PackageGraph:
 
 def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
     found = resolved(
-        imported_paths(repo_path(APP), source=APP_SOURCE.encode()),
+        imported_paths(source_of(APP, source=APP_SOURCE.encode())),
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     ).reach
@@ -170,7 +172,9 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
 
 def test_a_file_without_a_grammar_imports_nothing() -> None:
     assert (
-        imported_paths(repo_path("notes.txt"), source=b"import a\n")
+        parsed(
+            repo_path("notes.txt"), data=b"import a\n", parsers=parser_for
+        ).imports
         == FrozenList()
     )
 
@@ -204,7 +208,7 @@ def test_alias() -> None:
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
     reach = resolved(
-        imported_paths(repo_path(path), source=ALIASED.encode()),
+        imported_paths(source_of(path, source=ALIASED.encode())),
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
@@ -218,7 +222,7 @@ def test_aliased_module_imports_link_their_module_files() -> None:
 
 
 def test_imported_paths_name_each_candidate_once() -> None:
-    found = imported_paths(repo_path("a.py"), source=b"import b\nimport b\n")
+    found = imported_paths(source_of("a.py", source=b"import b\nimport b\n"))
     users = UsedBy(symbols=FrozenOrderedSet((symbol("a.py::<toplevel>"),)))
     assert found == FrozenList((
         ImportedPath(
@@ -272,7 +276,7 @@ fn plain() {}
 def _users(path: str, source: str) -> FrozenOrderedDict[str, ImportUsers]:
     return FrozenOrderedDict(
         (found.target, found.users)
-        for found in imported_paths(repo_path(path), source=source.encode())
+        for found in imported_paths(source_of(path, source=source.encode()))
     )
 
 

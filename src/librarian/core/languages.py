@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from functools import cache
 from pathlib import PurePosixPath
 from typing import Final, assert_never, final
-lazy from collections.abc import Iterator
+lazy from collections.abc import Callable, Iterator
 
 import tree_sitter_python
 import tree_sitter_rust
@@ -178,7 +178,7 @@ def spec_for(path: str) -> LanguageSpec | None:
 
 
 @cache
-def _parser(grammar: Grammar) -> Parser:
+def parser_for(grammar: Grammar) -> Parser:
     match grammar:
         case Grammar.PYTHON:
             language = tree_sitter_python.language()
@@ -193,8 +193,11 @@ def _parser(grammar: Grammar) -> Parser:
     return Parser(Language(language))
 
 
+type Parsers = Callable[[Grammar], Parser]
+
+
 def parse(spec: LanguageSpec, *, source: bytes) -> Tree:
-    return _parser(spec.grammar).parse(source)
+    return parser_for(spec.grammar).parse(source)
 
 
 def text(node: Node) -> str:

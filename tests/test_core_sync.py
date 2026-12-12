@@ -1,8 +1,12 @@
 from hashlib import sha256
 from typing import Final
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
+from tree_sitter import Parser
 
+from librarian.core.fixtures import FixtureRequest
+from librarian.core.imports import UsedBy
+from librarian.core.languages import Grammar, parser_for
 from librarian.core.sync import (
     FileStat,
     NameRow,
@@ -97,9 +101,30 @@ def test_a_stored_file_reports_its_stat() -> None:
 def test_a_parsed_file_lists_its_symbols_and_the_names_they_use() -> None:
     source = b"def f():\n    return g()\n"
     path = repo_path("a.py")
-    found = parsed(path, data=source)
+    found = parsed(path, data=source, parsers=parser_for)
     function, toplevel = symbols("a.py::f", "a.py::<toplevel>")
     assert [symbol.id for symbol in found.symbols] == [function, toplevel]
     assert found.names == FrozenList((
         NameRow(src=function, name="g", path=path),
+    ))
+
+
+def test_a_parsed_file_derives_everything_from_one_parse() -> None:
+    calls = iter(range(1))
+
+    def once(grammar: Grammar) -> Parser:
+        _ = next(calls)
+        return parser_for(grammar)
+
+    source = b"import os\n\n\ndef test_f(tmp=os.sep):\n    return g(tmp)\n"
+    path = repo_path("test_a.py")
+    found = parsed(path, data=source, parsers=once)
+    test, toplevel = symbols("test_a.py::test_f", "test_a.py::<toplevel>")
+    assert [symbol.id for symbol in found.symbols] == [test, toplevel]
+    assert found.names == FrozenList((NameRow(src=test, name="g", path=path),))
+    assert [each.users for each in found.imports] == [
+        UsedBy(symbols=FrozenOrderedSet((toplevel, test)))
+    ] * 2
+    assert found.requests == FrozenList((
+        FixtureRequest(requester=test, name="tmp"),
     ))

@@ -22,13 +22,13 @@ from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.holds import HoldId
-from librarian.core.imports import imported_paths
 from librarian.core.indexers import IndexPlan
+from librarian.core.languages import parser_for
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
-from librarian.core.sync import FileStat, Refresh, SyncReport
+from librarian.core.sync import FileStat, Refresh, SyncReport, parsed
 from librarian.core.tree import (
     Fault,
     File,
@@ -567,7 +567,9 @@ class FakeGraph:
             found
             for file in self._files.values()
             if isinstance(path := parse_path(file.path), RepoPath)
-            for found in imported_paths(path, source=file.data)
+            for found in parsed(
+                path, data=file.data, parsers=parser_for
+            ).imports
         )
         return import_rows(
             imported,

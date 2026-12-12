@@ -23,7 +23,7 @@ from librarian.core.symbols import (
     parse_symbol_id,
     scope_of,
 )
-from tests.support import entry, repo_path, symbol
+from tests.support import entry, repo_path, source_of, symbol
 
 PY: Final = '''\
 """doc"""
@@ -230,7 +230,7 @@ def test_import_lines_cover_each_import_line() -> None:
 
 
 def test_python_references_skip_computed_callees() -> None:
-    found = references(PY_PATH, source=PY.encode())
+    found = references(source_of(str(PY_PATH), source=PY.encode()))
     assert FrozenOrderedSet(found) == FrozenOrderedSet((
         symbol("a.py::A.m"),
         symbol("a.py::<toplevel>"),
@@ -285,7 +285,7 @@ def test_trailing_attribute_is_toplevel_body() -> None:
 
 
 def test_rust_reference_through_generic_method_call() -> None:
-    found = references(RS_PATH, source=RS.encode())
+    found = references(source_of(str(RS_PATH), source=RS.encode()))
     assert FrozenOrderedSet(found) == FrozenOrderedSet((
         symbol("lib.rs::Wrap.g"),
     ))

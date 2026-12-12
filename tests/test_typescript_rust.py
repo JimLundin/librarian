@@ -8,7 +8,7 @@ from librarian.core.diff import BodyChanged, Change, SignatureChanged
 from librarian.core.languages import spec_for
 from librarian.core.names import references
 from librarian.core.symbols import Contract, SymbolId, extract, scope_of
-from tests.support import entry, repo_path, symbol
+from tests.support import entry, repo_path, source_of, symbol
 
 TS: Final = """\
 import { sum } from "./math";
@@ -168,7 +168,7 @@ def test_ts_interface_edit_is_a_contract_change() -> None:
 
 
 def test_ts_references() -> None:
-    refs = references(repo_path("app.ts"), source=TS.encode())
+    refs = references(source_of("app.ts", source=TS.encode()))
     assert "total" in entry(refs, symbol("app.ts::Invoice.amount"))
     assert "Invoice" in entry(refs, symbol("app.ts::Invoice.of"))
     assert "save" in entry(refs, symbol("app.ts::Invoice.onClick"))
@@ -240,7 +240,7 @@ def test_rust_trait_impl_method() -> None:
 
 
 def test_rust_references_are_attributed_by_column() -> None:
-    refs = references(repo_path("lib.rs"), source=RS.encode())
+    refs = references(source_of("lib.rs", source=RS.encode()))
     assert entry(refs, symbol("lib.rs::Priced.twice")) == FrozenOrderedSet((
         "price",
     ))

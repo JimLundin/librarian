@@ -12,14 +12,9 @@ from librarian.core.holds import (
     Read,
     fingerprint,
 )
-from librarian.core.imports import (
-    Ecosystem,
-    PartyUsers,
-    ThirdParty,
-    imported_paths,
-    resolved,
-)
+from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
 from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.languages import parser_for
 from librarian.core.lockfiles import (
     NO_ENVIRONMENT,
     Configs,
@@ -39,6 +34,7 @@ from librarian.core.selection import (
 )
 from librarian.core.settings import Setting, config_settings
 from librarian.core.symbols import extract
+from librarian.core.sync import parsed
 from librarian.core.tree import ROOT, file_tree
 from librarian.shell.manifests import read_config
 from tests.support import (
@@ -166,7 +162,9 @@ def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
         FrozenList(
             found
             for path, text in SOURCES.items()
-            for found in imported_paths(repo_path(path), source=text.encode())
+            for found in parsed(
+                repo_path(path), data=text.encode(), parsers=parser_for
+            ).imports
         ),
         files=FrozenList(SOURCES),
         packages=_packages(),
