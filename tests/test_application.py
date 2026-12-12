@@ -253,6 +253,16 @@ def test_held_symbol_blocks_other_agent() -> None:
     )
 
 
+def test_a_held_file_blocks_another_agents_edit_of_its_function() -> None:
+    worktree, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, MODULE).ok
+    decision = _edit(worktree, found, "b", P, (SRC, BODY_EDIT))
+    assert not decision.allowed
+    assert "billing.py::total: you write its body, a writes its body" in (
+        decision.message
+    )
+
+
 def test_parallel_adds_do_not_conflict() -> None:
     worktree, found = _billing()
     add_a = BILLING + "\n\ndef refund(x):\n    return -x\n"
