@@ -19,6 +19,7 @@ UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 RUST_TOOLCHAIN: Final = "stable"
+INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_TOOLCHAIN))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"

@@ -35,10 +35,31 @@ class Scope:
 
 @final
 @record
+class Indexed:
+    commands: FrozenList[str]
+
+
+@final
+@record
+class NameMatched:
+    pass
+
+
+@final
+@record
+class Provenance:
+    librarian: Version
+    indexers: FrozenList[str]
+    index: Indexed | NameMatched
+
+
+@final
+@record
 class KeySession:
     tree: FileTree
     graph: Graph
     digests: FrozenOrderedDict[RepoPath, FileDigest]
+    provenance: Provenance
     manifests: FrozenOrderedDict[RepoPath, Manifest] = NO_MANIFESTS
 
     def content(self, path: RepoPath) -> Digest | None:

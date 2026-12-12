@@ -33,7 +33,14 @@ from librarian.core.symbols import (
     Function,
     TopLevel,
 )
-lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
+lazy from librarian.core.keys import (
+    CheckName,
+    KeySession,
+    Provenance,
+    Scope,
+    Tool,
+    Version,
+)
 lazy from librarian.core.selection import Graph, Node, Selection
 lazy from librarian.core.symbols import (
     Symbol,
@@ -336,6 +343,7 @@ class _Document:
     files: FrozenList[tuple[str, FileDigest]]
     present: FrozenList[str]
     settings: FrozenList[_SettingDocument]
+    provenance: Provenance
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -443,6 +451,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
         ),
         present=FrozenList(sorted(present)),
         settings=FrozenList(sorted(settings, key=_setting_order)),
+        provenance=session.provenance,
     )
     encoded = dumps(asdict(document), separators=(",", ":")).encode()
     return Key(sha256(encoded).hexdigest())

@@ -12,7 +12,7 @@ from librarian.core.keys import Key, KeySession
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
-from tests.support import entry, regular, repo_path, symbol
+from tests.support import PROVENANCE, entry, regular, repo_path, symbol
 lazy from librarian.core.symbols import SymbolId
 
 CALC: Final = """def double(value):
@@ -93,6 +93,7 @@ def _session() -> KeySession:
         digests=FrozenOrderedDict(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),
+        provenance=PROVENANCE,
     )
 
 

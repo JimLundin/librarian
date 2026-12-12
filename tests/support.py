@@ -7,6 +7,7 @@ from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import Digest, FileDigest, Mode
+from librarian.core.keys import NameMatched, Provenance, Version
 from librarian.core.symbols import (
     Class,
     Function,
@@ -20,6 +21,11 @@ from librarian.shell.manifests import read_config, read_manifest
 lazy from librarian.core.packages import Manifest
 lazy from librarian.core.tree import FileTree
 
+PROVENANCE: Final = Provenance(
+    librarian=Version("0.0.0"),
+    indexers=FrozenList(("indexer@1",)),
+    index=NameMatched(),
+)
 BILLING: Final = '''\
 import math
 

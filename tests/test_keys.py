@@ -1,3 +1,4 @@
+from dataclasses import replace
 from hashlib import sha256
 from pathlib import PurePath
 from sys import addaudithook
@@ -18,9 +19,11 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import (
     CheckName,
+    Indexed,
     InputName,
     KeySession,
     Part,
+    Provenance,
     Scope,
     Tool,
     Version,
@@ -37,6 +40,7 @@ from librarian.core.tree import ROOT, InvalidPath, Language, RepoPath, file_tree
 from librarian.shell.infrastructure.checkout import Checkout
 from tests.fakes import CallLog
 from tests.support import (
+    PROVENANCE,
     init,
     regular,
     repo_path,
@@ -87,7 +91,10 @@ def _claim(run: CheckRun, reads: Selection) -> Claim:
 def _pure(digests: Mapping[RepoPath, FileDigest] = FILES) -> KeySession:
     graph = Graph.of(import_graph((), tree=TREE), symbols=(), edges=())
     return KeySession(
-        tree=TREE, graph=graph, digests=FrozenOrderedDict(digests)
+        tree=TREE,
+        graph=graph,
+        digests=FrozenOrderedDict(digests),
+        provenance=PROVENANCE,
     )
 
 
@@ -98,7 +105,10 @@ def _fingerprint(run: CheckRun) -> Key:
 def _session(digests: Mapping[RepoPath, FileDigest] = TRACKED) -> KeySession:
     graph = Graph.of(import_graph((), tree=TRACKED_TREE), symbols=(), edges=())
     return KeySession(
-        tree=TRACKED_TREE, graph=graph, digests=FrozenOrderedDict(digests)
+        tree=TRACKED_TREE,
+        graph=graph,
+        digests=FrozenOrderedDict(digests),
+        provenance=PROVENANCE,
     )
 
 
@@ -193,6 +203,26 @@ def test_checkout_digests_of_equal_contents_match_whatever_is_staged(
     assert _digests(checkout) == edited
 
 
+def _made_by(provenance: Provenance) -> Key:
+    return _key(replace(_session(), provenance=provenance))
+
+
+def test_stores_differing_only_in_a_loaded_index_key_differently() -> None:
+    python = Indexed(commands=FrozenList(("scip-python index",)))
+    typescript = Indexed(commands=FrozenList(("scip-typescript index",)))
+    assert _made_by(replace(PROVENANCE, index=python)) != _key(_session())
+    assert _made_by(replace(PROVENANCE, index=python)) != _made_by(
+        replace(PROVENANCE, index=typescript)
+    )
+
+
+def test_librarian_and_indexer_versions_change_every_key() -> None:
+    bumped = replace(PROVENANCE, librarian=Version("0.0.1"))
+    pinned = replace(PROVENANCE, indexers=FrozenList(("indexer@2",)))
+    assert _made_by(bumped) != _key(_session())
+    assert _made_by(pinned) != _key(_session())
+
+
 def test_equal_selections_over_equal_content_key_equally() -> None:
     assert _key(_session()) == _key(_session())
 
@@ -234,7 +264,10 @@ def _listed(digests: Mapping[RepoPath, FileDigest]) -> KeySession:
     tree = file_tree(FrozenList(digests))
     graph = Graph.of(import_graph((), tree=tree), symbols=(), edges=())
     return KeySession(
-        tree=tree, graph=graph, digests=FrozenOrderedDict(digests)
+        tree=tree,
+        graph=graph,
+        digests=FrozenOrderedDict(digests),
+        provenance=PROVENANCE,
     )
 
 
@@ -338,7 +371,7 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 
 
 def test_a_check_key_hashes_one_canonical_document() -> None:
-    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
+    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[],"provenance":{"librarian":"0.0.0","indexers":["indexer@1"],"index":{}}}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,

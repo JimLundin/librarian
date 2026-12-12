@@ -1,3 +1,4 @@
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 lazy from collections.abc import Iterable, Sequence
@@ -14,7 +15,15 @@ from librarian.core.holds import (
     Read,
     fingerprint,
 )
-from librarian.core.keys import CheckName, KeySession, Scope
+from librarian.core.indexers import INDEXER_PINS
+from librarian.core.keys import (
+    CheckName,
+    Indexed,
+    KeySession,
+    NameMatched,
+    Provenance,
+    Scope,
+)
 from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS
@@ -42,6 +51,7 @@ from librarian.core.tree import ROOT, RepoPath, file_tree
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
+from librarian.shell.version import VERSION
 from tests.fakes import (
     EMPTY_INDEX,
     FakeGraph,
@@ -49,7 +59,7 @@ from tests.fakes import (
     FakeIndex,
     FakeWorktree,
 )
-from tests.support import regular, repo_path, tracked_file
+from tests.support import PROVENANCE, regular, repo_path, tracked_file
 lazy from librarian.core.keys import Key
 lazy from librarian.core.lockfiles import Modules
 lazy from librarian.core.settings import SettingDigests
@@ -128,6 +138,7 @@ def _session(text: str) -> KeySession:
             configs=_configs(((repo_path(PYPROJECT), _settings(text)),)),
         ),
         digests=FrozenOrderedDict(((repo_path(PYPROJECT), regular(text)),)),
+        provenance=PROVENANCE,
     )
 
 
@@ -277,6 +288,24 @@ def _opened(librarian: Librarian, *, since: Since | None = None) -> KeySession:
     found = librarian.keys(since=since)
     assert isinstance(found, KeySession)
     return found
+
+
+def test_a_session_names_the_index_its_graph_holds() -> None:
+    worktree = FakeWorktree(Path("/repo"), FrozenOrderedDict((("a.py", ""),)))
+    commands = FrozenList(("scip-python index",))
+    built = replace(
+        NO_CONTENTS, meta=replace(NO_CONTENTS.meta, commands=commands)
+    )
+    indexed = replace(_librarian(worktree), index=FakeIndex(stored=built))
+    unindexed = replace(
+        _librarian(worktree), index=FakeIndex(stored=built, present=False)
+    )
+    assert _opened(indexed).provenance == Provenance(
+        librarian=VERSION,
+        indexers=INDEXER_PINS,
+        index=Indexed(commands=commands),
+    )
+    assert _opened(unindexed).provenance.index == NameMatched()
 
 
 def test_refreshed_keys_read_the_edited_config() -> None:
@@ -434,6 +463,7 @@ def _ignores_session(text: str) -> KeySession:
         digests=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path in (PYPROJECT, NESTED)
         ),
+        provenance=PROVENANCE,
     )
 
 

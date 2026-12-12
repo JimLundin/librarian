@@ -26,7 +26,14 @@ from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from librarian.shell.infrastructure.holds import HoldStore
-from tests.support import BILLING, FakeClock, regular, repo_path, symbol
+from tests.support import (
+    BILLING,
+    PROVENANCE,
+    FakeClock,
+    regular,
+    repo_path,
+    symbol,
+)
 lazy from librarian.core.claims import Held
 lazy from librarian.core.symbols import SymbolId
 
@@ -45,6 +52,7 @@ def _session() -> KeySession:
         tree=tree,
         graph=Graph.of(import_graph((), tree=tree), symbols=found, edges=()),
         digests=FrozenOrderedDict(((BILLING_PY, regular("billing")),)),
+        provenance=PROVENANCE,
     )
 
 

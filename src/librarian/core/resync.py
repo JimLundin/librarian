@@ -217,5 +217,6 @@ def resynced(
             ),
         ),
         digests=FrozenOrderedDict(digests),
+        provenance=session.provenance,
         manifests=configs.manifests,
     )
