@@ -28,7 +28,13 @@ from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
 from librarian.core.symbols import SymbolId, extract
-from librarian.core.sync import FileStat, Refresh, SyncReport, parsed
+from librarian.core.sync import (
+    FileStat,
+    Refresh,
+    SyncReport,
+    WorktreeStatus,
+    parsed,
+)
 from librarian.core.tree import (
     Fault,
     File,
@@ -289,6 +295,10 @@ def _stamp(data: bytes) -> int:
     return int.from_bytes(sha256(data).digest()[:7])
 
 
+def _digest(data: bytes | None) -> Digest | None:
+    return Digest(sha256(data).hexdigest()) if data is not None else None
+
+
 @final
 class FakeWorktree:
     __slots__ = ("_commits", "_files", "_staged", "read_paths", "root")
@@ -340,8 +350,23 @@ class FakeWorktree:
             if head.get(path) != data
         )
 
-    def tracked_files(self, *, untracked: bool = False) -> FrozenList[str]:
-        return FrozenList(self._files if untracked else self._staged)
+    def status(self) -> WorktreeStatus:
+        staged = self._staged
+        return WorktreeStatus(
+            untracked=FrozenOrderedSet(
+                path for path in self._files if path not in staged
+            ),
+            edited=FrozenOrderedSet(
+                path
+                for path, data in staged.items()
+                if self._files.get(path) != data
+            ),
+        )
+
+    def tracked_files(
+        self, *, status: WorktreeStatus | None = None
+    ) -> FrozenList[str]:
+        return FrozenList(self._files if status is not None else self._staged)
 
     def contents(self, paths: Sequence[str]) -> FrozenOrderedDict[str, bytes]:
         self.read_paths = FrozenList((*self.read_paths, *paths))
@@ -365,21 +390,26 @@ class FakeWorktree:
                 return file_tree(paths)
 
     def digests(
-        self, tree: FileTree
+        self, tree: FileTree, *, status: WorktreeStatus
     ) -> FrozenOrderedDict[RepoPath, FileDigest]:
         return FrozenOrderedDict(
             (node.path, FileDigest(content=digest, mode=Mode.REGULAR))
             for node in tree.nodes.values()
             if isinstance(node, File)
-            and (digest := self.digest(str(node.path))) is not None
+            and (
+                digest := _digest(
+                    (
+                        self._files
+                        if str(node.path) in status.edited
+                        else self._staged
+                    ).get(str(node.path))
+                )
+            )
+            is not None
         )
 
     def digest(self, path: str) -> Digest | None:
-        data = self._files.get(path)
-        return Digest(sha256(data).hexdigest()) if data is not None else None
-
-    def has(self, path: str) -> bool:
-        return path in self._files
+        return _digest(self._files.get(path))
 
     def head_commit(self) -> str | None:
         return str(len(self._commits) - 1)

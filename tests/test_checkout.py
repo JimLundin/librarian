@@ -27,7 +27,7 @@ def test_changes_since_a_commit_come_from_the_diff_of_the_trees(
 def test_untracked_files_are_listed_only_when_asked_for(repo: Path) -> None:
     _ = (repo / "new.py").write_text("def fresh():\n    return 1\n")
     checkout = _checkout(repo)
-    assert "new.py" in checkout.tracked_files(untracked=True)
+    assert "new.py" in checkout.tracked_files(status=checkout.status())
     assert "new.py" not in checkout.tracked_files()
 
 

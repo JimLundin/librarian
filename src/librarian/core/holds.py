@@ -278,46 +278,59 @@ def _under_reads(
     )
 
 
+@final
+@record
+class ClaimSubjects:
+    writes: FrozenOrderedSet[Written]
+    reads: FrozenOrderedSet[Subject]
+
+
+def claim_subjects(
+    claim: Claim, *, tree: FileTree, graph: Graph
+) -> ClaimSubjects:
+    return ClaimSubjects(
+        writes=written(claim, tree=tree, graph=graph),
+        reads=read_subjects(claim, tree=tree, graph=graph),
+    )
+
+
 def _against(
-    claim: Claim, *, hold: Hold, tree: FileTree, graph: Graph
+    claim: Claim, *, mine: ClaimSubjects, hold: Hold, theirs: ClaimSubjects
 ) -> FrozenList[Conflict]:
-    wanted = written(claim, tree=tree, graph=graph)
-    held = written(hold.claim, tree=tree, graph=graph)
     both = (
         BothWrite(
             hold=hold,
-            subject=mine.subject,
-            wanted=mine.aspect,
-            held=theirs.aspect,
+            subject=wanted.subject,
+            wanted=wanted.aspect,
+            held=held.aspect,
         )
-        for mine in wanted
-        for theirs in held
-        if overlaps(mine.subject, other=theirs.subject)
-        and mine.aspect.clashes(theirs.aspect)
+        for wanted in mine.writes
+        for held in theirs.writes
+        if overlaps(wanted.subject, other=held.subject)
+        and wanted.aspect.clashes(held.aspect)
     )
     under_their_reads = (
         WriteUnderRead(hold=hold, subject=subject, writer=claim.holder)
-        for subject in _under_reads(
-            wanted, reads=read_subjects(hold.claim, tree=tree, graph=graph)
-        )
+        for subject in _under_reads(mine.writes, reads=theirs.reads)
     )
     under_my_reads = (
         WriteUnderRead(hold=hold, subject=subject, writer=hold.claim.holder)
-        for subject in _under_reads(
-            held, reads=read_subjects(claim, tree=tree, graph=graph)
-        )
+        for subject in _under_reads(theirs.writes, reads=mine.reads)
     )
     return FrozenList((*both, *under_their_reads, *under_my_reads))
 
 
 def conflicts(
-    claim: Claim, *, holds: Sequence[Hold], tree: FileTree, graph: Graph
+    claim: Claim,
+    *,
+    subjects: ClaimSubjects,
+    holds: Mapping[Hold, ClaimSubjects],
 ) -> FrozenList[Conflict]:
     return FrozenList(
         conflict
-        for hold in holds
+        for hold, theirs in holds.items()
         if hold.claim.holder != claim.holder
-        for conflict in _against(claim, hold=hold, tree=tree, graph=graph)
+        for conflict in _against(claim, mine=subjects, hold=hold, theirs=theirs)
     )
 
 

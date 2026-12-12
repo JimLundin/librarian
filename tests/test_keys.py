@@ -157,7 +157,7 @@ def _checkout(root: Path) -> Checkout:
 def _digests(checkout: Checkout) -> FrozenOrderedDict[RepoPath, FileDigest]:
     tree = checkout.tree()
     assert not isinstance(tree, InvalidPath)
-    return checkout.digests(tree)
+    return checkout.digests(tree, status=checkout.status())
 
 
 def _opened(

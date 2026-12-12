@@ -17,12 +17,11 @@ from librarian.core.holds import (
     Write,
     WriteUnderRead,
     agent_claim,
+    claim_subjects,
     conflicts,
     fingerprint,
     overlaps,
-    read_subjects,
     widened,
-    written,
 )
 from librarian.core.selection import Exactly, One, Settings, Union
 from librarian.core.settings import (
@@ -308,12 +307,15 @@ def plan_claim(
     if missing is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(missing))
     tree, graph = session.tree, session.graph
-    holds = FrozenList(hold_of(held, tree=tree) for held in live)
+    holds = FrozenOrderedDict(
+        (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
+        for hold in (hold_of(held, tree=tree) for held in live)
+    )
     mine = FrozenOrderedSet(
         write
-        for hold in holds
+        for hold, subjects in holds.items()
         if hold.claim.holder == Agent(name=agent)
-        for write in written(hold.claim, tree=tree, graph=graph)
+        for write in subjects.writes
     )
     asked = replace(
         terms,
@@ -326,7 +328,11 @@ def plan_claim(
     if not asked.size:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=None)
     claim = claim_of(agent, terms=asked, tree=tree)
-    if found := conflicts(claim, holds=holds, tree=tree, graph=graph):
+    if found := conflicts(
+        claim,
+        subjects=claim_subjects(claim, tree=tree, graph=graph),
+        holds=holds,
+    ):
         return ClaimPlan(grant=None, conflicts=found, error=None)
     held = sum(hold.terms.size for hold in live if hold.agent == agent)
     if held + asked.size > cap:
@@ -373,16 +379,10 @@ def dropped(_held: Held) -> None:
 
 
 def _touches(subject: Subject, *, claim: Claim, session: KeySession) -> bool:
-    tree, graph = session.tree, session.graph
+    found = claim_subjects(claim, tree=session.tree, graph=session.graph)
     return any(
-        overlaps(subject, other=found)
-        for found in (
-            *read_subjects(claim, tree=tree, graph=graph),
-            *(
-                write.subject
-                for write in written(claim, tree=tree, graph=graph)
-            ),
-        )
+        overlaps(subject, other=other)
+        for other in (*found.reads, *(write.subject for write in found.writes))
     )
 
 

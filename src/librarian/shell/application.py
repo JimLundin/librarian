@@ -112,7 +112,12 @@ lazy from librarian.core.resync import ChangedRows, Synced
 lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.selection import ImportRows
 lazy from librarian.core.settings import ConfigValue, SettingDigests
-lazy from librarian.core.sync import FileStat, ReadFile, SyncReport
+lazy from librarian.core.sync import (
+    FileStat,
+    ReadFile,
+    SyncReport,
+    WorktreeStatus,
+)
 lazy from librarian.core.tree import FileTree
 
 DB_ENV: Final = "LIBRARIAN_DB"
@@ -189,7 +194,11 @@ class Worktree(Protocol):
 
     def staged_paths(self) -> FrozenList[str]: ...
 
-    def tracked_files(self, *, untracked: bool = False) -> FrozenList[str]: ...
+    def status(self) -> WorktreeStatus: ...
+
+    def tracked_files(
+        self, *, status: WorktreeStatus | None = None
+    ) -> FrozenList[str]: ...
 
     def contents(
         self, paths: Sequence[str]
@@ -202,12 +211,10 @@ class Worktree(Protocol):
     def tree(self) -> FileTree | InvalidPath: ...
 
     def digests(
-        self, tree: FileTree
+        self, tree: FileTree, *, status: WorktreeStatus
     ) -> FrozenOrderedDict[RepoPath, FileDigest]: ...
 
     def digest(self, path: str) -> Digest | None: ...
-
-    def has(self, path: str) -> bool: ...
 
     def head_commit(self) -> str | None: ...
 
@@ -390,14 +397,15 @@ class Librarian:
         return self.index.rebuild(self.checkout.root, environment=pinned)
 
     def refresh(self) -> Refresh:
+        return self._refreshed(self.checkout.status())
+
+    def _refreshed(self, status: WorktreeStatus) -> Refresh:
         stamp = self.index.stamp()
         reindexed = self.graph.index_stamp() != stamp
         if reindexed:
             self.graph.load_index(stamp, contents=self.index.contents())
         checkout = self.checkout
-        present = checkout.stats(
-            graphed(checkout.tracked_files(untracked=True))
-        )
+        present = checkout.stats(graphed(checkout.tracked_files(status=status)))
         stale = self.graph.stale(present)
         read = read_files(stale, contents=checkout.contents(FrozenList(stale)))
         return Refresh(
@@ -434,12 +442,13 @@ class Librarian:
         return WorktreeRoot(str(self.checkout.root))
 
     def _holding(self) -> Opened | InvalidPath:
-        _ = self.refresh()
+        status = self.checkout.status()
+        _ = self._refreshed(status)
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                return self._linked(tree)
+                return self._linked(tree, status=status)
 
     def _session(self) -> KeySession | InvalidPath:
         match self._holding():
@@ -626,7 +635,8 @@ class Librarian:
         self, session: KeySession, *, changed: OrderedSet[RepoPath]
     ) -> KeySession | DuplicatePackage:
         tree = session.tree
-        digests = self.checkout.digests(tree)
+        checkout = self.checkout
+        digests = checkout.digests(tree, status=checkout.status())
         stale = stale_configs(session, digests=digests)
         configs = carried(session, fresh=self._decoded(stale, digests=digests))
         environment = self._environment(session.graph.configs.environment)
@@ -656,8 +666,8 @@ class Librarian:
             str(file.path) for file in tree_files(tree)
         )
 
-    def _linked(self, tree: FileTree) -> Opened:
-        digests = self.checkout.digests(tree)
+    def _linked(self, tree: FileTree, *, status: WorktreeStatus) -> Opened:
+        digests = self.checkout.digests(tree, status=status)
         configs = self._decoded(config_paths(tree), digests=digests)
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
@@ -680,7 +690,7 @@ class Librarian:
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                match self._linked(tree):
+                match self._linked(tree, status=self.checkout.status()):
                     case Opened(unlinked=DuplicatePackage() as duplicate):
                         return duplicate
                     case opened:
@@ -804,7 +814,10 @@ class Librarian:
             commit=checkout.head_commit(),
             sources=checkout.contents(
                 FrozenList(
-                    filter(indexed, checkout.tracked_files(untracked=True))
+                    filter(
+                        indexed,
+                        checkout.tracked_files(status=checkout.status()),
+                    )
                 )
             ),
         )
@@ -875,11 +888,12 @@ def _index_plan(librarian: Librarian) -> IndexPlan:
     checkout = librarian.checkout
     if librarian.indexers is not None:
         return given(configured(librarian.indexers))
+    present = checkout.stats(FrozenList((TSCONFIG, UV_LOCK)))
     return plan(
         checkout.tracked_files(),
         installed=available(),
-        has_tsconfig=checkout.has(TSCONFIG),
-        has_uv_lock=checkout.has(UV_LOCK),
+        has_tsconfig=TSCONFIG in present,
+        has_uv_lock=UV_LOCK in present,
     )
 
 
@@ -905,7 +919,9 @@ def index_stale(librarian: Librarian, *, staged: Sequence[str]) -> bool:
 def _sources(
     checkout: Worktree, *, executed: Mapping[Path, Sequence[Code]]
 ) -> FrozenOrderedDict[str, RepoPath]:
-    tracked = FrozenOrderedSet(graphed(checkout.tracked_files(untracked=True)))
+    tracked = FrozenOrderedSet(
+        graphed(checkout.tracked_files(status=checkout.status()))
+    )
     return FrozenOrderedDict(
         (filename, path)
         for filename in FrozenOrderedSet(
@@ -932,7 +948,7 @@ def _datum(
 def _data(
     checkout: Worktree, *, opened: Mapping[Path, Iterable[Path]]
 ) -> FrozenOrderedDict[Path, RepoPath]:
-    tracked = FrozenOrderedSet(checkout.tracked_files(untracked=True))
+    tracked = FrozenOrderedSet(checkout.tracked_files(status=checkout.status()))
     filenames = FrozenOrderedSet(
         name for names in opened.values() for name in names
     )

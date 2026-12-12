@@ -1,7 +1,7 @@
 from typing import final
 lazy from collections.abc import Mapping, Sequence
 
-from std.collections import FrozenList, FrozenOrderedDict
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.fixtures import Fixture, FixtureRequest, fixture_sites
@@ -25,6 +25,13 @@ lazy from librarian.core.tree import RepoPath
 class FileStat:
     mtime_ns: int
     size: int
+
+
+@final
+@record
+class WorktreeStatus:
+    untracked: FrozenOrderedSet[str]
+    edited: FrozenOrderedSet[str]
 
 
 @final

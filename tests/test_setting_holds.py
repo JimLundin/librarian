@@ -23,6 +23,7 @@ from librarian.core.holds import (
     HoldId,
     Intent,
     Read,
+    claim_subjects,
     conflicts,
     fingerprint,
 )
@@ -131,7 +132,16 @@ def _conflicts(mine: Claim, theirs: Claim) -> FrozenList[str]:
         id=HoldId(1), claim=theirs, fingerprint=Key("held"), base=Commit("b")
     )
     return FrozenList(
-        map(describe, conflicts(mine, holds=(hold,), tree=TREE, graph=GRAPH))
+        map(
+            describe,
+            conflicts(
+                mine,
+                subjects=claim_subjects(mine, tree=TREE, graph=GRAPH),
+                holds=FrozenOrderedDict((
+                    (hold, claim_subjects(theirs, tree=TREE, graph=GRAPH)),
+                )),
+            ),
+        )
     )
 
 

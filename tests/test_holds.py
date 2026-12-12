@@ -13,6 +13,7 @@ from librarian.core.holds import (
     Aspect,
     BothWrite,
     Claim,
+    ClaimSubjects,
     Commit,
     Hold,
     HoldId,
@@ -22,6 +23,7 @@ from librarian.core.holds import (
     WriteUnderRead,
     Written,
     agent_claim,
+    claim_subjects,
     conflicts,
     drifted,
     fingerprint,
@@ -137,8 +139,14 @@ def _conflicts(
     claim: Claim, held: Claim
 ) -> FrozenList[BothWrite | WriteUnderRead]:
     return conflicts(
-        claim, holds=FrozenList((_hold(held),)), tree=TREE, graph=GRAPH
+        claim,
+        subjects=_subjects(claim),
+        holds=FrozenOrderedDict(((_hold(held), _subjects(held)),)),
     )
+
+
+def _subjects(claim: Claim) -> ClaimSubjects:
+    return claim_subjects(claim, tree=TREE, graph=GRAPH)
 
 
 def _changed(target: Symbol, changed: Symbol) -> KeySession:
@@ -175,6 +183,31 @@ def test_body_writes_to_different_symbols_never_conflict(
         assert not _conflicts(
             _claim(BOB, mine, Aspect.BODY), _claim(ALICE, theirs, Aspect.BODY)
         )
+
+
+@given(strategies.integers(min_value=1, max_value=40))
+def test_one_resolution_of_a_claim_is_checked_against_every_live_hold(
+    count: int,
+) -> None:
+    claim = _claim(BOB, HELPER, Aspect.BODY)
+    holds = FrozenList(
+        _hold(
+            _claim(Agent(name=AgentName(f"agent{index}")), HELPER, Aspect.BODY)
+        )
+        for index in range(count)
+    )
+    assert conflicts(
+        claim,
+        subjects=_subjects(claim),
+        holds=FrozenOrderedDict(
+            (hold, _subjects(hold.claim)) for hold in holds
+        ),
+    ) == FrozenList(
+        BothWrite(
+            hold=hold, subject=HELPER.id, wanted=Aspect.BODY, held=Aspect.BODY
+        )
+        for hold in holds
+    )
 
 
 def test_a_body_write_to_a_called_function_does_not_conflict() -> None:
