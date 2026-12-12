@@ -1,7 +1,7 @@
 import os
 from dataclasses import replace
 from typing import Protocol, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -11,11 +11,16 @@ from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.recordings import reads_for_test
+from librarian.core.recordings import (
+    coverage,
+    reads_for_coverage,
+    reads_for_test,
+)
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
-lazy from librarian.core.recordings import Recording
+lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.recordings import Coverage, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath, Untracked
@@ -23,6 +28,10 @@ lazy from librarian.core.tree import File, RepoPath, Untracked
 
 class Recordings(Protocol):
     def recording(self, test: RepoPath) -> Recording | None: ...
+
+    def recorded_tests(
+        self, symbol_ids: Iterable[symbols.SymbolId], /
+    ) -> FrozenList[RecordedTest]: ...
 
     def synced(self) -> Synced: ...
 
@@ -109,6 +118,26 @@ class Keys:
             reads=reads_for_test(
                 test, recording=recording, session=self.session
             ),
+        )
+
+    def coverage(self, symbol: symbols.Symbol) -> Coverage:
+        graph = self.librarian.graph
+        found = (
+            graph.recording(each.test)
+            for each in graph.recorded_tests((symbol.id,))
+            if each.ran
+        )
+        return coverage(
+            symbol,
+            recordings=FrozenList(each for each in found if each is not None),
+            tree=self.tree,
+        )
+
+    def covered_key(
+        self, run: holds.CheckRun, *, coverage: Coverage
+    ) -> keys.Key:
+        return self.key(
+            run, reads=reads_for_coverage(coverage, session=self.session)
         )
 
     def key(

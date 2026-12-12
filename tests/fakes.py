@@ -111,16 +111,36 @@ class CallLog:
         self._calls = FrozenList((*self._calls, call(method, *arguments)))
 
 
+def _recorded_tests(
+    recordings: Mapping[RepoPath, Recording], *, symbol_ids: Iterable[SymbolId]
+) -> FrozenList[RecordedTest]:
+    wanted = FrozenOrderedSet(symbol_ids)
+    return FrozenList(
+        RecordedTest(
+            test=each.test,
+            content=each.content,
+            ran=FrozenList(ran for ran in each.symbols if ran in wanted),
+        )
+        for each in recordings.values()
+    )
+
+
 @final
 @record
 class FakeRecordings:
     log: CallLog
-    found: Recording | None
+    found: FrozenOrderedDict[RepoPath, Recording]
     stored: Synced
 
     def recording(self, test: RepoPath) -> Recording | None:
         self.log.add("recording", test)
-        return self.found
+        return self.found.get(test)
+
+    def recorded_tests(
+        self, symbol_ids: Iterable[SymbolId], /
+    ) -> FrozenList[RecordedTest]:
+        self.log.add("recorded_tests", FrozenList(symbol_ids))
+        return _recorded_tests(self.found, symbol_ids=symbol_ids)
 
     def synced(self) -> Synced:
         self.log.add("synced")
@@ -148,7 +168,9 @@ class FakeApplication:
     plan: IndexPlan = NO_PLAN
     session: KeySession | InvalidPath = UNTRACKED
     stored: Synced = NOTHING_SYNCED
-    recorded: Recording | None = None
+    recordings: FrozenOrderedDict[RepoPath, Recording] = field(
+        default_factory=FrozenOrderedDict["RepoPath", "Recording"]
+    )
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
@@ -156,7 +178,7 @@ class FakeApplication:
     @property
     def graph(self) -> FakeRecordings:
         return FakeRecordings(
-            log=self.log, found=self.recorded, stored=self.stored
+            log=self.log, found=self.recordings, stored=self.stored
         )
 
     def refresh(self) -> Refresh:
@@ -630,15 +652,7 @@ class FakeGraph:
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId], /
     ) -> FrozenList[RecordedTest]:
-        wanted = FrozenOrderedSet(symbol_ids)
-        return FrozenList(
-            RecordedTest(
-                test=each.test,
-                content=each.content,
-                ran=FrozenList(ran for ran in each.symbols if ran in wanted),
-            )
-            for each in self._recordings.values()
-        )
+        return _recorded_tests(self._recordings, symbol_ids=symbol_ids)
 
 
 @final

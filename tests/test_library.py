@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
-from librarian.core.holds import Aspect, CheckRun, Read
+from librarian.core.holds import Aspect, CheckRun, Commit, Read
 from librarian.core.keys import (
     CheckName,
     InputName,
@@ -17,6 +17,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.lockfiles import Configs
+from librarian.core.recordings import Covered, Recording, Uncovered
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
     ByPath,
@@ -419,3 +420,34 @@ def test_every_check_claim_is_built_and_keyed_from_the_library() -> None:
     assert FrozenOrderedSet(
         name for name, was in before.items() if after.get(name) != was
     ) == FrozenOrderedSet(("settings", "by path"))
+
+
+def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
+    session = _defined()
+    test = tracked_file(session.tree, "tests/test_a.py")
+    ran = Recording(
+        test=test.path,
+        content=Digest("3c"),
+        commit=Commit("recorded"),
+        symbols=FrozenOrderedSet((symbol("a.py::f"),)),
+        opened=FrozenOrderedSet(),
+    )
+    keys = _opened(
+        FakeApplication(
+            session=session, recordings=FrozenOrderedDict(((test.path, ran),))
+        )
+    )
+    subjects = FrozenOrderedDict(
+        (found.id, found)
+        for found in _subjects(session, tracked_file(session.tree, "a.py"))
+    )
+    function = entry(subjects, symbol("a.py::f"))
+    module = entry(subjects, symbol("a.py::<toplevel>"))
+    covered = keys.coverage(function)
+    assert covered == Covered(
+        symbol=function, tests=FrozenOrderedDict(((test, ran),))
+    )
+    assert keys.coverage(module) == Uncovered(symbol=module)
+    assert keys.covered_key(RUN, coverage=covered) != keys.covered_key(
+        RUN, coverage=Uncovered(symbol=function)
+    )

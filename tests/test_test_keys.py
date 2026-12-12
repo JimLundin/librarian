@@ -17,7 +17,14 @@ from librarian.core.holds import (
     fingerprint,
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
-from librarian.core.recordings import Recording, reads_for_test
+from librarian.core.recordings import (
+    Covered,
+    Recording,
+    Uncovered,
+    coverage,
+    reads_for_coverage,
+    reads_for_test,
+)
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -39,6 +46,8 @@ from tests.support import (
     tracked_file,
 )
 lazy from librarian.core.keys import Key
+lazy from librarian.core.recordings import Coverage
+lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import RepoPath
 
 RUN: Final = CheckRun(
@@ -332,3 +341,91 @@ def test_a_body_change_under_any_root_rekeys_the_test_that_ran_it(
     changed = entry(NESTED, path).replace("return", "return 2 *")
     edited = FrozenOrderedDict({**NESTED, path: changed})
     assert _nested_key(edited) != _nested_key(NESTED)
+
+
+def _subject(session: KeySession, text: str) -> Symbol:
+    wanted = symbol(text)
+    return next(each for each in session.graph.symbols if each.id == wanted)
+
+
+def _coverage(
+    session: KeySession,
+    text: str,
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> Coverage:
+    return coverage(
+        _subject(session, text),
+        recordings=FrozenList(recordings.values()),
+        tree=session.tree,
+    )
+
+
+def _covered_key(
+    session: KeySession,
+    text: str,
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> Key:
+    found = _coverage(session, text, recordings)
+    return _key(session, reads_for_coverage(found, session=session))
+
+
+def _rerecorded(
+    name: str, ran: Sequence[str]
+) -> FrozenOrderedDict[RepoPath, Recording]:
+    changed = _recording(name, ran)
+    return FrozenOrderedDict({**RECORDINGS, changed.test: changed})
+
+
+def test_a_symbol_is_covered_by_the_tests_recorded_running_it() -> None:
+    session = _session(SOURCES)
+    found = _coverage(session, "calc.py::Base.name")
+    assert isinstance(found, Covered)
+    assert FrozenList(test.path for test in found.tests) == FrozenList(
+        map(repo_path, ("test_box.py", "test_plain.py"))
+    )
+
+
+def test_an_uncovered_symbol_keys_apart_from_every_covered_key() -> None:
+    session = _session(SOURCES)
+    unrun = _rerecorded("test_double", FrozenList(("calc.py::<toplevel>",)))
+    assert isinstance(_coverage(session, "calc.py::double", unrun), Uncovered)
+    covered = FrozenOrderedSet(
+        _covered_key(session, text)
+        for text in ("calc.py::double", "calc.py::triple", "calc.py::Box.size")
+    )
+    assert _covered_key(session, "calc.py::double", unrun) not in covered
+
+
+def test_a_change_to_a_covering_test_rekeys_the_symbol() -> None:
+    before = _covered_key(_session(SOURCES), "calc.py::double")
+    edited = FrozenOrderedDict({**SOURCES, "test_double.py": DOUBLE + "\n"})
+    other = FrozenOrderedDict({**SOURCES, "test_triple.py": TRIPLE + "\n"})
+    assert _covered_key(_session(edited), "calc.py::double") != before
+    assert _covered_key(_session(other), "calc.py::double") == before
+
+
+@pytest.mark.parametrize(
+    ("name", "ran"),
+    FrozenList((
+        ("test_triple", ("calc.py::triple", "calc.py::double")),
+        ("test_double", ("calc.py::<toplevel>",)),
+    )),
+)
+def test_a_test_starting_or_stopping_to_run_the_symbol_rekeys_it(
+    name: str, ran: Sequence[str]
+) -> None:
+    session = _session(SOURCES)
+    rerecorded = _rerecorded(name, FrozenList(ran))
+    assert _covered_key(session, "calc.py::double", rerecorded) != (
+        _covered_key(session, "calc.py::double")
+    )
+
+
+def test_a_change_to_what_a_covering_test_ran_rekeys_the_symbol() -> None:
+    before = _covered_key(_session(SOURCES), "calc.py::Box.size")
+    renamed = CALC.replace('return "base"', 'return "root"')
+    tripled = CALC.replace("value * 3", "value * 4")
+    after = _session(FrozenOrderedDict({**SOURCES, "calc.py": renamed}))
+    unrelated = _session(FrozenOrderedDict({**SOURCES, "calc.py": tripled}))
+    assert _covered_key(after, "calc.py::Box.size") != before
+    assert _covered_key(unrelated, "calc.py::Box.size") == before
