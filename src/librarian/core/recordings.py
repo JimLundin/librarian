@@ -1,7 +1,7 @@
-from typing import final
+from typing import assert_never, final
 lazy from collections.abc import Sequence
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -205,3 +205,55 @@ def reads_for_test(
             return _recorded(test, recording=recording, session=session)
         case _:
             return _static(test, tree=session.tree)
+
+
+@final
+@record
+class Covered:
+    symbol: Symbol
+    tests: FrozenOrderedDict[File, Recording]
+
+
+@final
+@record
+class Uncovered:
+    symbol: Symbol
+
+
+type Coverage = Covered | Uncovered
+
+
+def coverage(
+    symbol: Symbol, *, recordings: Sequence[Recording], tree: FileTree
+) -> Coverage:
+    tests = FrozenOrderedDict(
+        (test, recording)
+        for recording in recordings
+        if symbol.id in recording.symbols
+        and isinstance(test := tree.file(recording.test), File)
+    )
+    if not tests:
+        return Uncovered(symbol=symbol)
+    return Covered(symbol=symbol, tests=tests)
+
+
+def reads_for_coverage(
+    coverage: Coverage, *, session: KeySession
+) -> FrozenList[Read]:
+    own = Read(selection=One(symbol=coverage.symbol), aspect=Aspect.BODY)
+    match coverage:
+        case Covered(tests=tests):
+            return FrozenList((
+                own,
+                *(
+                    read
+                    for test, recording in tests.items()
+                    for read in reads_for_test(
+                        test, recording=recording, session=session
+                    )
+                ),
+            ))
+        case Uncovered():
+            return FrozenList((own,))
+        case _:
+            assert_never(coverage)
