@@ -35,7 +35,7 @@ from librarian.core.claims import (
     resolve,
     touching,
 )
-from librarian.core.codemap import CodeMap
+from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
@@ -211,7 +211,7 @@ class Worktree(Protocol):
 
     def head_commit(self) -> str | None: ...
 
-    def merge_base(self, revision: str) -> str: ...
+    def merge_base(self, revision: str) -> str | NoMergeBase: ...
 
     def changed_paths(self, base: str) -> FrozenList[str]: ...
 
@@ -240,9 +240,7 @@ class Holds(Protocol):
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int: ...
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]: ...
+    def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
 
 class SymbolGraph(Protocol):
@@ -541,9 +539,7 @@ class Librarian:
                     symbol, live=self.holds.active(), session=session
                 )
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]:
+    def notices(self, agent: AgentName) -> FrozenList[Notice]:
         match self._session():
             case InvalidPath():
                 pass
@@ -556,7 +552,7 @@ class Librarian:
                         head=self._base(),
                     )
                 )
-        return self.holds.notices(agent, mark_seen=mark_seen)
+        return self.holds.notices(agent)
 
     def dependents(
         self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
@@ -829,29 +825,39 @@ class Librarian:
             )
         )
 
-    def _changes_since(self, base: str | None) -> FrozenList[Change]:
-        match base:
-            case None:
-                return FrozenList()
-            case _:
-                return self._committed_changes(self.checkout.merge_base(base))
+    def _changes_since(
+        self, base: str | None
+    ) -> FrozenList[Change] | NoMergeBase:
+        if base is None:
+            return FrozenList()
+        match self.checkout.merge_base(base):
+            case NoMergeBase() as unrelated:
+                return unrelated
+            case shared:
+                return self._committed_changes(shared)
 
-    def codemap(self, base: str | None = None) -> CodeMap:
+    def codemap(self, base: str | None = None) -> CodeMap | NoMergeBase:
         self._index_now()
-        changes = self._changes_since(base)
-        impact = self.impact(FrozenList(change.symbol_id for change in changes))
-        symbols = self.graph.symbols()
-        edges = FrozenList(
-            edge
-            for symbol in symbols
-            for edge in self.graph.edges_from(symbol.id)
-        )
-        return CodeMap(
-            base=base,
-            symbols=symbols,
-            edges=edges,
-            changes=changes,
-            impact=impact,
+        match self._changes_since(base):
+            case NoMergeBase() as unrelated:
+                return unrelated
+            case changes:
+                impact = self.impact(
+                    FrozenList(change.symbol_id for change in changes)
+                )
+                symbols = self.graph.symbols()
+                return CodeMap(
+                    base=base,
+                    symbols=symbols,
+                    edges=self._edges(symbols),
+                    changes=changes,
+                    impact=impact,
+                )
+
+    def _edges(self, symbols: Sequence[Symbol]) -> FrozenList[Edge]:
+        graph = self.graph
+        return FrozenList(
+            edge for symbol in symbols for edge in graph.edges_from(symbol.id)
         )
 
     def build_index(self) -> IndexPlan:

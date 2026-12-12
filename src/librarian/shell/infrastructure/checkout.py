@@ -27,6 +27,7 @@ from pygit2 import (
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.codemap import NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.sync import FileStat
 from librarian.core.tree import (
@@ -87,6 +88,10 @@ def _database(git_dir: Path, *, override: str | None) -> Path:
     path = Path(override) if override else git_dir / STATE_DIR / DATABASE
     path.parent.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def _shared_ancestor(repository: Repository, *, base: Oid) -> Oid | None:
+    return repository.merge_base(base, repository.head.target)
 
 
 @final
@@ -267,10 +272,14 @@ class Checkout:
         )
         return FrozenList(sorted(FrozenOrderedSet((*tracked, *new))))
 
-    def merge_base(self, revision: str) -> str:
+    def merge_base(self, revision: str) -> str | NoMergeBase:
         repository = self.repository
         base = repository.revparse_single(revision).peel(Commit).id
-        return str(repository.merge_base(base, repository.head.target))
+        match _shared_ancestor(repository, base=base):
+            case None:
+                return NoMergeBase(revision=revision)
+            case shared:
+                return str(shared)
 
     def changed_paths(self, base: str) -> FrozenList[str]:
         repository = self.repository

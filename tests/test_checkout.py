@@ -1,7 +1,8 @@
 lazy from pathlib import Path
 
+from librarian.core.codemap import NoMergeBase
 from librarian.shell.infrastructure.checkout import Checkout
-from tests.support import commit, stage
+from tests.support import commit, stage, unrelated_branch
 
 
 def _checkout(repo: Path) -> Checkout:
@@ -28,3 +29,10 @@ def test_untracked_files_are_listed_only_when_asked_for(repo: Path) -> None:
     checkout = _checkout(repo)
     assert "new.py" in checkout.tracked_files(untracked=True)
     assert "new.py" not in checkout.tracked_files()
+
+
+def test_unrelated_histories_have_no_merge_base(repo: Path) -> None:
+    unrelated_branch(repo, "other")
+    checkout = _checkout(repo)
+    assert checkout.merge_base("other") == NoMergeBase(revision="other")
+    assert checkout.merge_base("HEAD") == checkout.head_commit()

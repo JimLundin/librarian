@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.claims import ClaimResult, Edit, Terms
+from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Intent
@@ -385,6 +386,7 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
     _staged(worktree, SIG_EDIT)
     worktree.commit()
     codemap = found.codemap(base)
+    assert isinstance(codemap, CodeMap)
     assert (
         FrozenList(
             (change.symbol_id, type(change)) for change in codemap.changes
@@ -404,6 +406,7 @@ def test_the_map_marks_committed_changes_and_their_tests() -> None:
 def test_the_map_without_a_base_has_no_changes() -> None:
     _, found = _billing()
     codemap = found.codemap()
+    assert isinstance(codemap, CodeMap)
     assert (codemap.base, codemap.changes, codemap.impact.reach) == (
         None,
         FrozenList(),

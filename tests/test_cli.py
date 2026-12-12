@@ -6,7 +6,7 @@ import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import Decision
-from librarian.core.codemap import CodeMap, page, summary
+from librarian.core.codemap import CodeMap, NoMergeBase, page, summary
 from librarian.core.holds import AgentName
 from librarian.shell.interfaces.cli import (
     NO_AGENT,
@@ -184,6 +184,17 @@ def test_map_marks_changes_since_the_base() -> None:
     application = FakeApplication()
     assert _run(application, QUIET, "map", "--base", "HEAD") == OK
     assert application.log.calls == FrozenList((call("codemap", "HEAD"),))
+
+
+def test_map_without_a_merge_base_is_refused(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    application = FakeApplication(codemapped=NoMergeBase(revision="master"))
+    assert _run(application, QUIET, "map", "--base", "master") == REFUSED
+    assert capsys.readouterr() == (
+        "",
+        "librarian: HEAD shares no history with 'master'\n",
+    )
 
 
 def test_map_summary_writes_markdown(

@@ -22,6 +22,7 @@ from librarian.core.claims import (
 )
 from librarian.core.holds import AgentName, Aspect, Intent, WorktreeRoot
 from librarian.core.keys import KeySession
+from librarian.core.notices import Drift, Message
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
@@ -98,6 +99,44 @@ def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
 
 def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
     return replace(store, clock=FakeClock(now=clock.now + seconds))
+
+
+def _notify(store: HoldStore, text: str) -> int:
+    return store.drift(
+        lambda live: Drift(
+            messages=FrozenList(
+                Message(hold=held.id, agent=held.agent, text=text)
+                for held in live
+            ),
+            rebased=FrozenList(),
+        )
+    )
+
+
+def _stored_notices(path: Path) -> FrozenList[tuple[int]]:
+    db = connect(path)
+    stored = FrozenList[tuple[int]](
+        db.execute("SELECT id FROM notices").fetchall()
+    )
+    db.close()
+    return stored
+
+
+def test_reading_notices_deletes_them(store: HoldStore) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert _notify(store, "total moved") == 1
+    assert [notice.message for notice in store.notices(A)] == ["total moved"]
+    assert not store.notices(A)
+    assert not _stored_notices(store.path)
+
+
+def test_notices_go_with_their_expired_hold(
+    store: HoldStore, clock: FakeClock
+) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert _notify(store, "total moved") == 1
+    assert not _later(store, clock, 700).active()
+    assert not _stored_notices(store.path)
 
 
 def test_a_claim_is_all_or_nothing(store: HoldStore) -> None:
