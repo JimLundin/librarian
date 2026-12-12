@@ -24,7 +24,7 @@ from librarian.core.views import EdgeView, Hop, edge_views
 from librarian.shell.wire import Listed, read_symbol_id
 lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Target
-lazy from librarian.core.codemap import CodeMap
+lazy from librarian.core.codemap import CodeMap, NoMergeBase
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.graph import Impact
@@ -195,7 +195,7 @@ class Application(Protocol):
 
     def gate(self, agent: AgentName, *, notify: bool) -> Decision: ...
 
-    def codemap(self, base: str | None) -> CodeMap: ...
+    def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
 
 
 @final

@@ -2,7 +2,7 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
-from pygit2 import Commit, Repository, Signature, init_repository
+from pygit2 import Commit, Oid, Repository, Signature, init_repository
 from std.collections import FrozenList
 from std.record import record
 
@@ -87,6 +87,19 @@ def commit(root: Path, message: str) -> None:
     parents = [] if repository.head_is_unborn else [repository.head.target]
     _ = repository.create_commit(
         "HEAD", author, author, message, repository.index.write_tree(), parents
+    )
+
+
+def unrelated_branch(root: Path, name: str) -> None:
+    repository = Repository(root)
+    author = Signature("t", "t@example.com")
+    _ = repository.create_commit(
+        f"refs/heads/{name}",
+        author,
+        author,
+        name,
+        repository.index.write_tree(),
+        list[Oid](),
     )
 
 

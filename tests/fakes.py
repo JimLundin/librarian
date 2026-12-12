@@ -18,7 +18,7 @@ from librarian.core.claims import (
     Terms,
     UnknownSymbol,
 )
-from librarian.core.codemap import CodeMap
+from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.holds import HoldId
@@ -155,7 +155,7 @@ class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
     checked: Decision | None = ALLOWED
-    codemapped: CodeMap = EMPTY_MAP
+    codemapped: CodeMap | NoMergeBase = EMPTY_MAP
     targets: (
         FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath
     ) = field(default_factory=FrozenOrderedDict[SymbolId, "Target"])
@@ -203,7 +203,7 @@ class FakeApplication:
         self._called("gate", agent, notify)
         return self.decision
 
-    def codemap(self, base: str | None) -> CodeMap:
+    def codemap(self, base: str | None) -> CodeMap | NoMergeBase:
         self._called("codemap", base)
         return self.codemapped
 
@@ -384,7 +384,7 @@ class FakeWorktree:
     def head_commit(self) -> str | None:
         return str(len(self._commits) - 1)
 
-    def merge_base(self, revision: str) -> str:
+    def merge_base(self, revision: str) -> str | NoMergeBase:
         return str(len(self._commits) - 1) if revision == HEAD else revision
 
     def changed_paths(self, base: str) -> FrozenList[str]:

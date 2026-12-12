@@ -8,7 +8,7 @@ lazy from collections.abc import Mapping, Sequence
 from std.record import record
 
 from librarian.core.claims import AGENT_ENV, agent_name
-from librarian.core.codemap import page, summary
+from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.writes import report
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces import hook, mcp
@@ -84,11 +84,15 @@ class MapCommand:
     summary: bool
 
     def run(self, invocation: Invocation) -> int:
-        codemap = invocation.librarian.codemap(self.base)
-        _ = sys.stdout.write(
-            summary(codemap) if self.summary else page(codemap)
-        )
-        return OK
+        match invocation.librarian.codemap(self.base):
+            case NoMergeBase() as unrelated:
+                _ = sys.stderr.write(f"librarian: {unrelated}\n")
+                return REFUSED
+            case codemap:
+                _ = sys.stdout.write(
+                    summary(codemap) if self.summary else page(codemap)
+                )
+                return OK
 
 
 NOT_A_REPOSITORY: Final = "librarian: not inside a git repository"

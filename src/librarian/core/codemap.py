@@ -1,7 +1,7 @@
 from html import escape
 from json import dumps
 from pathlib import PurePosixPath
-from typing import Final, TypedDict, final
+from typing import Final, TypedDict, final, override
 lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedSet
@@ -127,6 +127,16 @@ class CodeMap:
     edges: FrozenList[Edge]
     changes: FrozenList[Change]
     impact: Impact
+
+
+@final
+@record
+class NoMergeBase:
+    revision: str
+
+    @override
+    def __str__(self) -> str:
+        return f"HEAD shares no history with {self.revision!r}"
 
 
 class MapGroup(TypedDict, closed=True):
