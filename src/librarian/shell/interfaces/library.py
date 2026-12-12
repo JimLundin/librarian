@@ -16,6 +16,7 @@ from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.digests import Digest
 lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
@@ -32,9 +33,16 @@ class Recordings(Protocol):
     def synced(self) -> Synced: ...
 
 
+class Notes(Protocol):
+    def shared(self, content: Digest) -> Recording | None: ...
+
+
 class Application(Protocol):
     @property
     def graph(self) -> Recordings: ...
+
+    @property
+    def notes(self) -> Notes: ...
 
     def refresh(self) -> Refresh: ...
 
@@ -107,8 +115,37 @@ class Keys:
     def owner(self, file: File, *, line: int) -> symbols.Symbol | Untracked:
         return self.session.owner(file, line=line)
 
+    def _recordings(
+        self, paths: Iterable[RepoPath]
+    ) -> FrozenOrderedDict[RepoPath, Recording]:
+        graph = self.librarian.graph
+        contents = FrozenOrderedDict(
+            (path, content)
+            for path in paths
+            if (content := self.session.content(path)) is not None
+        )
+        local = FrozenOrderedSet(
+            each.test
+            for each in graph.recorded_tests(())
+            if contents.get(each.test) == each.content
+        )
+        found = (
+            (
+                path,
+                graph.recording(path)
+                if path in local
+                else self.librarian.notes.shared(content),
+            )
+            for path, content in contents.items()
+        )
+        return FrozenOrderedDict(
+            (path, each)
+            for path, each in found
+            if each is not None and each.test == path
+        )
+
     def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
-        recording = self.librarian.graph.recording(test.path)
+        recording = self._recordings((test.path,)).get(test.path)
         return self.key(
             run,
             reads=reads_for_test(
@@ -118,12 +155,13 @@ class Keys:
 
     def coverages(self, subjects: Iterable[symbols.Symbol]) -> Coverages:
         wanted = FrozenList(subjects)
-        graph = self.librarian.graph
-        ran = graph.recorded_tests(FrozenList(each.id for each in wanted))
-        found = (graph.recording(each.test) for each in ran if each.ran)
+        ids = FrozenOrderedSet(each.id for each in wanted)
+        found = self._recordings(self.session.digests).values()
         return coverages(
             wanted,
-            recordings=FrozenList(each for each in found if each is not None),
+            recordings=FrozenList(
+                each for each in found if not ids.isdisjoint(each.symbols)
+            ),
             tree=self.tree,
         )
 

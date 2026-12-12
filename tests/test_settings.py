@@ -59,6 +59,7 @@ from tests.fakes import (
     FakeGraph,
     FakeHolds,
     FakeIndex,
+    FakeNotes,
     FakeWorktree,
 )
 from tests.support import PROVENANCE, regular, repo_path, tracked_file
@@ -280,6 +281,7 @@ def _librarian(worktree: FakeWorktree) -> Librarian:
         checkout=worktree,
         holds=FakeHolds(),
         graph=FakeGraph(),
+        notes=FakeNotes(),
         index=FakeIndex(stored=NO_CONTENTS),
         indexer=EMPTY_INDEX,
         indexers="",

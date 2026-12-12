@@ -1,9 +1,8 @@
 from pathlib import Path
-from typing import Final, final
+from typing import Final
 lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
-from std.record import record
 
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.codemap import CodeMap
@@ -28,11 +27,12 @@ from tests.fakes import (
     FakeGraph,
     FakeHolds,
     FakeIndex,
+    FakeNotes,
     FakeWorktree,
     call,
 )
 from tests.scip_fixtures import CALLER, billing_index
-from tests.support import BILLING, TESTS, repo_path, symbol, symbols
+from tests.support import BILLING, TESTS, FakeCode, repo_path, symbol, symbols
 lazy from librarian.core.check import Decision
 lazy from librarian.core.symbols import SymbolId
 
@@ -125,6 +125,7 @@ def _librarian(
         checkout=worktree,
         holds=FakeHolds(),
         graph=FakeGraph(),
+        notes=FakeNotes(),
         index=index
         if index is not None
         else FakeIndex(stored=_billing_contents()),
@@ -532,14 +533,6 @@ def test_rust_holds_across_agents() -> None:
     assert not _edit(
         worktree, found, "b", "lib.rs", (RS.encode(), body)
     ).allowed
-
-
-@final
-@record
-class FakeCode:
-    co_filename: str
-    co_name: str
-    co_firstlineno: int
 
 
 def _codes(path: str, *codes: tuple[str, int]) -> FrozenList[FakeCode]:

@@ -91,6 +91,7 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     available,
 )
+from librarian.shell.infrastructure.notes import RecordingNotes
 from librarian.shell.manifests import read_config, read_manifest
 from librarian.shell.version import VERSION
 lazy from librarian.core.affects import RecordedTest
@@ -227,6 +228,12 @@ class Worktree(Protocol):
     def changed_since(self, commit: str | None) -> FrozenList[str] | None: ...
 
 
+class Notes(Protocol):
+    def share(self, recordings: Sequence[Recording]) -> None: ...
+
+    def shared(self, content: Digest) -> Recording | None: ...
+
+
 type Planner = Callable[
     [AgentName, KeySession, FrozenList[Held], int], ClaimPlan
 ]
@@ -307,7 +314,12 @@ class SymbolGraph(Protocol):
     ) -> FrozenOrderedDict[SymbolId, int]: ...
 
     def record(
-        self, run: str, /, *, recordings: Sequence[Recording]
+        self,
+        run: str,
+        /,
+        *,
+        recordings: Sequence[Recording],
+        share: Callable[[Sequence[Recording]], None],
     ) -> None: ...
 
     def recording(self, test: RepoPath) -> Recording | None: ...
@@ -373,6 +385,7 @@ class Librarian:
     checkout: Worktree
     holds: Holds
     graph: SymbolGraph
+    notes: Notes
     index: Index
     indexer: Indexer
     indexers: str | None = None
@@ -391,6 +404,7 @@ class Librarian:
                     checkout=checkout,
                     holds=HoldStore(path=checkout.holds_database(override)),
                     graph=GraphStore.open(path),
+                    notes=RecordingNotes(repository=checkout.repository),
                     index=IndexFiles.beside(
                         path, override=environment.get(INDEX_ENV)
                     ),
@@ -1054,4 +1068,5 @@ def record_run(
     librarian.graph.record(
         run,
         recordings=FrozenList(each for each in recordings if each is not None),
+        share=librarian.notes.share,
     )

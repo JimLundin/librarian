@@ -13,11 +13,12 @@ from pydantic import (
     PlainValidator,
 )
 from pydantic_core import core_schema
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.digests import Digest
-from librarian.core.holds import Auto, Stated
+from librarian.core.holds import Auto, Commit, Stated
+from librarian.core.recordings import Recording
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -356,3 +357,33 @@ def wire_intent(intent: Intent) -> WireAuto | WireStated:
             return WireStated(kind="stated", text=text)
         case _:
             assert_never(intent)
+
+
+@final
+@record
+class WireRecording:
+    test: WirePath
+    content: Digest
+    commit: Commit
+    symbols: Listed[WireId]
+    opened: Listed[WirePath]
+
+    @property
+    def recording(self) -> Recording:
+        return Recording(
+            test=self.test,
+            content=self.content,
+            commit=self.commit,
+            symbols=FrozenOrderedSet(self.symbols),
+            opened=FrozenOrderedSet(self.opened),
+        )
+
+
+def wire_recording(recording: Recording) -> WireRecording:
+    return WireRecording(
+        test=recording.test,
+        content=recording.content,
+        commit=recording.commit,
+        symbols=FrozenList(recording.symbols),
+        opened=FrozenList(recording.opened),
+    )

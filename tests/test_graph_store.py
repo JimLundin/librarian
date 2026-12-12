@@ -21,6 +21,7 @@ from librarian.core.recordings import Recording
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import ImportRows
 from librarian.core.tree import FileTree, file_tree
+from tests.fakes import FakeNotes
 from tests.recorded import (
     RECORDED_STAMP,
     present,
@@ -192,6 +193,7 @@ def test_impact_is_transitive_and_finds_tests(tmp_path: Path) -> None:
 
 
 def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
+    notes = FakeNotes()
     graph.record(
         run,
         recordings=FrozenList((
@@ -203,9 +205,11 @@ def _ran(graph: GraphStore, run: str, *ran: str) -> FrozenOrderedSet[str]:
                 opened=FrozenOrderedSet(),
             ),
         )),
+        share=notes.share,
     )
     found = graph.recording(TEST_FILE)
     assert found is not None
+    assert notes.shared(Digest("1a")) == found
     return FrozenOrderedSet(map(str, found.symbols))
 
 

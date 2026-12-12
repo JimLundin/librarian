@@ -157,6 +157,22 @@ class FakeRecordings:
 
 
 @final
+class FakeNotes:
+    __slots__ = ("_shared",)
+
+    def __init__(self) -> None:
+        self._shared = FrozenOrderedDict[Digest, Recording]()
+
+    def share(self, recordings: Sequence[Recording]) -> None:
+        self._shared |= FrozenOrderedDict(
+            (each.content, each) for each in recordings
+        )
+
+    def shared(self, content: Digest) -> Recording | None:
+        return self._shared.get(content)
+
+
+@final
 @record
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
@@ -180,6 +196,7 @@ class FakeApplication:
     recordings: FrozenOrderedDict[RepoPath, Recording] = field(
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
     )
+    notes: FakeNotes = field(default_factory=FakeNotes)
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
@@ -687,11 +704,19 @@ class FakeGraph:
     ) -> FrozenOrderedDict[SymbolId, int]:
         return self._walked(start_walk(symbol_ids, depth=depth), depth).reached
 
-    def record(self, _run: str, /, *, recordings: Sequence[Recording]) -> None:
+    def record(
+        self,
+        _run: str,
+        /,
+        *,
+        recordings: Sequence[Recording],
+        share: Callable[[Sequence[Recording]], None],
+    ) -> None:
         self._recordings = FrozenOrderedDict({
             **self._recordings,
             **{each.test: each for each in recordings},
         })
+        share(recordings)
 
     def recording(self, test: RepoPath) -> Recording | None:
         return self._recordings.get(test)

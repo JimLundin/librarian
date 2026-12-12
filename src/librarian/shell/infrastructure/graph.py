@@ -1170,6 +1170,38 @@ def _keep_environment(db: Connection, *, environment: Environment) -> None:
     _set_meta(db, key="environment", value=dumps(environment.listing))
 
 
+def _recording(db: Connection, *, test: RepoPath) -> Recording | None:
+    found = first(
+        db,
+        adapter=RECORDINGS,
+        sql="SELECT test, content, at FROM graph_recordings WHERE test = ?",
+        parameters=(str(test),),
+    )
+    ran = fetch(
+        db,
+        adapter=RAN,
+        sql="SELECT symbol FROM graph_ran WHERE test = ? ORDER BY symbol",
+        parameters=(str(test),),
+    )
+    opened = fetch(
+        db,
+        adapter=OPENED,
+        sql="SELECT path FROM graph_opened WHERE test = ? ORDER BY path",
+        parameters=(str(test),),
+    )
+    match found:
+        case RecordingRow(test=test_path, content=content, at=at):
+            return Recording(
+                test=test_path,
+                content=content,
+                commit=at,
+                symbols=FrozenOrderedSet(row.symbol for row in ran),
+                opened=FrozenOrderedSet(row.path for row in opened),
+            )
+        case _:
+            return None
+
+
 @final
 @record
 class GraphStore:
@@ -1396,7 +1428,13 @@ class GraphStore:
                 fixtures=_fixture_uses(db),
             )
 
-    def record(self, run: str, *, recordings: Sequence[Recording]) -> None:
+    def record(
+        self,
+        run: str,
+        *,
+        recordings: Sequence[Recording],
+        share: Callable[[Sequence[Recording]], None],
+    ) -> None:
         with transaction(self.path) as db:
             for stale in STALE_RUNS:
                 _ = db.executemany(
@@ -1429,38 +1467,12 @@ class GraphStore:
                     for path in each.opened
                 ),
             )
+            merged = (_recording(db, test=each.test) for each in recordings)
+            share(FrozenList(each for each in merged if each is not None))
 
     def recording(self, test: RepoPath) -> Recording | None:
         with connect(self.path) as db:
-            found = first(
-                db,
-                adapter=RECORDINGS,
-                sql="SELECT test, content, at FROM graph_recordings WHERE test = ?",
-                parameters=(str(test),),
-            )
-            ran = fetch(
-                db,
-                adapter=RAN,
-                sql="SELECT symbol FROM graph_ran WHERE test = ? ORDER BY symbol",
-                parameters=(str(test),),
-            )
-            opened = fetch(
-                db,
-                adapter=OPENED,
-                sql="SELECT path FROM graph_opened WHERE test = ? ORDER BY path",
-                parameters=(str(test),),
-            )
-        match found:
-            case RecordingRow(test=test_path, content=content, at=at):
-                return Recording(
-                    test=test_path,
-                    content=content,
-                    commit=at,
-                    symbols=FrozenOrderedSet(row.symbol for row in ran),
-                    opened=FrozenOrderedSet(row.path for row in opened),
-                )
-            case _:
-                return None
+            return _recording(db, test=test)
 
     def recorded_tests(
         self, symbol_ids: Iterable[SymbolId]

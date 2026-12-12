@@ -61,6 +61,14 @@ def write_file(root: Path, path: str, text: str) -> None:
 
 @final
 @record
+class FakeCode:
+    co_filename: str
+    co_name: str
+    co_firstlineno: int
+
+
+@final
+@record
 class FakeClock:
     now: float = 1_000_000.0
 
