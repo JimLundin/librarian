@@ -45,6 +45,7 @@ One: Final = selection.One
 Uses: Final = selection.Uses
 EdgeKind: Final = edges.EdgeKind
 CheckRun: Final = holds.CheckRun
+CheckName: Final = keys.CheckName
 Scope: Final = keys.Scope
 Part: Final = keys.Part
 Settings: Final = selection.Settings
