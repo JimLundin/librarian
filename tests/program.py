@@ -6,6 +6,7 @@ lazy from pathlib import Path
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
+from librarian.core.agents import Named
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.shell.application import INDEXER_ENV, Librarian
@@ -69,7 +70,7 @@ def claim(
         ),
         intent=Stated(text=""),
     )
-    return found.claim(AgentName(agent), terms=terms)
+    return found.claim(Named(name=AgentName(agent)), terms=terms)
 
 
 def dependents(

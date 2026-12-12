@@ -4,6 +4,7 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.agents import Named, Session, SessionId, Subagent
 from librarian.core.claims import ClaimResult, Edit, Reading, Terms
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
@@ -33,6 +34,7 @@ from tests.fakes import (
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, TESTS, FakeCode, repo_path, symbol, symbols
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
 lazy from librarian.core.symbols import SymbolId
 
@@ -119,11 +121,15 @@ def _billing_contents() -> IndexContents:
 
 
 def _librarian(
-    worktree: FakeWorktree, index: FakeIndex | None = None, indexers: str = ""
+    worktree: FakeWorktree,
+    index: FakeIndex | None = None,
+    indexers: str = "",
+    holds: FakeHolds | None = None,
 ) -> Librarian:
     return Librarian(
         checkout=worktree,
-        holds=FakeHolds(),
+        holds=holds if holds is not None else FakeHolds(),
+        callers=FakeHolds(),
         graph=FakeGraph(),
         notes=FakeNotes(),
         index=index
@@ -139,9 +145,17 @@ def _billing() -> tuple[FakeWorktree, Librarian]:
     return worktree, _librarian(worktree)
 
 
+def _identity(agent: Identity | str) -> Identity:
+    match agent:
+        case str():
+            return Named(name=AgentName(agent))
+        case _:
+            return agent
+
+
 def _claim(
     found: Librarian,
-    agent: str,
+    agent: Identity | str,
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
@@ -162,12 +176,12 @@ def _claim(
         ),
         intent=Stated(text=""),
     )
-    return found.claim(AgentName(agent), terms=terms)
+    return found.claim(_identity(agent), terms=terms)
 
 
 def _read(
     found: Librarian,
-    agent: str,
+    agent: Identity | str,
     *symbol_ids: SymbolId,
     aspect: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
@@ -177,19 +191,19 @@ def _read(
 def _edit(
     worktree: FakeWorktree,
     found: Librarian,
-    agent: str,
+    agent: Identity | str,
     path: str,
     change: tuple[bytes, bytes],
 ) -> Decision:
     old, new = change
     worktree.write(path, old)
-    target = ROOT / path
+    target = worktree.root / path
     decision = found.check_write(
         WriteRequest(
             tool=WRITE,
             target=target,
-            cwd=str(ROOT),
-            agent=AgentName(agent),
+            cwd=str(worktree.root),
+            agent=_identity(agent),
             tool_input=ToolInput(file_path=str(target), content=new.decode()),
         )
     )
@@ -226,7 +240,7 @@ def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
     worktree, found = _billing()
     assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok
     _staged(worktree, BODY_EDIT)
-    assert found.gate(AGENT_A, notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=False).allowed
     assert len(found.held(AGENT_A)) == 1
 
 
@@ -259,7 +273,7 @@ def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     worktree, found = _billing()
     assert _read(found, "b", MODULE, aspect=Aspect.BODY).ok
     _staged(worktree, BODY_EDIT)
-    assert found.gate(AGENT_A, notify=True).allowed
+    assert found.gate(Named(name=AGENT_A), notify=True).allowed
     (notice,) = found.notices(AGENT_B)
     assert notice.message.startswith(
         f"a changed the body of {TOTAL}. Your hold "
@@ -300,7 +314,7 @@ def test_gate_checks_staged_changes() -> None:
     worktree, found = _billing()
     _staged(worktree, SIG_EDIT)
     assert _read(found, "reader", TOTAL).ok
-    decision = found.gate(AGENT_A, notify=True)
+    decision = found.gate(Named(name=AGENT_A), notify=True)
     assert not decision.allowed
     assert "you change its signature, which reader reads" in decision.message
 
@@ -308,7 +322,7 @@ def test_gate_checks_staged_changes() -> None:
 def test_gate_claims_for_the_agent() -> None:
     worktree, found = _billing()
     _staged(worktree, BODY_EDIT)
-    assert found.gate(AGENT_B, notify=True).allowed
+    assert found.gate(Named(name=AGENT_B), notify=True).allowed
     assert [
         (held.agent, [edit.aspect for edit in held.terms.edits])
         for held in found.who_owns(TOTAL)
@@ -320,7 +334,7 @@ def test_gate_admits_a_commit_over_the_hold_cap() -> None:
     functions = (f"def f{n}():\n    return {n}\n\n" for n in range(210))
     worktree.write("many.py", "".join(functions).encode())
     worktree.stage()
-    assert found.gate(AGENT_A, notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=False).allowed
 
 
 def test_renew_leaves_the_write_hooks_holds_to_expire() -> None:
@@ -334,7 +348,7 @@ def test_gate_without_notify_posts_nothing() -> None:
     worktree, found = _billing()
     assert _read(found, "b", MODULE).ok
     _staged(worktree, SIG_EDIT)
-    assert found.gate(AGENT_A, notify=False).allowed
+    assert found.gate(Named(name=AGENT_A), notify=False).allowed
     assert not found.notices(AGENT_B)
 
 
@@ -641,3 +655,48 @@ def test_a_duplicate_package_name_still_grants_claims_and_says_so() -> None:
         "package @fixture/core is declared by packages/copy/package.json,"
         " packages/core/package.json; holds see no package edges"
     )
+
+
+SESSION_S: Final = SessionId("s")
+LANE_X: Final = Subagent(session=SESSION_S, agent="x")
+LANE_Y: Final = Subagent(session=SESSION_S, agent="y")
+
+
+def _lane(root: Path, *, holds: FakeHolds) -> tuple[FakeWorktree, Librarian]:
+    worktree = FakeWorktree(root, FILES)
+    return worktree, _librarian(worktree, holds=holds)
+
+
+def test_two_subagents_of_one_session_conflict_across_worktrees() -> None:
+    holds = FakeHolds()
+    first, x = _lane(ROOT, holds=holds)
+    second, y = _lane(Path("/lane"), holds=holds)
+    assert _edit(first, x, LANE_X, P, (SRC, BODY_EDIT)).allowed
+    decision = _edit(second, y, LANE_Y, P, (SRC, BODY_EDIT))
+    assert not decision.allowed
+    assert "s/x writes its body" in decision.message
+
+
+def test_a_subagents_claim_is_its_own_and_its_edits_pass() -> None:
+    worktree, found = _billing()
+    assert _claim(found, LANE_X, Aspect.BODY, TOTAL).ok
+    assert [(held.agent, held.holder) for held in found.who_owns(TOTAL)] == [
+        ("s/x", LANE_X)
+    ]
+    assert _edit(worktree, found, LANE_X, P, (SRC, BODY_EDIT)).allowed
+    assert not _edit(worktree, found, LANE_Y, P, (SRC, BODY_EDIT)).allowed
+
+
+def test_a_sessions_commit_is_blocked_only_by_holds_outside_its_worktree() -> (
+    None
+):
+    holds = FakeHolds()
+    first, x = _lane(ROOT, holds=holds)
+    _, y = _lane(Path("/lane"), holds=holds)
+    assert _read(x, LANE_X, TOTAL).ok
+    assert _read(y, LANE_Y, TOTAL).ok
+    _staged(first, SIG_EDIT)
+    decision = x.gate(Session(id=SESSION_S), notify=True)
+    assert not decision.allowed
+    assert "which s/y reads" in decision.message
+    assert "s/x" not in decision.message

@@ -7,25 +7,36 @@ lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
 
-from librarian.core.claims import AGENT_ENV, agent_name
+from librarian.core.agents import AGENT_ENV
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
+    Caller,
     Payload,
     Unnamed,
     WriteRequest,
     exit_code,
+    hook_request,
     report,
-    write_request,
 )
 from librarian.shell.application import Librarian
+lazy from librarian.core.agents import Identity, ToolUseId
 lazy from librarian.core.check import Decision
 
 PAYLOAD: Final = TypeAdapter(Payload)
 
 
+class Callers(Protocol):
+    def record_caller(
+        self, tool_use: ToolUseId, *, agent: Identity
+    ) -> None: ...
+
+
 class Application(Protocol):
     def check_write(self, request: WriteRequest) -> Decision | None: ...
+
+    @property
+    def callers(self) -> Callers: ...
 
 
 class Opener(Protocol):
@@ -66,6 +77,15 @@ def _judge(
             return exit_code(decision)
 
 
+def _record(
+    caller: Caller, *, env: Mapping[str, str], open_application: Opener
+) -> int:
+    librarian = open_application(Path(caller.cwd), environment=env)
+    if librarian is not None:
+        librarian.callers.record_caller(caller.tool_use, agent=caller.agent)
+    return ALLOWED
+
+
 def run(
     *,
     stdin: IO[str] = sys.stdin,
@@ -74,16 +94,16 @@ def run(
     cwd: Callable[[], Path] = Path.cwd,
     open_application: Opener = Librarian.at,
 ) -> int:
-    match write_request(
-        _decode(stdin.read()),
-        agent=agent_name(None, environment=env.get(AGENT_ENV)),
-        cwd=str(cwd()),
+    match hook_request(
+        _decode(stdin.read()), named=env.get(AGENT_ENV), cwd=str(cwd())
     ):
         case None:
             return ALLOWED
         case Unnamed() as unnamed:
             _ = stderr.write(f"{unnamed}\n")
             return BLOCKED
+        case Caller() as caller:
+            return _record(caller, env=env, open_application=open_application)
         case request:
             return _judge(
                 request,

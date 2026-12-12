@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
+from librarian.core.agents import Named, Session, Subagent, name_of
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -47,6 +48,7 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import RepoPath, classify, parse_path
+lazy from librarian.core.agents import Committer, Identity, SessionId
 lazy from librarian.core.holds import (
     Claim,
     Commit,
@@ -64,7 +66,6 @@ lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import InvalidSymbolId, Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, InvalidPath
 
-AGENT_ENV: Final = "LIBRARIAN_AGENT"
 DEFAULT_TTL: Final = 15 * 60
 DEFAULT_MAX_PER_AGENT: Final = 200
 
@@ -108,12 +109,64 @@ class Terms:
 @record
 class Held:
     id: HoldId
-    agent: AgentName
+    holder: Identity
     terms: Terms
     fingerprint: Key
     base: Commit | None
     worktree: WorktreeRoot
     expires_at: float
+
+    @property
+    def agent(self) -> AgentName:
+        return name_of(self.holder)
+
+
+@final
+@record
+class ByName:
+    agent: AgentName
+
+
+@final
+@record
+class InSession:
+    session: SessionId
+    worktree: WorktreeRoot
+
+
+type Owner = ByName | InSession
+
+
+def owner_of(committer: Committer, *, worktree: WorktreeRoot) -> Owner:
+    match committer:
+        case Named(name=name):
+            return ByName(agent=name)
+        case Session(id=session):
+            return InSession(session=session, worktree=worktree)
+        case _:
+            assert_never(committer)
+
+
+def owns(owner: Owner, *, held: Held) -> bool:
+    match owner:
+        case ByName(agent=agent):
+            return held.agent == agent
+        case InSession(session=session, worktree=worktree):
+            return held.worktree == worktree and _in(
+                session, holder=held.holder
+            )
+        case _:
+            assert_never(owner)
+
+
+def _in(session: SessionId, *, holder: Identity) -> bool:
+    match holder:
+        case Session(id=found) | Subagent(session=found):
+            return found == session
+        case Named():
+            return False
+        case _:
+            assert_never(holder)
 
 
 @final
@@ -164,13 +217,6 @@ class ClaimResult:
     @property
     def ok(self) -> bool:
         return not self.conflicts and self.error is None
-
-
-def agent_name(
-    explicit: str | None, *, environment: str | None
-) -> AgentName | None:
-    found = explicit or environment
-    return AgentName(found) if found else None
 
 
 def target_subject(target: Target) -> Subject:
@@ -320,12 +366,18 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
 
 
 def plan_commit(
-    agent: AgentName, *, terms: Terms, session: KeySession, live: Sequence[Held]
+    agent: AgentName,
+    *,
+    owner: Owner,
+    terms: Terms,
+    session: KeySession,
+    live: Sequence[Held],
 ) -> ClaimPlan:
     missing = next(filter(None, map(_missing, terms.edits)), None)
     if missing is not None:
         return ClaimPlan(grant=None, conflicts=FrozenList(), error=str(missing))
     tree, graph = session.tree, session.graph
+    own = FrozenOrderedSet(held.id for held in live if owns(owner, held=held))
     holds = FrozenOrderedDict(
         (hold, claim_subjects(hold.claim, tree=tree, graph=graph))
         for hold in (hold_of(held, tree=tree) for held in live)
@@ -333,8 +385,13 @@ def plan_commit(
     mine = FrozenOrderedSet(
         write
         for hold, subjects in holds.items()
-        if hold.claim.holder == Agent(name=agent)
+        if hold.id in own
         for write in subjects.writes
+    )
+    others = FrozenOrderedDict(
+        (hold, subjects)
+        for hold, subjects in holds.items()
+        if hold.id not in own
     )
     asked = replace(
         terms,
@@ -350,7 +407,7 @@ def plan_commit(
     if found := conflicts(
         claim,
         subjects=claim_subjects(claim, tree=tree, graph=graph),
-        holds=holds,
+        holds=others,
     ):
         return ClaimPlan(grant=None, conflicts=found, error=None)
     return ClaimPlan(
@@ -370,7 +427,13 @@ def plan_claim(
     live: Sequence[Held],
     cap: int,
 ) -> ClaimPlan:
-    planned = plan_commit(agent, terms=terms, session=session, live=live)
+    planned = plan_commit(
+        agent,
+        owner=ByName(agent=agent),
+        terms=terms,
+        session=session,
+        live=live,
+    )
     match planned.grant:
         case None:
             return planned

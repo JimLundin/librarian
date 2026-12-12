@@ -5,6 +5,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.agents import Named, Session, SessionId, ToolUseId
 from librarian.core.check import Decision
 from librarian.core.holds import AgentName
 from librarian.core.writes import (
@@ -74,7 +75,7 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                 tool=EDIT,
                 target=PurePath(tmp_path / "billing.py"),
                 cwd=str(tmp_path),
-                agent=AgentName("a"),
+                agent=Named(name=AgentName("a")),
                 tool_input=ToolInput(
                     file_path=str(tmp_path / "billing.py"),
                     old_string=OLD,
@@ -236,3 +237,32 @@ def test_hook_allows_writes_outside_a_checkout(tmp_path: Path) -> None:
         == ALLOWED
     )
     assert not err.getvalue()
+
+
+def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
+    application = FakeApplication()
+    payload = StringIO(
+        dumps(
+            FrozenOrderedDict({
+                "session_id": "s",
+                "cwd": str(tmp_path),
+                "tool_name": "mcp__librarian__claim",
+                "tool_use_id": "toolu_1",
+            }),
+            default=dict,
+        )
+    )
+    assert (
+        hook.run(
+            stdin=payload,
+            stderr=StringIO(),
+            env=FrozenOrderedDict(),
+            cwd=_nowhere,
+            open_application=FakeOpener(application=application),
+        )
+        == ALLOWED
+    )
+    assert application.callers.log.calls == FrozenList((
+        call("record_caller", ToolUseId("toolu_1"), Session(id=SessionId("s"))),
+    ))
+    assert not application.log.calls

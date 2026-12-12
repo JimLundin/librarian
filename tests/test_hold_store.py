@@ -8,6 +8,14 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
+from librarian.core.agents import (
+    Named,
+    Session,
+    SessionId,
+    Subagent,
+    ToolUseId,
+    name_of,
+)
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -36,6 +44,7 @@ from tests.support import (
     repo_path,
     symbol,
 )
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import Held
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import SymbolId
@@ -70,7 +79,7 @@ def store(tmp_path: Path, clock: FakeClock) -> HoldStore:
 
 def _claim(
     store: HoldStore,
-    agent: str,
+    agent: Identity | str,
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
@@ -91,9 +100,10 @@ def _claim(
         ),
         intent=intent,
     )
-    name = AgentName(agent)
+    who = Named(name=AgentName(agent)) if isinstance(agent, str) else agent
+    name = name_of(who)
     return store.claim(
-        name,
+        who,
         plan=lambda live, cap: plan_claim(
             name, terms=terms, session=SESSION, live=live, cap=cap
         ),
@@ -282,3 +292,32 @@ def test_a_hold_on_a_setting_reads_back_as_that_setting(
     assert FrozenList(edit.target for edit in held.terms.edits) == (
         subject_of(ruff),
     )
+
+
+LANE: Final = Subagent(session=SessionId("s"), agent="x")
+TOOL_USE: Final = ToolUseId("toolu_1")
+
+
+def test_a_hold_keeps_its_agents_session(store: HoldStore) -> None:
+    assert _claim(store, LANE, Aspect.BODY, TOTAL).ok
+    (held,) = store.active()
+    assert (held.agent, held.holder) == ("s/x", LANE)
+
+
+@pytest.mark.parametrize(
+    "caller",
+    FrozenList((LANE, Session(id=SessionId("s")), Named(name=AgentName("a")))),
+)
+def test_a_recorded_caller_is_read_once(
+    store: HoldStore, caller: Identity
+) -> None:
+    store.record_caller(TOOL_USE, agent=caller)
+    assert store.caller(TOOL_USE) == caller
+    assert store.caller(TOOL_USE) is None
+
+
+def test_an_unread_caller_goes_stale(
+    store: HoldStore, clock: FakeClock
+) -> None:
+    store.record_caller(TOOL_USE, agent=LANE)
+    assert _later(store, clock, 700).caller(TOOL_USE) is None

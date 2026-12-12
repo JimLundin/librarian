@@ -46,6 +46,7 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
+lazy from librarian.core.agents import Committer, Identity, ToolUseId
 lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -174,6 +175,22 @@ class FakeNotes:
 
 @final
 @record
+class FakeCallers:
+    log: CallLog = field(default_factory=CallLog)
+    known: FrozenOrderedDict[ToolUseId, Identity] = field(
+        default_factory=FrozenOrderedDict["ToolUseId", "Identity"]
+    )
+
+    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
+        self.log.add("record_caller", tool_use, agent)
+
+    def caller(self, tool_use: ToolUseId) -> Identity | None:
+        self.log.add("caller", tool_use)
+        return self.known.get(tool_use)
+
+
+@final
+@record
 class FakeApplication:
     log: CallLog = field(default_factory=CallLog)
     decision: Decision = ALLOWED
@@ -197,6 +214,7 @@ class FakeApplication:
         default_factory=FrozenOrderedDict["RepoPath", "Recording"]
     )
     notes: FakeNotes = field(default_factory=FakeNotes)
+    callers: FakeCallers = field(default_factory=FakeCallers)
 
     def _called(self, method: str, *arguments: object) -> None:
         self.log.add(method, *arguments)
@@ -223,8 +241,8 @@ class FakeApplication:
         self._called("check_write", request)
         return self.checked
 
-    def gate(self, agent: AgentName, *, notify: bool) -> Decision:
-        self._called("gate", agent, notify)
+    def gate(self, committer: Committer, *, notify: bool) -> Decision:
+        self._called("gate", committer, notify)
         return self.decision
 
     def codemap(self, base: str | None) -> CodeMap | NoMergeBase:
@@ -241,7 +259,7 @@ class FakeApplication:
         self._called("resolve", FrozenList(symbols))
         return self.targets
 
-    def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
+    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
         self._called("claim", agent, terms)
         return self.claimed
 
@@ -450,15 +468,18 @@ class FakeWorktree:
 
 @final
 class FakeHolds:
-    __slots__ = ("_holds", "_notices")
+    __slots__ = ("_callers", "_holds", "_notices")
 
     def __init__(self) -> None:
         self._holds: FrozenList[Held] = FrozenList()
         self._notices: FrozenList[Notice] = FrozenList()
+        self._callers: FrozenOrderedDict[ToolUseId, Identity] = (
+            FrozenOrderedDict()
+        )
 
     def claim(
         self,
-        agent: AgentName,
+        agent: Identity,
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
@@ -475,7 +496,7 @@ class FakeHolds:
             case grant:
                 held = Held(
                     id=HoldId(len(self._holds) + 1),
-                    agent=agent,
+                    holder=agent,
                     terms=grant.terms,
                     fingerprint=grant.fingerprint,
                     base=base,
@@ -542,6 +563,18 @@ class FakeHolds:
         )
         self._notices = FrozenList(
             notice for notice in self._notices if notice.agent != agent
+        )
+        return found
+
+    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
+        self._callers = FrozenOrderedDict({**self._callers, tool_use: agent})
+
+    def caller(self, tool_use: ToolUseId) -> Identity | None:
+        found = self._callers.get(tool_use)
+        self._callers = FrozenOrderedDict(
+            (key, value)
+            for key, value in self._callers.items()
+            if key != tool_use
         )
         return found
 

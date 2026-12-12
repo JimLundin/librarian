@@ -2,6 +2,7 @@ from typing import Final
 
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.agents import Named
 from librarian.core.claims import (
     ClaimResult,
     Edit,
@@ -107,7 +108,7 @@ def test_a_hold_view_names_every_field() -> None:
 
 HELD: Final = Held(
     id=HoldId(7),
-    agent=AgentName("ann"),
+    holder=Named(name=AgentName("ann")),
     terms=Terms(
         edits=FrozenList((
             Edit(target=FUNCTION, aspect=Aspect.BODY),

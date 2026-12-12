@@ -5,9 +5,9 @@ from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
-from librarian.core.claims import Terms, claim_of, hold_of, part_of
+from librarian.core.claims import Terms, claim_of, hold_of, owns, part_of
 from librarian.core.holds import Auto, drifted, fingerprint, touched, written
-lazy from librarian.core.claims import Edit, Held
+lazy from librarian.core.claims import Edit, Held, Owner
 lazy from librarian.core.holds import (
     AgentName,
     Commit,
@@ -89,6 +89,14 @@ class AgentAt:
     worktree: WorktreeRoot
 
 
+@final
+@record
+class Author:
+    agent: AgentName
+    owner: Owner
+    worktree: WorktreeRoot
+
+
 def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
     return (
         held.agent == holder.agent
@@ -112,7 +120,7 @@ def _touched_by(
 def by_others(
     live: Sequence[Held],
     *,
-    author: AgentAt,
+    author: Author,
     edits: Sequence[Edit],
     session: KeySession,
     base: Commit | None,
@@ -128,7 +136,7 @@ def by_others(
         messages=FrozenList(
             _message(committed(author.agent, touched=found), held=held)
             for held in live
-            if held.agent != author.agent
+            if not owns(author.owner, held=held)
             and (found := _touched_by(held, writes=writes, session=session))
         ),
         rebased=FrozenList(

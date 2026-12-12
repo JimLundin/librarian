@@ -4,6 +4,7 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.affects import RecordedTest, granted_writes, hold_tests
+from librarian.core.agents import Named
 from librarian.core.claims import Edit, Held, Terms
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
@@ -124,7 +125,7 @@ def test_a_body_hold_writes_its_symbol() -> None:
     )
     held = Held(
         id=HoldId(1),
-        agent=AgentName("a"),
+        holder=Named(name=AgentName("a")),
         terms=terms,
         fingerprint=Key("key"),
         base=None,

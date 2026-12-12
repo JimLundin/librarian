@@ -5,6 +5,7 @@ from typing import Final
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.agents import Named
 from librarian.core.claims import Edit, Module, Reading, Terms, UnknownSymbol
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
@@ -39,6 +40,7 @@ REPORT: Final = symbol("caller.py::report")
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
 A: Final = AgentName("a")
 B: Final = AgentName("b")
+NAMED_A: Final = Named(name=A)
 DESCRIPTIONS: Final = FrozenOrderedDict({
     "claim": CLAIM,
     "renew": RENEW,
@@ -58,7 +60,7 @@ NO_TERMS: Final = Terms(
 
 
 def test_server_names_itself_and_describes_every_tool() -> None:
-    server = build_server(FakeApplication(), agent="a")
+    server = build_server(FakeApplication(), fallback=NAMED_A)
     listed = run(server.list_tools())
     assert server.name == "librarian"
     assert (
@@ -70,7 +72,7 @@ def test_server_names_itself_and_describes_every_tool() -> None:
 def test_tools_without_an_agent_refuse() -> None:
     application = FakeApplication()
     with pytest.raises(MissingAgentError, match=NO_AGENT):
-        _ = Tools(librarian=application, agent=None).renew()
+        _ = Tools(librarian=application, fallback=None).renew()
     assert not application.log.calls
 
 
@@ -79,7 +81,7 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
     application = FakeApplication(
         targets=FrozenOrderedDict({TOTAL: billing, REPORT: caller})
     )
-    view = Tools(librarian=application, agent="a").claim(
+    view = Tools(librarian=application, fallback=NAMED_A).claim(
         FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),)),
         reads=FrozenList((
             AspectItem(symbol=str(REPORT), aspect=Aspect.SIGNATURE),
@@ -91,7 +93,7 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
         call("resolve", FrozenList((TOTAL, REPORT))),
         call(
             "claim",
-            A,
+            NAMED_A,
             Terms(
                 edits=FrozenList((Edit(target=billing, aspect=Aspect.BODY),)),
                 reads=FrozenList((
@@ -105,7 +107,7 @@ def test_a_claim_resolves_its_writes_and_reads_then_claims() -> None:
 
 def test_an_unresolved_claim_is_refused_without_claiming() -> None:
     application = FakeApplication(targets=UnknownSymbol(symbol=TOTAL))
-    view = Tools(librarian=application, agent="a").claim(
+    view = Tools(librarian=application, fallback=NAMED_A).claim(
         reads=FrozenList((AspectItem(symbol=str(TOTAL), aspect=Aspect.BODY),))
     )
     assert view.get("error") == str(UnknownSymbol(symbol=TOTAL))
@@ -114,7 +116,7 @@ def test_an_unresolved_claim_is_refused_without_claiming() -> None:
 
 def test_explicit_agent_overrides_the_default() -> None:
     application = FakeApplication(count=1)
-    tools = Tools(librarian=application, agent="a")
+    tools = Tools(librarian=application, fallback=NAMED_A)
     assert tools.claim(intent="fsum", agent="b").get("ok")
     assert tools.renew(agent="b") == FrozenOrderedDict({"renewed": 1})
     assert tools.release([str(TOTAL)], agent="b") == FrozenOrderedDict({
@@ -128,13 +130,13 @@ def test_explicit_agent_overrides_the_default() -> None:
         call("held", B),
         call("held", A),
     ))
-    assert call("claim", B, NO_TERMS) in application.log.calls
+    assert call("claim", Named(name=B), NO_TERMS) in application.log.calls
 
 
 def test_who_owns_asks_for_the_symbol() -> None:
     application = FakeApplication()
     assert (
-        Tools(librarian=application, agent="a").who_owns(str(TOTAL))
+        Tools(librarian=application, fallback=NAMED_A).who_owns(str(TOTAL))
         == FrozenList()
     )
     assert application.log.calls == FrozenList((
@@ -146,7 +148,9 @@ def test_who_owns_asks_for_the_symbol() -> None:
 def test_who_owns_takes_a_file_path() -> None:
     application = FakeApplication()
     assert (
-        Tools(librarian=application, agent="a").who_owns("/repo/billing.py")
+        Tools(librarian=application, fallback=NAMED_A).who_owns(
+            "/repo/billing.py"
+        )
         == FrozenList()
     )
     assert application.log.calls == FrozenList((
@@ -157,7 +161,9 @@ def test_who_owns_takes_a_file_path() -> None:
 
 def test_who_owns_refuses_a_bad_argument_with_the_expected_form() -> None:
     application = FakeApplication()
-    found = Tools(librarian=application, agent="a").who_owns("billing.py::a..b")
+    found = Tools(librarian=application, fallback=NAMED_A).who_owns(
+        "billing.py::a..b"
+    )
     assert found == FrozenOrderedDict({
         "error": f"'billing.py::a..b' is not a symbol id (name); {OWNED_FORM}"
     })
@@ -169,7 +175,7 @@ def test_notices_are_read_for_the_named_agent() -> None:
         Notice(id=1, hold=HoldId(2), agent=B, message="HEAD moved to abc."),
     ))
     application = FakeApplication(posted=posted)
-    assert Tools(librarian=application, agent="a").notices(
+    assert Tools(librarian=application, fallback=NAMED_A).notices(
         agent="b"
     ) == FrozenList(("HEAD moved to abc.",))
     assert application.log.calls == FrozenList((call("notices", B),))
@@ -178,7 +184,9 @@ def test_notices_are_read_for_the_named_agent() -> None:
 def test_symbols_are_listed_for_the_relative_path() -> None:
     application = FakeApplication()
     assert (
-        Tools(librarian=application, agent="a").symbols("/repo/billing.py")
+        Tools(librarian=application, fallback=NAMED_A).symbols(
+            "/repo/billing.py"
+        )
         == FrozenList()
     )
     assert application.log.calls == FrozenList((
@@ -189,7 +197,7 @@ def test_symbols_are_listed_for_the_relative_path() -> None:
 
 def test_edge_kinds_pass_to_the_graph() -> None:
     application = FakeApplication()
-    tools = Tools(librarian=application, agent="a")
+    tools = Tools(librarian=application, fallback=NAMED_A)
     _ = tools.dependencies(str(REPORT), kinds=FrozenList((EdgeKind.CALL,)))
     _ = tools.dependents(str(TOTAL))
     assert application.log.calls == FrozenList((
@@ -203,7 +211,7 @@ def test_impact_honours_depth_and_lists_the_affected() -> None:
         reach=FrozenOrderedDict(((AMOUNT, 1), (REPORT, 1))), tests=FrozenList()
     )
     application = FakeApplication(reached=reached)
-    impact = Tools(librarian=application, agent="a").impact(
+    impact = Tools(librarian=application, fallback=NAMED_A).impact(
         FrozenList((str(TOTAL),)), depth=1
     )
     assert impact == impact_view(reached, tests_only=False)
@@ -219,7 +227,7 @@ def test_impact_honours_depth_and_lists_the_affected() -> None:
 def test_preview_lists_the_changed_symbols() -> None:
     changes = FrozenList((BodyChanged(symbol_id=TOTAL, parent=TOTAL),))
     application = FakeApplication(changes=changes)
-    assert Tools(librarian=application, agent="a").preview(
+    assert Tools(librarian=application, fallback=NAMED_A).preview(
         "/repo/billing.py"
     ) == FrozenList((f"body      {TOTAL}",))
     *_, last = application.log.calls

@@ -6,10 +6,11 @@ lazy from collections.abc import Sequence
 from std.collections import FrozenOrderedSet
 from std.record import record
 
-from librarian.core.holds import AgentName
+from librarian.core.agents import ToolUseId, identity
+lazy from librarian.core.agents import Identity
 lazy from librarian.core.check import Decision
 
-UNNAMED: Final = "Librarian blocked this edit: it has no agent to hold it. Set LIBRARIAN_AGENT to the name your MCP server uses."
+UNNAMED: Final = "Librarian blocked this edit: it has no agent to hold it. Run it as a Claude Code hook, which names the session, or set LIBRARIAN_AGENT."
 ALLOWED: Final = 0
 BLOCKED: Final = 2
 
@@ -34,12 +35,15 @@ class Payload(TypedDict, extra_items=object):
     tool_input: NotRequired[ToolInput]
     cwd: NotRequired[str]
     session_id: NotRequired[str]
+    agent_id: NotRequired[str]
+    tool_use_id: NotRequired[str]
 
 
 WRITE: Final = "Write"
 EDIT: Final = "Edit"
 MULTI_EDIT: Final = "MultiEdit"
 WRITE_TOOLS: Final = FrozenOrderedSet((WRITE, EDIT, MULTI_EDIT))
+LIBRARIAN_TOOLS: Final = "mcp__librarian__"
 
 
 @final
@@ -48,8 +52,16 @@ class WriteRequest:
     tool: str
     target: PurePath
     cwd: str
-    agent: AgentName
+    agent: Identity
     tool_input: ToolInput
+
+
+@final
+@record
+class Caller:
+    tool_use: ToolUseId
+    cwd: str
+    agent: Identity
 
 
 @final
@@ -60,26 +72,33 @@ class Unnamed:
         return UNNAMED
 
 
-def write_request(
-    payload: Payload, *, agent: AgentName | None, cwd: str
-) -> WriteRequest | Unnamed | None:
-    match payload:
+def hook_request(
+    payload: Payload, *, named: str | None, cwd: str
+) -> WriteRequest | Caller | Unnamed | None:
+    where = payload.get("cwd") or cwd
+    agent = identity(
+        named=named,
+        session=payload.get("session_id"),
+        agent=payload.get("agent_id"),
+    )
+    match payload, agent:
         case {
             "tool_name": tool,
             "tool_input": {"file_path": file_path} as tool_input,
-        } if tool in WRITE_TOOLS and file_path:
-            where = payload.get("cwd") or cwd
-            match agent or payload.get("session_id"):
-                case None | "":
-                    return Unnamed()
-                case name:
-                    return WriteRequest(
-                        tool=tool,
-                        target=PurePath(where) / file_path,
-                        cwd=where,
-                        agent=AgentName(name),
-                        tool_input=tool_input,
-                    )
+        }, _ if tool in WRITE_TOOLS and file_path:
+            if agent is None:
+                return Unnamed()
+            return WriteRequest(
+                tool=tool,
+                target=PurePath(where) / file_path,
+                cwd=where,
+                agent=agent,
+                tool_input=tool_input,
+            )
+        case {"tool_name": tool, "tool_use_id": tool_use}, found if (
+            tool.startswith(LIBRARIAN_TOOLS) and found is not None
+        ):
+            return Caller(tool_use=ToolUseId(tool_use), cwd=where, agent=found)
         case _:
             return None
 

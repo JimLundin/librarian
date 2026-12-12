@@ -3,14 +3,14 @@ from typing import Final
 
 from std.collections import FrozenList
 
-from librarian.core.holds import AgentName
+from librarian.core.agents import Session, SessionId
 from librarian.core.writes import (
     EditInput,
     Payload,
     ToolInput,
     WriteRequest,
+    hook_request,
     new_content,
-    write_request,
 )
 
 TEXT: Final = b"x x x\n"
@@ -19,7 +19,7 @@ TEXT: Final = b"x x x\n"
 def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
     tool_input = ToolInput(file_path="a.py", content="x")
     payload = Payload(tool_name="Write", tool_input=tool_input, cwd="/repo")
-    request = write_request(payload, agent=AgentName("agent"), cwd="/hook")
+    request = hook_request(payload, named="agent", cwd="/hook")
     assert isinstance(request, WriteRequest)
     assert request.target == PurePath("/repo/a.py")
     assert request.cwd == "/repo"
@@ -33,10 +33,10 @@ def test_an_empty_payload_cwd_falls_back_to_the_hook_cwd() -> None:
         cwd="",
         session_id="s",
     )
-    request = write_request(payload, agent=None, cwd="/hook")
+    request = hook_request(payload, named=None, cwd="/hook")
     assert isinstance(request, WriteRequest)
     assert request.target == PurePath("/hook/a.py")
-    assert request.agent == "s"
+    assert request.agent == Session(id=SessionId("s"))
 
 
 def test_a_single_edit_replaces_one_match_or_every_match() -> None:

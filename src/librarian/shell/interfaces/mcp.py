@@ -4,15 +4,15 @@ lazy from collections.abc import Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
-lazy from mcp.server.mcpserver import MCPServer
+lazy from mcp.server.mcpserver import Context, MCPServer
 
+from librarian.core.agents import Named, ToolUseId, name_of
 from librarian.core.claims import (
     ClaimResult,
     Edit,
     Reading,
     Terms,
     UnknownSymbol,
-    agent_name,
     describe,
     parse_owned,
     target_subject,
@@ -29,6 +29,7 @@ from librarian.core.symbols import (
 from librarian.core.tree import InvalidPath
 from librarian.core.views import EdgeView, Hop, edge_views
 from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
+lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Owned, Target
 lazy from librarian.core.codemap import CodeMap, NoMergeBase
@@ -39,7 +40,8 @@ lazy from librarian.core.holds import AgentName
 lazy from librarian.core.notices import Notice
 lazy from librarian.core.symbols import Symbol, SymbolId
 
-NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
+TOOL_USE: Final = "claudecode/toolUseId"
+NO_AGENT: Final = "pass agent, set LIBRARIAN_AGENT or run under Claude Code"
 
 CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads the signatures of what your writes use. List in reads any other symbol you rely on, with the aspect you rely on: [{"symbol": "path/to/file.py::price", "aspect": "signature|body"}]. Read a function you call as "signature": a change to its internals then does not notify you. Read "body" only when you rely on how it works, and "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
 RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
@@ -170,6 +172,10 @@ def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
     )
 
 
+class Callers(Protocol):
+    def caller(self, tool_use: ToolUseId) -> Identity | None: ...
+
+
 class Application(Protocol):
     def relative(self, path: PurePath) -> str: ...
 
@@ -177,7 +183,10 @@ class Application(Protocol):
         self, symbols: Sequence[SymbolId]
     ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath: ...
 
-    def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult: ...
+    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult: ...
+
+    @property
+    def callers(self) -> Callers: ...
 
     def renew(self, agent: AgentName) -> int: ...
 
@@ -207,7 +216,7 @@ class Application(Protocol):
 
     def diff(self, path: str) -> FrozenList[Change]: ...
 
-    def gate(self, agent: AgentName, *, notify: bool) -> Decision: ...
+    def gate(self, committer: Committer, *, notify: bool) -> Decision: ...
 
     def codemap(self, base: str | None) -> CodeMap | NoMergeBase: ...
 
@@ -225,17 +234,43 @@ class MissingAgentError(ValueError):
         super().__init__(NO_AGENT)
 
 
+def _tool_use(context: Context | None) -> ToolUseId | None:
+    if context is None:
+        return None
+    try:
+        meta = context.request_context.meta
+    except ValueError:
+        return None
+    match meta and meta.get(TOOL_USE):
+        case str() as found:
+            return ToolUseId(found)
+        case _:
+            return None
+
+
 @final
 @record
 class Tools:
     librarian: Application
-    agent: str | None
+    fallback: Committer | None
 
-    def _who(self, agent: str | None) -> AgentName:
-        name = agent_name(agent, environment=self.agent)
-        if name is None:
+    def _caller(self, context: Context | None) -> Identity | None:
+        match _tool_use(context):
+            case None:
+                return None
+            case tool_use:
+                return self.librarian.callers.caller(tool_use)
+
+    def _who(self, agent: str | None, *, context: Context | None) -> Identity:
+        if agent:
+            return Named(name=AgentName(agent))
+        found = self._caller(context) or self.fallback
+        if found is None:
             raise MissingAgentError
-        return name
+        return found
+
+    def _name(self, agent: str | None, *, context: Context | None) -> AgentName:
+        return name_of(self._who(agent, context=context))
 
     def _path(self, path: str) -> str:
         return self.librarian.relative(PurePath(path))
@@ -252,8 +287,9 @@ class Tools:
         reads: Sequence[AspectItem] = (),
         intent: str = "",
         agent: str | None = None,
+        context: Context | None = None,
     ) -> ClaimView:
-        who = self._who(agent)
+        who = self._who(agent, context=context)
         match self._resolve(
             FrozenList(item.symbol for item in (*writes, *reads))
         ):
@@ -283,15 +319,23 @@ class Tools:
                 )
                 return claim_view(self.librarian.claim(who, terms=terms))
 
-    def renew(self, agent: str | None = None) -> Renewed:
-        return Renewed(renewed=self.librarian.renew(self._who(agent)))
+    def renew(
+        self, agent: str | None = None, *, context: Context | None = None
+    ) -> Renewed:
+        return Renewed(
+            renewed=self.librarian.renew(self._name(agent, context=context))
+        )
 
     def release(
-        self, symbols: Sequence[str] = (), *, agent: str | None = None
+        self,
+        symbols: Sequence[str] = (),
+        *,
+        agent: str | None = None,
+        context: Context | None = None,
     ) -> Released:
         return Released(
             released=self.librarian.release(
-                self._who(agent),
+                self._name(agent, context=context),
                 symbols=FrozenList(map(read_symbol_id, symbols)),
             )
         )
@@ -304,13 +348,21 @@ class Tools:
             case owned:
                 return hold_views(self.librarian.who_owns(owned))
 
-    def my_holds(self, agent: str | None = None) -> Listed[HoldView]:
-        return hold_views(self.librarian.held(self._who(agent)))
+    def my_holds(
+        self, agent: str | None = None, *, context: Context | None = None
+    ) -> Listed[HoldView]:
+        return hold_views(
+            self.librarian.held(self._name(agent, context=context))
+        )
 
-    def notices(self, agent: str | None = None) -> Listed[str]:
+    def notices(
+        self, agent: str | None = None, *, context: Context | None = None
+    ) -> Listed[str]:
         return FrozenList(
             notice.message
-            for notice in self.librarian.notices(self._who(agent))
+            for notice in self.librarian.notices(
+                self._name(agent, context=context)
+            )
         )
 
     def symbols(self, path: str) -> Listed[SymbolView]:
@@ -351,9 +403,11 @@ class Tools:
         )
 
 
-def build_server(librarian: Application, *, agent: str | None) -> MCPServer:
+def build_server(
+    librarian: Application, *, fallback: Committer | None
+) -> MCPServer:
     server = MCPServer("librarian")
-    tools = Tools(librarian=librarian, agent=agent)
+    tools = Tools(librarian=librarian, fallback=fallback)
     server.add_tool(tools.claim, description=CLAIM)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)

@@ -17,6 +17,7 @@ from std.record import record
 lazy from std.collections import OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
+from librarian.core.agents import name_of
 from librarian.core.check import (
     Decision,
     Proposed,
@@ -30,6 +31,7 @@ from librarian.core.claims import (
     ClaimResult,
     Terms,
     dropped,
+    owner_of,
     plan_claim,
     plan_commit,
     released,
@@ -59,7 +61,7 @@ from librarian.core.keys import (
     Provenance,
 )
 from librarian.core.lockfiles import Configs, third_party_paths
-from librarian.core.notices import AgentAt, by_others, since_base
+from librarian.core.notices import AgentAt, Author, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
 from librarian.core.resync import Since, carried, resynced, stale_configs
@@ -95,11 +97,13 @@ from librarian.shell.infrastructure.notes import RecordingNotes
 from librarian.shell.manifests import read_config, read_manifest
 from librarian.shell.version import VERSION
 lazy from librarian.core.affects import RecordedTest
+lazy from librarian.core.agents import Committer, Identity, ToolUseId
 lazy from librarian.core.claims import (
     ClaimPlan,
     Edit,
     Held,
     Owned,
+    Owner,
     Target,
     UnknownSymbol,
 )
@@ -234,15 +238,13 @@ class Notes(Protocol):
     def shared(self, content: Digest) -> Recording | None: ...
 
 
-type Planner = Callable[
-    [AgentName, KeySession, FrozenList[Held], int], ClaimPlan
-]
+type Planner = Callable[[KeySession, FrozenList[Held], int], ClaimPlan]
 
 
 class Holds(Protocol):
     def claim(
         self,
-        agent: AgentName,
+        agent: Identity,
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
@@ -264,6 +266,14 @@ class Holds(Protocol):
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int: ...
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
+
+
+class Callers(Protocol):
+    def record_caller(
+        self, tool_use: ToolUseId, *, agent: Identity
+    ) -> None: ...
+
+    def caller(self, tool_use: ToolUseId) -> Identity | None: ...
 
 
 class SymbolGraph(Protocol):
@@ -384,6 +394,7 @@ def _starts(
 class Librarian:
     checkout: Worktree
     holds: Holds
+    callers: Callers
     graph: SymbolGraph
     notes: Notes
     index: Index
@@ -400,9 +411,11 @@ class Librarian:
             case checkout:
                 override = environment.get(DB_ENV)
                 path = checkout.graph_database(override)
+                holds = HoldStore(path=checkout.holds_database(override))
                 return cls(
                     checkout=checkout,
-                    holds=HoldStore(path=checkout.holds_database(override)),
+                    holds=holds,
+                    callers=holds,
                     graph=GraphStore.open(path),
                     notes=RecordingNotes(repository=checkout.repository),
                     index=IndexFiles.beside(
@@ -494,11 +507,11 @@ class Librarian:
                 return resolve(symbols, graph=session.graph)
 
     def _held(
-        self, agent: AgentName, *, plan: Planner, opened: Opened
+        self, agent: Identity, *, plan: Planner, opened: Opened
     ) -> ClaimResult:
         result = self.holds.claim(
             agent,
-            plan=lambda live, cap: plan(agent, opened.session, live, cap),
+            plan=lambda live, cap: plan(opened.session, live, cap),
             base=self._base(),
             worktree=self._worktree(),
         )
@@ -515,7 +528,7 @@ class Librarian:
             result, tests=hold_tests(writes, recorded=recorded, session=session)
         )
 
-    def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
+    def claim(self, agent: Identity, *, terms: Terms) -> ClaimResult:
         match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
@@ -525,11 +538,15 @@ class Librarian:
                 )
             case opened:
                 return self._tested(
-                    self._held(agent, plan=_capped(terms), opened=opened),
+                    self._held(
+                        agent,
+                        plan=_capped(terms, agent=name_of(agent)),
+                        opened=opened,
+                    ),
                     session=opened.session,
                 )
 
-    def _planned(self, agent: AgentName, *, plan: Planner) -> ClaimResult:
+    def _planned(self, agent: Identity, *, plan: Planner) -> ClaimResult:
         match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
@@ -756,7 +773,7 @@ class Librarian:
 
     def _check(
         self,
-        agent: AgentName,
+        agent: Identity,
         *,
         change: Proposed,
         plan: Callable[[Terms], Planner],
@@ -791,7 +808,7 @@ class Librarian:
                 return self._check(
                     request.agent,
                     change=_proposed(path, old=current, new=content),
-                    plan=_capped,
+                    plan=partial(_capped, agent=name_of(request.agent)),
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -813,16 +830,24 @@ class Librarian:
             )
         )
 
-    def gate(self, agent: AgentName, *, notify: bool) -> Decision:
+    def gate(self, committer: Committer, *, notify: bool) -> Decision:
         paths = self.checkout.staged_paths()
         staged = self._staged(paths)
-        decision = self._check(agent, change=staged, plan=_uncapped)
+        author = name_of(committer)
+        owner = owner_of(committer, worktree=self._worktree())
+        decision = self._check(
+            committer,
+            change=staged,
+            plan=partial(_uncapped, agent=author, owner=owner),
+        )
         if decision.allowed and notify and staged.changes:
-            _ = self._notify(agent, edits=staged.edits)
+            _ = self._notify(author, owner=owner, edits=staged.edits)
         _ = self._reindex(paths)
         return decision
 
-    def _notify(self, author: AgentName, *, edits: Sequence[Edit]) -> int:
+    def _notify(
+        self, author: AgentName, *, owner: Owner, edits: Sequence[Edit]
+    ) -> int:
         match self._session():
             case InvalidPath():
                 return 0
@@ -830,7 +855,9 @@ class Librarian:
                 return self.holds.drift(
                     partial(
                         by_others,
-                        author=AgentAt(agent=author, worktree=self._worktree()),
+                        author=Author(
+                            agent=author, owner=owner, worktree=self._worktree()
+                        ),
                         edits=edits,
                         session=session,
                         base=self._base(),
@@ -916,15 +943,15 @@ class Librarian:
         return chosen
 
 
-def _capped(terms: Terms) -> Planner:
-    return lambda agent, session, live, cap: plan_claim(
+def _capped(terms: Terms, *, agent: AgentName) -> Planner:
+    return lambda session, live, cap: plan_claim(
         agent, terms=terms, session=session, live=live, cap=cap
     )
 
 
-def _uncapped(terms: Terms) -> Planner:
-    return lambda agent, session, live, _: plan_commit(
-        agent, terms=terms, session=session, live=live
+def _uncapped(terms: Terms, *, agent: AgentName, owner: Owner) -> Planner:
+    return lambda session, live, _: plan_commit(
+        agent, owner=owner, terms=terms, session=session, live=live
     )
 
 

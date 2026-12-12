@@ -2,6 +2,7 @@ import sqlite3
 from typing import Final
 lazy from pathlib import Path
 
+from librarian.core.agents import Named
 from librarian.core.holds import AgentName, Aspect
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
@@ -76,7 +77,7 @@ def test_a_signature_change_under_a_dependent_hold_is_refused(
     assert claim(found, "b", Aspect.BODY, AMOUNT).ok
     _ = (repo / "billing.py").write_bytes(SIG_EDIT)
     stage(repo, "billing.py")
-    decision = found.gate(AgentName("a"), notify=True)
+    decision = found.gate(Named(name=AgentName("a")), notify=True)
     assert not decision.allowed
     assert "billing.py::total: you change its signature, which b reads" in (
         decision.message
@@ -112,7 +113,7 @@ def test_worktrees_keep_their_own_graph_and_hear_no_unread_change(
     write_file(other, "b.py", "def unrelated() -> int:\n    return 1\n")
     stage(other)
     for _ in range(2):
-        assert branch.gate(AgentName("b"), notify=True).allowed
+        assert branch.gate(Named(name=AgentName("b")), notify=True).allowed
         assert main.notices(AgentName("a")) == ()
 
 
@@ -142,7 +143,7 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
         PRICING.replace("amount * rate", "round(amount * rate, 2)"),
     )
     stage(wa)
-    assert a.gate(AgentName("a"), notify=True).allowed
+    assert a.gate(Named(name=AgentName("a")), notify=True).allowed
     assert [notice.message for notice in b.notices(AgentName("b"))] == [
         f"a changed the body of {PRICE}. Your hold 2 reads what changed: re-read it before relying on the old contract."
     ]
@@ -158,7 +159,7 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     ).ok
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
     stage(wb)
-    assert b.gate(AgentName("b"), notify=True).allowed
+    assert b.gate(Named(name=AgentName("b")), notify=True).allowed
     commit(wb, "b")
     write_index(wb, billing_index())
     assert b.notices(AgentName("b")) == ()

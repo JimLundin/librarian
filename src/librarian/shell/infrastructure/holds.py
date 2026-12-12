@@ -1,15 +1,16 @@
 from dataclasses import field
 from sqlite3 import OperationalError
 from time import time
-from typing import Final, final
+from typing import Annotated, Final, Literal, assert_never, final
 lazy from collections.abc import Callable
 lazy from pathlib import Path
 lazy from sqlite3 import Connection
 
-from pydantic import Json, TypeAdapter
+from pydantic import Field, Json, TypeAdapter
 from std.collections import FrozenList
 from std.record import record
 
+from librarian.core.agents import Named, Session, Subagent, name_of
 from librarian.core.claims import (
     DEFAULT_MAX_PER_AGENT,
     DEFAULT_TTL,
@@ -40,12 +41,13 @@ from librarian.shell.wire import (
     wire_intent,
     wire_symbol,
 )
+lazy from librarian.core.agents import Identity, SessionId, ToolUseId
 lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "8"
+SCHEMA_VERSION: Final = "9"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -54,6 +56,7 @@ CREATE TABLE IF NOT EXISTS hold_meta (
 CREATE TABLE IF NOT EXISTS holds (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     agent       TEXT NOT NULL,
+    holder      TEXT NOT NULL,
     terms       TEXT NOT NULL,
     fingerprint TEXT NOT NULL,
     base        TEXT,
@@ -69,11 +72,17 @@ CREATE TABLE IF NOT EXISTS notices (
     message    TEXT NOT NULL,
     created_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS callers (
+    tool_use   TEXT PRIMARY KEY,
+    caller     TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
 """
 DROP: Final = """
 DROP TABLE IF EXISTS leases;
 DROP TABLE IF EXISTS holds;
 DROP TABLE IF EXISTS notices;
+DROP TABLE IF EXISTS callers;
 """
 
 
@@ -167,9 +176,62 @@ def _wire_terms(terms: Terms) -> WireTerms:
 
 @final
 @record
+class WireNamed:
+    kind: Literal["named"]
+    name: AgentName
+
+    @property
+    def identity(self) -> Named:
+        return Named(name=self.name)
+
+
+@final
+@record
+class WireSession:
+    kind: Literal["session"]
+    id: SessionId
+
+    @property
+    def identity(self) -> Session:
+        return Session(id=self.id)
+
+
+@final
+@record
+class WireSubagent:
+    kind: Literal["subagent"]
+    session: SessionId
+    agent: str
+
+    @property
+    def identity(self) -> Subagent:
+        return Subagent(session=self.session, agent=self.agent)
+
+
+type WireIdentity = Annotated[
+    WireNamed | WireSession | WireSubagent, Field(discriminator="kind")
+]
+
+
+def wire_identity(agent: Identity) -> WireNamed | WireSession | WireSubagent:
+    match agent:
+        case Named(name=name):
+            return WireNamed(kind="named", name=name)
+        case Session(id=session):
+            return WireSession(kind="session", id=session)
+        case Subagent(session=session, agent=subagent):
+            return WireSubagent(
+                kind="subagent", session=session, agent=subagent
+            )
+        case _:
+            assert_never(agent)
+
+
+@final
+@record
 class HeldRow:
     id: HoldId
-    agent: AgentName
+    holder: Json[WireIdentity]
     terms: Json[WireTerms]
     fingerprint: Key
     base: Commit | None
@@ -180,7 +242,7 @@ class HeldRow:
     def held(self) -> Held:
         return Held(
             id=self.id,
-            agent=self.agent,
+            holder=self.holder.identity,
             terms=self.terms.terms,
             fingerprint=self.fingerprint,
             base=self.base,
@@ -194,6 +256,21 @@ HOLDS: Final = TypeAdapter[HeldRows](HeldRows)
 type NoticeRows = Listed[Notice]
 NOTICES: Final = TypeAdapter[NoticeRows](NoticeRows)
 TERMS: Final = TypeAdapter(WireTerms)
+
+
+@final
+@record
+class CallerRow:
+    caller: Json[WireIdentity]
+
+
+type CallerRows = Listed[CallerRow]
+CALLERS: Final = TypeAdapter[CallerRows](CallerRows)
+IDENTITY: Final = TypeAdapter[WireIdentity](WireIdentity)
+
+
+def _holder(agent: Identity) -> str:
+    return IDENTITY.dump_json(wire_identity(agent)).decode()
 
 
 @final
@@ -227,8 +304,9 @@ def _version(db: Connection) -> str | None:
     return found.value if found is not None else None
 
 
-def _purge(db: Connection, *, now: float) -> None:
+def _purge(db: Connection, *, now: float, ttl: float) -> None:
     _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
+    _ = db.execute("DELETE FROM callers WHERE created_at <= ?", (now - ttl,))
     _ = db.execute(
         "DELETE FROM notices WHERE hold NOT IN (SELECT id FROM holds)"
     )
@@ -272,7 +350,7 @@ class HoldStore:
 
     def claim(
         self,
-        agent: AgentName,
+        agent: Identity,
         *,
         plan: Callable[[FrozenList[Held], int], ClaimPlan],
         base: Commit | None,
@@ -280,10 +358,10 @@ class HoldStore:
     ) -> ClaimResult:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now)
+            _purge(db, now=now, ttl=self.ttl)
             live = _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds",
+                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
             )
             planned = plan(live, self.max_per_agent)
             match planned.grant:
@@ -296,9 +374,10 @@ class HoldStore:
                 case grant:
                     granted = _holds(
                         db,
-                        sql="INSERT INTO holds(agent, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, agent, terms, fingerprint, base, worktree, expires_at",
+                        sql="INSERT INTO holds(agent, holder, terms, fingerprint, base, worktree, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, holder, terms, fingerprint, base, worktree, expires_at",
                         parameters=(
-                            agent,
+                            name_of(agent),
+                            _holder(agent),
                             _terms(grant.terms),
                             grant.fingerprint,
                             base,
@@ -316,10 +395,10 @@ class HoldStore:
     ) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now)
+            _purge(db, now=now, ttl=self.ttl)
             mine = _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
+                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
                 parameters=(agent,),
             )
             extended = FrozenList(held.id for held in mine if renewable(held))
@@ -333,39 +412,39 @@ class HoldStore:
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]
     ) -> int:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock())
+            _purge(db, now=self.clock(), ttl=self.ttl)
             mine = _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
+                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
                 parameters=(agent,),
             )
             return sum(_revise(db, old=held, new=revise(held)) for held in mine)
 
     def holds_for(self, agent: AgentName) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock())
+            _purge(db, now=self.clock(), ttl=self.ttl)
             return _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ? ORDER BY id",
+                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ? ORDER BY id",
                 parameters=(agent,),
             )
 
     def active(self) -> FrozenList[Held]:
         with transaction(self.path) as db:
-            _purge(db, now=self.clock())
+            _purge(db, now=self.clock(), ttl=self.ttl)
             return _holds(
                 db,
-                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds ORDER BY agent, id",
+                sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds ORDER BY agent, id",
             )
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int:
         now = self.clock()
         with transaction(self.path) as db:
-            _purge(db, now=now)
+            _purge(db, now=now, ttl=self.ttl)
             found = plan(
                 _holds(
                     db,
-                    sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds",
+                    sql="SELECT id, holder, terms, fingerprint, base, worktree, expires_at FROM holds",
                 )
             )
             _ = db.executemany(
@@ -394,3 +473,23 @@ class HoldStore:
             )
             _ = db.execute("DELETE FROM notices WHERE agent = ?", (agent,))
             return found
+
+    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
+        now = self.clock()
+        with transaction(self.path) as db:
+            _purge(db, now=now, ttl=self.ttl)
+            _ = db.execute(
+                "INSERT OR REPLACE INTO callers VALUES (?, ?, ?)",
+                (tool_use, _holder(agent), now),
+            )
+
+    def caller(self, tool_use: ToolUseId) -> Identity | None:
+        with transaction(self.path) as db:
+            _purge(db, now=self.clock(), ttl=self.ttl)
+            found = first(
+                db,
+                adapter=CALLERS,
+                sql="DELETE FROM callers WHERE tool_use = ? RETURNING caller",
+                parameters=(tool_use,),
+            )
+            return found.caller.identity if found is not None else None

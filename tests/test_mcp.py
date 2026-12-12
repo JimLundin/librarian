@@ -3,13 +3,18 @@ from collections.abc import Mapping
 from typing import Final
 
 import pytest
+from mcp.client import Client
 from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import RequestParamsMeta
 from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.shell.interfaces.mcp import build_server
-from tests.fakes import FakeApplication
+from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
+from librarian.core.holds import AgentName
+from librarian.shell.interfaces.mcp import TOOL_USE, build_server
+from tests.fakes import FakeApplication, FakeCallers, call
 
 TOTAL: Final = "billing.py::total"
+NAMED_A: Final = Named(name=AgentName("a"))
 CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
     (
         "claim",
@@ -49,7 +54,7 @@ REACHED: Final = FrozenList((
 
 def test_every_tool_reaches_the_application_through_the_server() -> None:
     application = FakeApplication()
-    server = build_server(application, agent="a")
+    server = build_server(application, fallback=NAMED_A)
 
     async def scenario() -> None:
         for name, arguments in CALLS:
@@ -63,7 +68,7 @@ def test_every_tool_reaches_the_application_through_the_server() -> None:
 
 def test_a_read_without_an_aspect_is_refused_before_claiming() -> None:
     application = FakeApplication()
-    server = build_server(application, agent="a")
+    server = build_server(application, fallback=NAMED_A)
     with pytest.raises(ToolError, match="aspect"):
         _ = run(
             server.call_tool(
@@ -71,3 +76,29 @@ def test_a_read_without_an_aspect_is_refused_before_claiming() -> None:
             )
         )
     assert not application.log.calls
+
+
+def _meta(tool_use: str) -> RequestParamsMeta:
+    return RequestParamsMeta(**FrozenOrderedDict({TOOL_USE: tool_use}))
+
+
+def test_a_tool_acts_for_the_caller_its_hook_recorded() -> None:
+    lane = Subagent(session=SessionId("s"), agent="x")
+    callers = FakeCallers(known=FrozenOrderedDict({ToolUseId("toolu_1"): lane}))
+    application = FakeApplication(callers=callers)
+    server = build_server(application, fallback=Session(id=SessionId("s")))
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            _ = await client.call_tool("my_holds", meta=_meta("toolu_1"))
+            _ = await client.call_tool("my_holds", meta=_meta("toolu_2"))
+
+    run(scenario())
+    assert callers.log.calls == FrozenList((
+        call("caller", ToolUseId("toolu_1")),
+        call("caller", ToolUseId("toolu_2")),
+    ))
+    assert application.log.calls == FrozenList((
+        call("held", AgentName("s/x")),
+        call("held", AgentName("s")),
+    ))

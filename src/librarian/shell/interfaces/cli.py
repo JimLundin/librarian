@@ -7,14 +7,14 @@ lazy from collections.abc import Mapping, Sequence
 
 from std.record import record
 
-from librarian.core.claims import AGENT_ENV, agent_name
+from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.writes import report
 from librarian.shell.application import Librarian
 from librarian.shell.interfaces import hook, mcp
-lazy from librarian.core.holds import AgentName
+lazy from librarian.core.agents import Committer
 
-NO_AGENT: Final = "error: pass --agent or set LIBRARIAN_AGENT"
+NO_AGENT: Final = "error: pass --agent, set LIBRARIAN_AGENT or commit from a Claude Code session"
 OK: Final = 0
 REFUSED: Final = 1
 
@@ -25,8 +25,8 @@ class Opener(Protocol):
     ) -> mcp.Application | None: ...
 
 
-def _agent(value: str | None, *, environment: str | None) -> AgentName:
-    found = agent_name(value, environment=environment)
+def _committer(value: str | None, *, fallback: Committer | None) -> Committer:
+    found = committer(named=value, session=None) or fallback
     if found is None:
         raise SystemExit(NO_AGENT)
     return found
@@ -36,7 +36,7 @@ def _agent(value: str | None, *, environment: str | None) -> AgentName:
 @record
 class Invocation:
     librarian: mcp.Application
-    agent: str | None
+    fallback: Committer | None
 
 
 @final
@@ -58,7 +58,7 @@ class GateCommand:
 
     def run(self, invocation: Invocation) -> int:
         decision = invocation.librarian.gate(
-            _agent(self.agent, environment=invocation.agent),
+            _committer(self.agent, fallback=invocation.fallback),
             notify=not self.no_notify,
         )
         _ = sys.stderr.write(report(decision))
@@ -72,7 +72,9 @@ class McpCommand:
 
     @staticmethod
     def run(invocation: Invocation) -> int:
-        mcp.build_server(invocation.librarian, agent=invocation.agent).run()
+        mcp.build_server(
+            invocation.librarian, fallback=invocation.fallback
+        ).run()
         return OK
 
 
@@ -176,6 +178,10 @@ def main(
         case librarian:
             return command.run(
                 Invocation(
-                    librarian=librarian, agent=environment.get(AGENT_ENV)
+                    librarian=librarian,
+                    fallback=committer(
+                        named=environment.get(AGENT_ENV),
+                        session=environment.get(SESSION_ENV),
+                    ),
                 )
             )

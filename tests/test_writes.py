@@ -3,20 +3,22 @@ from typing import Final
 
 from std.collections import FrozenList
 
+from librarian.core.agents import Named, Session, SessionId, Subagent, ToolUseId
 from librarian.core.check import Decision
 from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
+    Caller,
     EditInput,
     Payload,
     ToolInput,
     Unnamed,
     WriteRequest,
     exit_code,
+    hook_request,
     new_content,
     report,
-    write_request,
 )
 
 TEXT: Final = b"a = 1\nb = 1\n"
@@ -33,35 +35,71 @@ def test_a_write_tool_with_a_path_becomes_a_request() -> None:
         cwd="/repo",
         session_id="s1",
     )
-    request = write_request(payload, agent=None, cwd="/elsewhere")
+    request = hook_request(payload, named=None, cwd="/elsewhere")
     assert isinstance(request, WriteRequest)
     assert request.tool == "Edit"
     assert request.target == PurePath("/repo/a.py")
     assert request.cwd == "/repo"
-    assert request.agent == "s1"
+    assert request.agent == Session(id=SessionId("s1"))
 
 
 def test_the_agent_name_wins_over_the_session() -> None:
     payload = Payload(
         tool_name="Write", tool_input=ToolInput(file_path="a"), session_id="s"
     )
-    named = write_request(payload, agent=AgentName("agent"), cwd="/cwd")
+    named = hook_request(payload, named="agent", cwd="/cwd")
     assert isinstance(named, WriteRequest)
-    assert named.agent == "agent"
+    assert named.agent == Named(name=AgentName("agent"))
     assert named.cwd == "/cwd"
+
+
+def test_a_subagent_is_named_by_its_session_and_its_id() -> None:
+    payload = Payload(
+        tool_name="Edit",
+        tool_input=ToolInput(file_path="a"),
+        session_id="s",
+        agent_id="x",
+    )
+    request = hook_request(payload, named=None, cwd="/cwd")
+    assert isinstance(request, WriteRequest)
+    assert request.agent == Subagent(session=SessionId("s"), agent="x")
+
+
+def test_a_librarian_tool_call_names_its_caller() -> None:
+    payload = Payload(
+        tool_name="mcp__librarian__claim",
+        tool_use_id="toolu_1",
+        session_id="s",
+        agent_id="x",
+        cwd="/repo",
+    )
+    assert hook_request(payload, named=None, cwd="/cwd") == Caller(
+        tool_use=ToolUseId("toolu_1"),
+        cwd="/repo",
+        agent=Subagent(session=SessionId("s"), agent="x"),
+    )
+
+
+def test_other_tool_calls_and_unnamed_callers_record_nothing() -> None:
+    other = Payload(
+        tool_name="mcp__other__claim", tool_use_id="t", session_id="s"
+    )
+    unnamed = Payload(tool_name="mcp__librarian__claim", tool_use_id="t")
+    assert hook_request(other, named=None, cwd="/") is None
+    assert hook_request(unnamed, named=None, cwd="/") is None
 
 
 def test_a_write_without_an_agent_or_a_session_is_unnamed() -> None:
     payload = Payload(tool_name="Write", tool_input=ToolInput(file_path="a"))
-    assert write_request(payload, agent=None, cwd="/cwd") == Unnamed()
+    assert hook_request(payload, named=None, cwd="/cwd") == Unnamed()
 
 
 def test_other_tools_and_missing_paths_are_not_requests() -> None:
-    assert write_request(Payload(tool_name="Edit"), agent=None, cwd="/") is None
+    assert hook_request(Payload(tool_name="Edit"), named=None, cwd="/") is None
     read = Payload(tool_name="Read", tool_input=ToolInput(file_path="a"))
-    assert write_request(read, agent=None, cwd="/") is None
+    assert hook_request(read, named=None, cwd="/") is None
     blank = Payload(tool_name="Edit", tool_input=ToolInput(file_path=""))
-    assert write_request(blank, agent=None, cwd="/") is None
+    assert hook_request(blank, named=None, cwd="/") is None
 
 
 def test_write_takes_the_content_and_nothing_without_it() -> None:

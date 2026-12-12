@@ -5,6 +5,7 @@ lazy from pathlib import Path
 import pytest
 from std.collections import FrozenList, FrozenOrderedDict
 
+from librarian.core.agents import Named, Session, SessionId
 from librarian.core.check import Decision
 from librarian.core.codemap import CodeMap, NoMergeBase, page, summary
 from librarian.core.holds import AgentName
@@ -147,7 +148,7 @@ def test_gate_gates_for_the_named_agent(
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--agent", "b") == OK
     assert application.log.calls == FrozenList((
-        call("gate", AgentName("b"), NOTIFY),
+        call("gate", Named(name=AgentName("b")), NOTIFY),
     ))
     assert not capsys.readouterr().err
 
@@ -156,7 +157,16 @@ def test_gate_takes_the_agent_from_the_environment() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate") == OK
     assert application.log.calls == FrozenList((
-        call("gate", AgentName("a"), NOTIFY),
+        call("gate", Named(name=AgentName("a")), NOTIFY),
+    ))
+
+
+def test_gate_names_the_claude_code_session_without_an_agent() -> None:
+    application = FakeApplication()
+    in_session = FrozenOrderedDict({"CLAUDE_CODE_SESSION_ID": "s"})
+    assert _run(application, in_session, "gate") == OK
+    assert application.log.calls == FrozenList((
+        call("gate", Session(id=SessionId("s")), NOTIFY),
     ))
 
 
@@ -169,7 +179,7 @@ def test_gate_without_notify_asks_for_none() -> None:
     application = FakeApplication()
     assert _run(application, AS_A, "gate", "--no-notify") == OK
     assert application.log.calls == FrozenList((
-        call("gate", AgentName("a"), SILENT),
+        call("gate", Named(name=AgentName("a")), SILENT),
     ))
 
 
