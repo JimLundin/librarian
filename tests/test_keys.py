@@ -15,8 +15,8 @@ from librarian.core.holds import (
     CheckRun,
     Claim,
     Claimed,
-    Intent,
     Read,
+    Stated,
     fingerprint,
     fingerprints,
 )
@@ -66,7 +66,7 @@ INPUTS: Final = FrozenOrderedDict[InputName, Digest]((
     (InputName("config"), Digest("3c4d")),
 ))
 RUN: Final = CheckRun(check=CHECK, scope=SCOPE, pins=PINS, inputs=INPUTS)
-INTENT: Final = Intent("check")
+INTENT: Final = Stated(text="check")
 FILES: Final = FrozenOrderedDict[RepoPath, FileDigest]((
     (repo_path("a.py"), regular("1a")),
     (repo_path("b.py"), regular("2b")),

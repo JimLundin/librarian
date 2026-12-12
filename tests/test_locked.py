@@ -8,8 +8,8 @@ from librarian.core.holds import (
     Aspect,
     CheckRun,
     Claim,
-    Intent,
     Read,
+    Stated,
     fingerprint,
 )
 from librarian.core.imports import Ecosystem, PartyUsers, ThirdParty, resolved
@@ -242,7 +242,7 @@ def _keyed(
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=locked, aspect=Aspect.BODY),)),
-        intent=Intent("check"),
+        intent=Stated(text="check"),
     )
     return fingerprint(claim, session=_session(locks, environment=environment))
 

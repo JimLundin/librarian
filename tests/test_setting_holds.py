@@ -21,8 +21,8 @@ from librarian.core.holds import (
     Commit,
     Hold,
     HoldId,
-    Intent,
     Read,
+    Stated,
     claim_subjects,
     conflicts,
     fingerprint,
@@ -55,7 +55,7 @@ root_package = "demo"
 """
 TREE: Final = file_tree(FrozenList((repo_path(PYPROJECT), repo_path("a.py"))))
 FILE: Final = tracked_file(TREE, PYPROJECT)
-INTENT: Final = Intent("tidy")
+INTENT: Final = Stated(text="tidy")
 
 
 def _settings(text: str) -> SettingDigests:

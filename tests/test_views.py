@@ -22,7 +22,7 @@ from librarian.core.holds import (
     Commit,
     Hold,
     HoldId,
-    Intent,
+    Stated,
     WorktreeRoot,
 )
 from librarian.core.keys import Key
@@ -36,6 +36,7 @@ from librarian.shell.interfaces.mcp import (
     impact_view,
     symbol_views,
 )
+from librarian.shell.wire import WireStated
 from tests.support import repo_path, symbol, symbols
 
 REACH: Final = FrozenOrderedDict({
@@ -94,7 +95,7 @@ def test_a_hold_view_names_every_field() -> None:
                 WriteView(symbol="a.py::", aspect="members"),
             )),
             reads=FrozenList(("b.py::",)),
-            intent="fix",
+            intent=WireStated(kind="stated", text="fix"),
             base="abc",
             expires_at=5.0,
         ),
@@ -110,7 +111,7 @@ HELD: Final = Held(
             Edit(target=Module(path=repo_path("a.py")), aspect=Aspect.MEMBERS),
         )),
         reads=FrozenList((Module(path=repo_path("b.py")),)),
-        intent=Intent("fix"),
+        intent=Stated(text="fix"),
     ),
     fingerprint=Key("k"),
     base=Commit("abc"),
@@ -123,7 +124,7 @@ BOB: Final = Hold(
         holder=Agent(name=AgentName("bob")),
         writes=FrozenList(),
         reads=FrozenList(),
-        intent=Intent(""),
+        intent=Stated(text=""),
     ),
     fingerprint=Key("k"),
     base=None,

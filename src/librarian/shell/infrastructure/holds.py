@@ -19,7 +19,7 @@ from librarian.core.claims import (
     Module,
     Terms,
 )
-from librarian.core.holds import Aspect, Intent
+from librarian.core.holds import Aspect
 from librarian.core.notices import Notice
 from librarian.core.settings import Setting
 from librarian.core.tree import classify
@@ -32,9 +32,11 @@ from librarian.shell.infrastructure.shared.database import (
 )
 from librarian.shell.wire import (
     Listed,
+    WireIntent,
     WireKeyPath,
     WirePath,
     WireSymbol,
+    wire_intent,
     wire_symbol,
 )
 lazy from librarian.core.claims import ClaimPlan, Target
@@ -42,7 +44,7 @@ lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "6"
+SCHEMA_VERSION: Final = "7"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -122,7 +124,7 @@ class WireEdit:
 class WireTerms:
     edits: Listed[WireEdit]
     reads: Listed[WireTarget]
-    intent: Intent
+    intent: WireIntent
 
     @property
     def terms(self) -> Terms:
@@ -132,7 +134,7 @@ class WireTerms:
                 for edit in self.edits
             ),
             reads=FrozenList(map(_target, self.reads)),
-            intent=self.intent,
+            intent=self.intent.intent,
         )
 
 
@@ -143,7 +145,7 @@ def _wire_terms(terms: Terms) -> WireTerms:
             for edit in terms.edits
         ),
         reads=FrozenList(map(_wire_target, terms.reads)),
-        intent=terms.intent,
+        intent=wire_intent(terms.intent),
     )
 
 

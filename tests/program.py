@@ -7,7 +7,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.claims import ClaimResult, Edit, Terms
-from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.shell.application import INDEXER_ENV, Librarian
 from librarian.shell.infrastructure.holds import HoldStore
 from librarian.shell.infrastructure.index import IndexFiles
@@ -61,7 +61,7 @@ def claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
+        edits=edits, reads=FrozenList(widening.values()), intent=Stated(text="")
     )
     return found.claim(AgentName(agent), terms=terms)
 

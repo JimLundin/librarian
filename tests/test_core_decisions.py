@@ -1,3 +1,4 @@
+from dataclasses import replace
 from typing import Final
 
 from std.collections import FrozenList
@@ -12,7 +13,13 @@ from librarian.core.check import (
     format_conflicts,
     proposed,
 )
-from librarian.core.claims import ClaimResult, Edit, Module, target_subject
+from librarian.core.claims import (
+    ClaimResult,
+    Edit,
+    Module,
+    describe,
+    target_subject,
+)
 from librarian.core.diff import (
     BodyChanged,
     SignatureChanged,
@@ -23,11 +30,12 @@ from librarian.core.holds import (
     Agent,
     AgentName,
     Aspect,
+    Auto,
     BothWrite,
     Claim,
     Hold,
     HoldId,
-    Intent,
+    Stated,
 )
 from librarian.core.keys import Key
 from librarian.core.notices import committed, contract_changes
@@ -49,7 +57,7 @@ OTHER: Final = Hold(
         holder=Agent(name=AgentName("other")),
         writes=FrozenList(),
         reads=FrozenList(),
-        intent=Intent("fix"),
+        intent=Stated(text="fix"),
     ),
     fingerprint=Key("k"),
     base=None,
@@ -168,6 +176,15 @@ def test_conflicts_block_with_each_holder_listed() -> None:
     assert (
         format_conflicts(conflicts)
         == f"{BLOCKED}\n  - a.py::f: you write its body, other writes its body (intent: 'fix')\n{OPTIONS}"
+    )
+
+
+def test_a_conflict_with_a_hook_hold_names_the_hook() -> None:
+    hooked = replace(OTHER, claim=replace(OTHER.claim, intent=Auto()))
+    assert describe(
+        BothWrite(hold=hooked, subject=F, wanted=Aspect.BODY, held=Aspect.BODY)
+    ) == (
+        "a.py::f: you write its body, other writes its body (taken by the write hook)"
     )
 
 

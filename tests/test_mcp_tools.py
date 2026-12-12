@@ -9,7 +9,7 @@ from librarian.core.claims import Terms, UnknownSymbol
 from librarian.core.diff import BodyChanged
 from librarian.core.edges import EdgeKind
 from librarian.core.graph import Impact
-from librarian.core.holds import AgentName, Aspect, HoldId, Intent
+from librarian.core.holds import AgentName, Aspect, HoldId, Stated
 from librarian.core.notices import Notice
 from librarian.shell.interfaces.mcp import (
     CLAIM,
@@ -52,7 +52,7 @@ DESCRIPTIONS: Final = FrozenOrderedDict({
     "preview": PREVIEW,
 })
 NO_TERMS: Final = Terms(
-    edits=FrozenList(), reads=FrozenList(), intent=Intent("fsum")
+    edits=FrozenList(), reads=FrozenList(), intent=Stated(text="fsum")
 )
 
 

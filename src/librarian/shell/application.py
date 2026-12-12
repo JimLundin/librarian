@@ -18,7 +18,6 @@ lazy from std.collections import OrderedSet
 
 from librarian.core.affects import granted_writes, hold_tests
 from librarian.core.check import (
-    AUTO_INTENT,
     Decision,
     Proposed,
     combined,
@@ -40,7 +39,7 @@ from librarian.core.claims import (
 from librarian.core.codemap import CodeMap, NoMergeBase
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact, affected_tests
-from librarian.core.holds import AgentName, Commit, WorktreeRoot
+from librarian.core.holds import AgentName, Auto, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
@@ -755,11 +754,7 @@ class Librarian:
             result=self._planned(
                 agent,
                 plan=plan(
-                    Terms(
-                        edits=change.edits,
-                        reads=FrozenList(),
-                        intent=AUTO_INTENT,
-                    )
+                    Terms(edits=change.edits, reads=FrozenList(), intent=Auto())
                 ),
             ),
         )

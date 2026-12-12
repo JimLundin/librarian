@@ -13,8 +13,8 @@ from librarian.core.holds import (
     CheckRun,
     Claim,
     Commit,
-    Intent,
     Read,
+    Stated,
     fingerprint,
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
@@ -222,7 +222,7 @@ def _key(session: KeySession, reads: Sequence[Read]) -> Key:
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList(reads),
-        intent=Intent("check"),
+        intent=Stated(text="check"),
     )
     return fingerprint(claim, session=session)
 

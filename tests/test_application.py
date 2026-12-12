@@ -9,7 +9,7 @@ from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.codemap import CodeMap
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.edges import Edge, EdgeKind
-from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.holds import AgentName, Aspect, Stated
 from librarian.core.indexers import BuildSources, FailedBuild
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -153,7 +153,7 @@ def _claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
+        edits=edits, reads=FrozenList(widening.values()), intent=Stated(text="")
     )
     return found.claim(AgentName(agent), terms=terms)
 

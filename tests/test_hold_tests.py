@@ -7,7 +7,7 @@ from librarian.core.affects import RecordedTest, granted_writes, hold_tests
 from librarian.core.claims import Edit, Held, Terms
 from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind
-from librarian.core.holds import AgentName, Aspect, HoldId, Intent, WorktreeRoot
+from librarian.core.holds import AgentName, Aspect, HoldId, Stated, WorktreeRoot
 from librarian.core.keys import Key, KeySession
 from librarian.core.selection import Graph, import_graph
 from librarian.core.symbols import extract
@@ -120,7 +120,7 @@ def test_a_body_hold_writes_its_symbol() -> None:
     terms = Terms(
         edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
         reads=FrozenList(),
-        intent=Intent(""),
+        intent=Stated(text=""),
     )
     held = Held(
         id=HoldId(1),

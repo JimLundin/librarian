@@ -17,8 +17,8 @@ from librarian.core.holds import (
     Commit,
     Hold,
     HoldId,
-    Intent,
     Read,
+    Stated,
     Write,
     WriteUnderRead,
     Written,
@@ -51,7 +51,7 @@ PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
 TREE: Final = file_tree(PATHS)
 ALICE: Final = Agent(name=AgentName("alice"))
 BOB: Final = Agent(name=AgentName("bob"))
-INTENT: Final = Intent("edit")
+INTENT: Final = Stated(text="edit")
 
 
 def _symbol(text: str) -> Function:

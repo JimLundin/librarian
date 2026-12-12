@@ -11,8 +11,8 @@ from librarian.core.holds import (
     Aspect,
     CheckRun,
     Claim,
-    Intent,
     Read,
+    Stated,
     fingerprint,
 )
 from librarian.core.indexers import INDEXER_PINS
@@ -156,7 +156,7 @@ def _reading(under: str) -> Claim:
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=selection, aspect=Aspect.BODY),)),
-        intent=Intent("check"),
+        intent=Stated(text="check"),
     )
 
 
@@ -492,7 +492,7 @@ def _ignores_key(file: str, *, session: KeySession) -> Key:
         holder=RUN,
         writes=FrozenList(),
         reads=FrozenList((Read(selection=_by_path(file), aspect=Aspect.BODY),)),
-        intent=Intent("check"),
+        intent=Stated(text="check"),
     )
     return fingerprint(claim, session=session)
 
@@ -624,7 +624,7 @@ def _exception_key(file: str, *, text: str) -> Key:
         reads=FrozenList((
             Read(selection=_by_field(file), aspect=Aspect.BODY),
         )),
-        intent=Intent("check"),
+        intent=Stated(text="check"),
     )
     return fingerprint(claim, session=_exceptions_session(text))
 

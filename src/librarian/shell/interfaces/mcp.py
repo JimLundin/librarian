@@ -17,11 +17,11 @@ from librarian.core.claims import (
 )
 from librarian.core.diff import change_line
 from librarian.core.graph import nearest_first
-from librarian.core.holds import Aspect, Intent
+from librarian.core.holds import Aspect, Stated
 from librarian.core.symbols import declarations, kind_of
 from librarian.core.tree import InvalidPath
 from librarian.core.views import EdgeView, Hop, edge_views
-from librarian.shell.wire import Listed, read_symbol_id
+from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
 lazy from librarian.core.check import Decision
 lazy from librarian.core.claims import Held, Target
 lazy from librarian.core.codemap import CodeMap, NoMergeBase
@@ -63,7 +63,7 @@ class HoldView(TypedDict, closed=True):
     agent: str
     writes: Listed[WriteView]
     reads: Listed[str]
-    intent: str
+    intent: WireIntent
     base: str | None
     expires_at: float
 
@@ -111,7 +111,7 @@ def hold_views(holds: Sequence[Held]) -> Listed[HoldView]:
             reads=FrozenList(
                 str(target_subject(target)) for target in held.terms.reads
             ),
-            intent=held.terms.intent,
+            intent=wire_intent(held.terms.intent),
             base=held.base,
             expires_at=held.expires_at,
         )
@@ -252,7 +252,7 @@ class Tools:
                 terms = Terms(
                     edits=FrozenList(edits),
                     reads=FrozenList(targets.values()),
-                    intent=Intent(intent),
+                    intent=Stated(text=intent),
                 )
                 return claim_view(self.librarian.claim(agent, terms=terms))
 

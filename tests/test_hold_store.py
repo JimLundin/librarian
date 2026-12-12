@@ -20,7 +20,7 @@ from librarian.core.claims import (
     subject_of,
     touching,
 )
-from librarian.core.holds import AgentName, Aspect, Intent, WorktreeRoot
+from librarian.core.holds import AgentName, Aspect, Auto, Stated, WorktreeRoot
 from librarian.core.keys import KeySession
 from librarian.core.notices import Drift, Message
 from librarian.core.selection import Graph, import_graph
@@ -36,6 +36,7 @@ from tests.support import (
     symbol,
 )
 lazy from librarian.core.claims import Held
+lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import SymbolId
 
 TOTAL: Final = symbol("billing.py::total")
@@ -43,7 +44,8 @@ VAT: Final = symbol("billing.py::Invoice.vat")
 INVOICE: Final = symbol("billing.py::Invoice")
 A: Final = AgentName("a")
 BILLING_PY: Final = repo_path("billing.py")
-STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":""}'
+STATED: Final = Stated(text="")
+STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":{"kind":"stated","text":""}}'
 
 
 def _session() -> KeySession:
@@ -71,6 +73,7 @@ def _claim(
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
+    intent: Intent = STATED,
 ) -> ClaimResult:
     targets = resolve(FrozenList(symbol_ids), graph=SESSION.graph)
     widening = resolve(FrozenList(reads), graph=SESSION.graph)
@@ -80,7 +83,7 @@ def _claim(
         Edit(target=target, aspect=aspect) for target in targets.values()
     )
     terms = Terms(
-        edits=edits, reads=FrozenList(widening.values()), intent=Intent("")
+        edits=edits, reads=FrozenList(widening.values()), intent=intent
     )
     name = AgentName(agent)
     return store.claim(
@@ -223,6 +226,13 @@ def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
     (held,) = store.active()
     assert stored == [(STORED_TERMS,)]
     assert held.terms.reads == (Module(path=BILLING_PY),)
+
+
+@pytest.mark.parametrize("intent", FrozenList((Auto(), Stated(text="tidy"))))
+def test_a_hold_reads_back_its_intent(store: HoldStore, intent: Intent) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL, intent=intent).ok
+    (held,) = store.active()
+    assert held.terms.intent == intent
 
 
 def test_a_store_of_an_older_schema_is_rebuilt(tmp_path: Path) -> None:

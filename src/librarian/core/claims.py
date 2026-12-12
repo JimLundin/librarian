@@ -10,10 +10,12 @@ from librarian.core.holds import (
     Agent,
     AgentName,
     Aspect,
+    Auto,
     BothWrite,
     CheckRun,
     Hold,
     Read,
+    Stated,
     Write,
     WriteUnderRead,
     agent_claim,
@@ -429,10 +431,22 @@ def _part(subject: Subject, *, aspect: Aspect) -> str:
             return aspect
 
 
+def _why(intent: Intent) -> str:
+    match intent:
+        case Auto():
+            return " (taken by the write hook)"
+        case Stated(text=""):
+            return ""
+        case Stated(text=text):
+            return f" (intent: {text!r})"
+        case _:
+            assert_never(intent)
+
+
 def describe(conflict: Conflict) -> str:
     claim = conflict.hold.claim
     holder = holder_name(claim.holder)
-    why = f" (intent: {claim.intent!r})" if claim.intent else ""
+    why = _why(claim.intent)
     match conflict:
         case BothWrite(subject=subject, wanted=wanted, held=held):
             return f"{subject}: you write its {_part(subject, aspect=wanted)}, {holder} writes its {_part(subject, aspect=held)}{why}"

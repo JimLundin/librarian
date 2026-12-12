@@ -52,7 +52,6 @@ lazy from librarian.core.symbols import (
 lazy from librarian.core.tree import FileTree
 
 AgentName = NewType("AgentName", str)
-Intent = NewType("Intent", str)
 HoldId = NewType("HoldId", int)
 Commit = NewType("Commit", str)
 WorktreeRoot = NewType("WorktreeRoot", str)
@@ -96,6 +95,21 @@ class Read:
 
 @final
 @record
+class Auto:
+    pass
+
+
+@final
+@record
+class Stated:
+    text: str
+
+
+type Intent = Auto | Stated
+
+
+@final
+@record
 class Agent:
     name: AgentName
 
@@ -135,7 +149,7 @@ class Claimed:
             holder=self.run,
             writes=FrozenList(),
             reads=self.reads,
-            intent=Intent("check"),
+            intent=Stated(text="check"),
         )
 
 

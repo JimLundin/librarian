@@ -17,6 +17,7 @@ from std.collections import FrozenList
 from std.record import record
 
 from librarian.core.digests import Digest
+from librarian.core.holds import Auto, Stated
 from librarian.core.settings import InvalidKeyPath, KeyPath, key_path
 from librarian.core.symbols import (
     Alias,
@@ -34,6 +35,7 @@ from librarian.core.symbols import (
     parse_symbol_id,
 )
 from librarian.core.tree import InvalidPath, RepoPath, parse_path
+lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import Declaration, Symbol
 
 NOT_LISTED: Final = "Listed takes exactly one item type"
@@ -320,3 +322,37 @@ def wire_symbol(symbol: Symbol) -> WireSymbol:
             )
         case _:
             return _wire_declaration(symbol)
+
+
+@final
+@record
+class WireAuto:
+    kind: Literal["auto"]
+
+    @property
+    def intent(self) -> Auto:
+        return Auto()
+
+
+@final
+@record
+class WireStated:
+    kind: Literal["stated"]
+    text: str
+
+    @property
+    def intent(self) -> Stated:
+        return Stated(text=self.text)
+
+
+type WireIntent = Annotated[WireAuto | WireStated, Field(discriminator="kind")]
+
+
+def wire_intent(intent: Intent) -> WireAuto | WireStated:
+    match intent:
+        case Auto():
+            return WireAuto(kind="auto")
+        case Stated(text=text):
+            return WireStated(kind="stated", text=text)
+        case _:
+            assert_never(intent)
