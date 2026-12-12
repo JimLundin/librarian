@@ -13,17 +13,23 @@ from librarian.core.claims import (
     UnknownSymbol,
     agent_name,
     describe,
+    parse_owned,
     target_subject,
 )
 from librarian.core.diff import change_line
 from librarian.core.graph import nearest_first
 from librarian.core.holds import Aspect, Stated
-from librarian.core.symbols import declarations, kind_of
+from librarian.core.symbols import (
+    ID_SEPARATOR,
+    InvalidSymbolId,
+    declarations,
+    kind_of,
+)
 from librarian.core.tree import InvalidPath
 from librarian.core.views import EdgeView, Hop, edge_views
 from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
 lazy from librarian.core.check import Decision
-lazy from librarian.core.claims import Held, Target
+lazy from librarian.core.claims import Held, Owned, Target
 lazy from librarian.core.codemap import CodeMap, NoMergeBase
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -39,7 +45,8 @@ RENEW: Final = "Extend the holds you claimed. Call every few minutes while you w
 RELEASE: Final = (
     "Release your holds on the given symbols, or all of them when you finish."
 )
-WHO_OWNS: Final = "Which holds write or read a symbol, by whom and why."
+WHO_OWNS: Final = "Which holds write or read a symbol, or any symbol in a file, by whom and why. Pass a symbol id (path/to/file.py::Class.method) or a file path (path/to/file.py)."
+OWNED_FORM: Final = "expected a file path such as 'src/pkg/mod.py' or a symbol id such as 'src/pkg/mod.py::Class.method'"
 MY_HOLDS: Final = "Everything you currently hold."
 NOTICES: Final = (
     "Changes by other agents to code your holds read. Check before finishing."
@@ -75,6 +82,10 @@ class ClaimView(TypedDict, closed=True):
     error: str | None
     tests: Listed[str]
     unlinked: str | None
+
+
+class Refused(TypedDict, closed=True):
+    error: str
 
 
 class Renewed(TypedDict, closed=True):
@@ -173,7 +184,7 @@ class Application(Protocol):
 
     def held(self, agent: AgentName) -> FrozenList[Held]: ...
 
-    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]: ...
+    def who_owns(self, owned: Owned) -> FrozenList[Held]: ...
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
@@ -296,8 +307,13 @@ class Tools:
             )
         )
 
-    def who_owns(self, symbol: str) -> Listed[HoldView]:
-        return hold_views(self.librarian.who_owns(read_symbol_id(symbol)))
+    def who_owns(self, symbol: str) -> Listed[HoldView] | Refused:
+        path, separator, qualname = symbol.partition(ID_SEPARATOR)
+        match parse_owned(f"{self._path(path)}{separator}{qualname}"):
+            case InvalidSymbolId() | InvalidPath() as refused:
+                return Refused(error=f"{refused}; {OWNED_FORM}")
+            case owned:
+                return hold_views(self.librarian.who_owns(owned))
 
     def my_holds(self, agent: str | None = None) -> Listed[HoldView]:
         return hold_views(self.librarian.held(self._who(agent)))

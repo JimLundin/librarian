@@ -33,6 +33,7 @@ from librarian.core.settings import (
     key_path,
 )
 from librarian.core.symbols import (
+    ID_SEPARATOR,
     MODULE,
     Alias,
     Class,
@@ -43,8 +44,9 @@ from librarian.core.symbols import (
     TopLevel,
     kind_of,
     module_id,
+    parse_symbol_id,
 )
-from librarian.core.tree import classify
+from librarian.core.tree import RepoPath, classify, parse_path
 lazy from librarian.core.holds import (
     Claim,
     Commit,
@@ -59,8 +61,8 @@ lazy from librarian.core.holds import (
 lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.packages import DuplicatePackage
 lazy from librarian.core.selection import Graph, Selection
-lazy from librarian.core.symbols import Symbol, SymbolId
-lazy from librarian.core.tree import FileTree, RepoPath
+lazy from librarian.core.symbols import InvalidSymbolId, Symbol, SymbolId
+lazy from librarian.core.tree import FileTree, InvalidPath
 
 AGENT_ENV: Final = "LIBRARIAN_AGENT"
 DEFAULT_TTL: Final = 15 * 60
@@ -391,24 +393,50 @@ def dropped(_held: Held) -> None:
     return None
 
 
-def _touches(subject: Subject, *, claim: Claim, session: KeySession) -> bool:
+type Owned = SymbolId | RepoPath
+
+
+def parse_owned(text: str) -> Owned | InvalidSymbolId | InvalidPath:
+    if ID_SEPARATOR in text:
+        return parse_symbol_id(text)
+    return parse_path(text)
+
+
+def _file_of(subject: Subject) -> RepoPath:
+    match subject:
+        case Setting(file=file):
+            return file.path
+        case _:
+            return subject.path
+
+
+def _concerns(owned: Owned, *, subject: Subject) -> bool:
+    match owned:
+        case RepoPath():
+            return _file_of(subject) == owned
+        case _:
+            return overlaps(subject_of(owned), other=subject)
+
+
+def _touches(owned: Owned, *, claim: Claim, session: KeySession) -> bool:
     found = claim_subjects(claim, tree=session.tree, graph=session.graph)
     return any(
-        overlaps(subject, other=other)
-        for other in (*found.reads, *(write.subject for write in found.writes))
+        _concerns(owned, subject=subject)
+        for subject in (
+            *found.reads,
+            *(write.subject for write in found.writes),
+        )
     )
 
 
 def touching(
-    symbol: SymbolId, *, live: Sequence[Held], session: KeySession
+    owned: Owned, *, live: Sequence[Held], session: KeySession
 ) -> FrozenList[Held]:
     return FrozenList(
         held
         for held in live
         if _touches(
-            subject_of(symbol),
-            claim=hold_of(held, tree=session.tree).claim,
-            session=session,
+            owned, claim=hold_of(held, tree=session.tree).claim, session=session
         )
     )
 

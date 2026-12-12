@@ -19,6 +19,7 @@ from librarian.shell.interfaces.mcp import (
     MY_HOLDS,
     NO_AGENT,
     NOTICES,
+    OWNED_FORM,
     PREVIEW,
     RELEASE,
     RENEW,
@@ -31,7 +32,7 @@ from librarian.shell.interfaces.mcp import (
     impact_view,
 )
 from tests.fakes import FakeApplication, call
-from tests.support import symbol
+from tests.support import repo_path, symbol
 
 TOTAL: Final = symbol("billing.py::total")
 REPORT: Final = symbol("caller.py::report")
@@ -121,7 +122,31 @@ def test_who_owns_asks_for_the_symbol() -> None:
         Tools(librarian=application, agent="a").who_owns(str(TOTAL))
         == FrozenList()
     )
-    assert application.log.calls == FrozenList((call("who_owns", TOTAL),))
+    assert application.log.calls == FrozenList((
+        call("relative", PurePath("billing.py")),
+        call("who_owns", TOTAL),
+    ))
+
+
+def test_who_owns_takes_a_file_path() -> None:
+    application = FakeApplication()
+    assert (
+        Tools(librarian=application, agent="a").who_owns("/repo/billing.py")
+        == FrozenList()
+    )
+    assert application.log.calls == FrozenList((
+        call("relative", PurePath("/repo/billing.py")),
+        call("who_owns", repo_path("billing.py")),
+    ))
+
+
+def test_who_owns_refuses_a_bad_argument_with_the_expected_form() -> None:
+    application = FakeApplication()
+    found = Tools(librarian=application, agent="a").who_owns("billing.py::a..b")
+    assert found == FrozenOrderedDict({
+        "error": f"'billing.py::a..b' is not a symbol id (name); {OWNED_FORM}"
+    })
+    assert [logged.method for logged in application.log.calls] == ["relative"]
 
 
 def test_notices_are_read_for_the_named_agent() -> None:

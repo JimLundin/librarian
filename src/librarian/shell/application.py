@@ -94,7 +94,13 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.manifests import read_config, read_manifest
 from librarian.shell.version import VERSION
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
+lazy from librarian.core.claims import (
+    ClaimPlan,
+    Held,
+    Owned,
+    Target,
+    UnknownSymbol,
+)
 lazy from librarian.core.diff import Change
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -543,13 +549,13 @@ class Librarian:
     def held(self, agent: AgentName) -> FrozenList[Held]:
         return self.holds.holds_for(agent)
 
-    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]:
+    def who_owns(self, owned: Owned) -> FrozenList[Held]:
         match self._session():
             case InvalidPath():
                 return FrozenList()
             case session:
                 return touching(
-                    symbol, live=self.holds.active(), session=session
+                    owned, live=self.holds.active(), session=session
                 )
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:

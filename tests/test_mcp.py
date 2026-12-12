@@ -25,6 +25,7 @@ REACHED: Final = FrozenList((
     "resolve",
     "resolve",
     "claim",
+    "relative",
     "who_owns",
     "held",
     "renew",
