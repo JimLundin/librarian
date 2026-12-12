@@ -80,6 +80,7 @@ def test_a_claim_view_carries_the_result() -> None:
         "conflicts": FrozenList((describe(CONFLICT),)),
         "error": "capped",
         "tests": FrozenList(),
+        "unlinked": None,
     })
 
 

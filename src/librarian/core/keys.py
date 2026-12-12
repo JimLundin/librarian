@@ -8,7 +8,7 @@ from librarian.core.packages import NO_MANIFESTS
 from librarian.core.symbols import owner_of
 from librarian.core.tree import Untracked
 lazy from librarian.core.digests import Digest, FileDigest
-lazy from librarian.core.packages import Manifest
+lazy from librarian.core.packages import DuplicatePackage, Manifest
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import File, FileTree, RepoPath
@@ -85,3 +85,10 @@ class KeySession:
             case found:
                 held = owner_of(found, line=line)
                 return held if held is not None else Untracked(path=file.path)
+
+
+@final
+@record
+class Opened:
+    session: KeySession
+    unlinked: DuplicatePackage | None

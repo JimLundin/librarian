@@ -74,6 +74,7 @@ class ClaimView(TypedDict, closed=True):
     conflicts: Listed[str]
     error: str | None
     tests: Listed[str]
+    unlinked: str | None
 
 
 class Renewed(TypedDict, closed=True):
@@ -125,6 +126,9 @@ def claim_view(result: ClaimResult) -> ClaimView:
         conflicts=FrozenList(map(describe, result.conflicts)),
         error=result.error,
         tests=FrozenList(map(str, result.tests)),
+        unlinked=f"{result.unlinked}; holds see no package edges"
+        if result.unlinked is not None
+        else None,
     )
 
 

@@ -540,3 +540,22 @@ def test_a_config_edit_claims_only_the_settings_it_changes() -> None:
     linter = config.replace(b'"billing"', b'"other"')
     assert not _edit(worktree, found, "b", PYPROJECT, (config, ruff)).allowed
     assert _edit(worktree, found, "b", PYPROJECT, (config, linter)).allowed
+
+
+def test_a_duplicate_package_name_still_grants_claims_and_says_so() -> None:
+    manifest = '{"name": "@fixture/core"}'
+    worktree = FakeWorktree(
+        ROOT,
+        FrozenOrderedDict({
+            "package.json": '{"workspaces": ["packages/*"]}',
+            "packages/core/package.json": manifest,
+            "packages/copy/package.json": manifest,
+            P: BILLING,
+        }),
+    )
+    result = _claim(_librarian(worktree), "a", Aspect.BODY, TOTAL)
+    assert result.ok
+    assert claim_view(result).get("unlinked") == (
+        "package @fixture/core is declared by packages/copy/package.json,"
+        " packages/core/package.json; holds see no package edges"
+    )

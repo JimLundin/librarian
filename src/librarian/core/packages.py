@@ -1,5 +1,5 @@
 from itertools import accumulate
-from typing import Final, NewType, final
+from typing import Final, NewType, final, override
 lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -96,6 +96,11 @@ NO_MANIFESTS: Final = FrozenOrderedDict[RepoPath, Manifest]()
 class DuplicatePackage:
     name: PackageName
     manifests: FrozenList[RepoPath]
+
+    @override
+    def __str__(self) -> str:
+        declared = ", ".join(map(str, self.manifests))
+        return f"package {self.name} is declared by {declared}"
 
 
 def _directory_of(path: RepoPath) -> RepoPath:

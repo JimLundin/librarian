@@ -56,6 +56,7 @@ lazy from librarian.core.holds import (
     Written,
 )
 lazy from librarian.core.keys import Key, KeySession
+lazy from librarian.core.packages import DuplicatePackage
 lazy from librarian.core.selection import Graph, Selection
 lazy from librarian.core.symbols import Symbol, SymbolId
 lazy from librarian.core.tree import FileTree, RepoPath
@@ -148,6 +149,7 @@ class ClaimResult:
     conflicts: FrozenList[Conflict]
     error: str | None
     tests: FrozenList[RepoPath] = field(default_factory=FrozenList)
+    unlinked: DuplicatePackage | None = None
 
     @property
     def ok(self) -> bool:
