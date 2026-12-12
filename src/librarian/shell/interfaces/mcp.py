@@ -3,7 +3,6 @@ from pathlib import Path, PurePath
 from typing import Final, NotRequired, Protocol, TypedDict, final
 lazy from collections.abc import Callable, Sequence
 
-from pydantic import computed_field
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from mcp.server.mcpserver import Context, MCPServer
@@ -268,13 +267,14 @@ class Acting:
 @record
 class OutsideRepository:
     cwd: str
+    error: str
 
-    @computed_field
-    @property
-    def error(self) -> str:
-        return (
-            f"librarian works inside a git repository; {self.cwd} is not in one"
-        )
+
+def _outside(folder: Path) -> OutsideRepository:
+    return OutsideRepository(
+        cwd=str(folder),
+        error=f"librarian works inside a git repository; {folder} is not in one",
+    )
 
 
 def _path(librarian: Application, *, path: str) -> str:
@@ -303,7 +303,7 @@ class Tools:
         folders = FrozenOrderedSet((folder, self.start))
         match next(filter(None, map(self.worktree, folders)), None):
             case None:
-                return OutsideRepository(cwd=str(folder))
+                return _outside(folder)
             case found:
                 return found
 
