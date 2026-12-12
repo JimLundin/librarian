@@ -108,8 +108,10 @@ class NotesSyncCommand:
     repo: str
     remote: str
 
-    def run(self) -> int:
-        match sync_notes(Path(self.repo), remote=self.remote):
+    def run(self, *, environment: Mapping[str, str]) -> int:
+        match sync_notes(
+            Path(self.repo), remote=self.remote, environment=environment
+        ):
             case None:
                 raise SystemExit(NOT_A_REPOSITORY)
             case Refused(kind=kind, reason=reason):
@@ -212,7 +214,7 @@ def main(
         case HookCommand():
             return hook.run(stdin=stdin, env=environment)
         case NotesSyncCommand() as notes:
-            return notes.run()
+            return notes.run(environment=environment)
         case command:
             return _in_repository(
                 command,

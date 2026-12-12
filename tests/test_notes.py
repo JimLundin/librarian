@@ -3,10 +3,18 @@ lazy from pathlib import Path
 
 import pytest
 from pydantic import TypeAdapter
-from pygit2 import Commit, Oid, Repository, Signature, init_repository
-from std.collections import FrozenList, FrozenOrderedSet
+from pygit2 import (
+    Commit,
+    KeypairFromAgent,
+    Oid,
+    RemoteCallbacks,
+    Repository,
+    Signature,
+    UserPass,
+    init_repository,
+)
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
-lazy from pygit2.remotes import Remote
 
 from librarian.core import holds
 from librarian.core.digests import Digest
@@ -19,11 +27,15 @@ from librarian.core.observations import (
 )
 from librarian.core.recordings import Recording
 from librarian.shell.infrastructure.notes import (
+    ACCESS_USER,
     RECORDING_WIRE,
     RECORDINGS,
+    UNSIGNED_HTTPS,
+    Connection,
     Log,
     Rejected,
     Single,
+    credentials,
     pushed,
     sync,
     synced_through,
@@ -44,6 +56,9 @@ NUMBERS: Final = TypeAdapter(int)
 BOTH: Final = FrozenList((LATEST, RUNS))
 TWO: Final = 2
 THREE: Final = 3
+NO_ENVIRONMENT: Final = FrozenOrderedDict[str, str]()
+FAKE_ACCESS: Final = "fake-access-for-tests"
+HTTPS: Final = "https://github.com/example/notes.git"
 
 
 @final
@@ -134,9 +149,9 @@ def test_two_clones_that_sync_end_with_the_same_notes(clones: Clones) -> None:
     _runs(clones.ours).add(shared, value=4)
     _runs(clones.theirs).add(shared, value=5)
     for repository in (clones.ours, clones.theirs, clones.ours):
-        assert sync(repository, kinds=BOTH, remote="origin") == Synced(
-            kinds=BOTH
-        )
+        assert sync(
+            repository, kinds=BOTH, remote="origin", environment=NO_ENVIRONMENT
+        ) == Synced(kinds=BOTH)
     for kind in BOTH:
         assert _tip(clones.ours, kind) == _tip(clones.theirs, kind)
         assert _tip(clones.ours, kind) == _tip(clones.remote, kind)
@@ -155,18 +170,26 @@ def test_a_push_the_moved_remote_rejects_is_retried(clones: Clones) -> None:
     _latest(clones.theirs).put(theirs, value=2)
     log = CallLog()
 
-    def moving(remote: Remote, *, ref: str, tip: Oid) -> Rejected | None:
+    def moving(
+        connection: Connection, *, ref: str, tip: Oid
+    ) -> Rejected | None:
         if _tip(clones.remote, LATEST) is None:
-            assert sync(clones.theirs, kinds=kinds, remote="origin") == Synced(
-                kinds=kinds
-            )
-        found = pushed(remote, ref=ref, tip=tip)
+            assert sync(
+                clones.theirs,
+                kinds=kinds,
+                remote="origin",
+                environment=NO_ENVIRONMENT,
+            ) == Synced(kinds=kinds)
+        found = pushed(connection, ref=ref, tip=tip)
         log.add("pushed", "rejected" if found is not None else "accepted")
         return found
 
     origin = next(each for each in clones.ours.remotes if each.name == "origin")
     assert synced_through(
-        clones.ours, kinds=kinds, remote=origin, push=moving
+        clones.ours,
+        kinds=kinds,
+        connection=Connection(remote=origin, callbacks=RemoteCallbacks()),
+        push=moving,
     ) == Synced(kinds=kinds)
     assert log.calls == FrozenList((
         call("pushed", "rejected"),
@@ -180,7 +203,12 @@ def test_an_unreachable_remote_is_refused(
     clones: Clones, tmp_path: Path
 ) -> None:
     _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
-    found = sync(clones.ours, kinds=BOTH, remote=str(tmp_path / "missing"))
+    found = sync(
+        clones.ours,
+        kinds=BOTH,
+        remote=str(tmp_path / "missing"),
+        environment=NO_ENVIRONMENT,
+    )
     assert isinstance(found, Refused)
     assert found.kind == LATEST
 
@@ -193,6 +221,7 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync"),
+            environment=NO_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
         == OK
@@ -201,7 +230,57 @@ def test_the_notes_sync_command_shares_the_recordings(clones: Clones) -> None:
     assert (
         main(
             ("--repo", clones.ours.workdir, "notes", "sync", "nowhere"),
+            environment=NO_ENVIRONMENT,
             open_application=FakeOpener(application=None),
         )
         == REFUSED
     )
+
+
+def test_a_first_sync_pushes_to_a_remote_without_notes(clones: Clones) -> None:
+    _latest(clones.ours).put(_about(clones.ours, "first"), value=1)
+    assert _tip(clones.remote, LATEST) is None
+    kinds = FrozenList((LATEST,))
+    assert sync(
+        clones.ours, kinds=kinds, remote="origin", environment=NO_ENVIRONMENT
+    ) == Synced(kinds=kinds)
+    assert _tip(clones.remote, LATEST) == _tip(clones.ours, LATEST)
+
+
+def test_https_without_a_token_is_refused(clones: Clones) -> None:
+    _latest(clones.ours).put(_about(clones.ours, "a"), value=1)
+    assert sync(
+        clones.ours, kinds=BOTH, remote=HTTPS, environment=NO_ENVIRONMENT
+    ) == Refused(kind=LATEST, reason=UNSIGNED_HTTPS)
+
+
+@pytest.mark.parametrize("name", FrozenList(("GH_TOKEN", "GITHUB_TOKEN")))
+def test_https_with_a_token_signs_in_as_an_access_token(
+    clones: Clones, name: str
+) -> None:
+    found = credentials(
+        clones.ours.remotes.create_anonymous(HTTPS),
+        environment=FrozenOrderedDict(((name, FAKE_ACCESS),)),
+    )
+    assert isinstance(found, RemoteCallbacks)
+    assert isinstance(found.credentials, UserPass)
+    assert found.credentials.credential_tuple == (ACCESS_USER, FAKE_ACCESS)
+
+
+@pytest.mark.parametrize(
+    ("url", "user"),
+    FrozenList((
+        ("git@github.com:example/notes.git", "git"),
+        ("ssh://deploy@example.com/notes.git", "deploy"),
+        ("ssh://example.com/notes.git", "git"),
+    )),
+)
+def test_ssh_uses_the_agent(clones: Clones, url: str, user: str) -> None:
+    found = credentials(
+        clones.ours.remotes.create_anonymous(url),
+        environment=FrozenOrderedDict((("GH_TOKEN", FAKE_ACCESS),)),
+    )
+    assert isinstance(found, RemoteCallbacks)
+    assert isinstance(found.credentials, KeypairFromAgent)
+    named, _, _, _ = found.credentials.credential_tuple
+    assert named == user

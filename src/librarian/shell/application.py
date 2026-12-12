@@ -958,12 +958,19 @@ class Librarian:
         return chosen
 
 
-def sync_notes(start: Path, *, remote: str) -> Synced | Refused | None:
+def sync_notes(
+    start: Path, *, remote: str, environment: Mapping[str, str]
+) -> Synced | Refused | None:
     match Checkout.at(start):
         case None:
             return None
         case checkout:
-            return sync(checkout.repository, kinds=KINDS, remote=remote)
+            return sync(
+                checkout.repository,
+                kinds=KINDS,
+                remote=remote,
+                environment=environment,
+            )
 
 
 def worktrees[T](

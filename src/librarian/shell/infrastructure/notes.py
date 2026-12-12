@@ -1,8 +1,19 @@
 from typing import Final, Protocol, final
-lazy from collections.abc import Iterator, Sequence
+lazy from collections.abc import Iterator, Mapping, Sequence
 
 from pydantic import TypeAdapter, ValidationError
-from pygit2 import Blob, Commit, GitError, Oid, Repository, Signature, Tree
+from pygit2 import (
+    Blob,
+    Commit,
+    GitError,
+    KeypairFromAgent,
+    Oid,
+    RemoteCallbacks,
+    Repository,
+    Signature,
+    Tree,
+    UserPass,
+)
 from pygit2.enums import FileMode
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -19,6 +30,10 @@ MERGED: Final = "Merge notes"
 RECORDINGS: Final = Kind(name="recordings", merge=Replace())
 KINDS: Final = (RECORDINGS,)
 RECORDING_WIRE: Final = TypeAdapter(WireRecording)
+TOKENS: Final = ("GH_TOKEN", "GITHUB_TOKEN")
+ACCESS_USER: Final = "x-access-token"
+SSH_USER: Final = "git"
+UNSIGNED_HTTPS: Final = "set GH_TOKEN or GITHUB_TOKEN to sync notes over https"
 
 
 def _ref(kind: Kind) -> str:
@@ -98,10 +113,50 @@ class Rejected:
     reason: str
 
 
+@final
+@record
+class Connection:
+    remote: Remote
+    callbacks: RemoteCallbacks
+
+
 class Push(Protocol):
     def __call__(
-        self, remote: Remote, *, ref: str, tip: Oid
+        self, connection: Connection, *, ref: str, tip: Oid
     ) -> Rejected | None: ...
+
+
+def _ssh_user(url: str) -> str | None:
+    if url.startswith("ssh://"):
+        host, _, _ = url.removeprefix("ssh://").partition("/")
+        user, at, _ = host.rpartition("@")
+        return user if at and user else SSH_USER
+    if "://" in url:
+        return None
+    before, colon, _ = url.partition(":")
+    if not colon or "/" in before:
+        return None
+    user, at, _ = before.rpartition("@")
+    return user if at and user else SSH_USER
+
+
+def credentials(
+    remote: Remote, *, environment: Mapping[str, str]
+) -> RemoteCallbacks | Rejected:
+    url = remote.url or ""
+    tokens = (environment.get(name) for name in TOKENS)
+    token = next((each for each in tokens if each), None)
+    user = _ssh_user(url)
+    try:
+        if url.startswith("https://"):
+            if token is None:
+                return Rejected(reason=UNSIGNED_HTTPS)
+            return RemoteCallbacks(credentials=UserPass(ACCESS_USER, token))
+        if user is not None:
+            return RemoteCallbacks(credentials=KeypairFromAgent(user))
+        return RemoteCallbacks()
+    except GitError as failed:
+        return Rejected(reason=str(failed))
 
 
 def _tip(repository: Repository, *, ref: str) -> Oid | None:
@@ -109,16 +164,17 @@ def _tip(repository: Repository, *, ref: str) -> Oid | None:
     return found.peel(Commit).id if found is not None else None
 
 
-def _advertised(remote: Remote, *, ref: str) -> Oid | None:
-    return next(
-        (head.oid for head in remote.list_heads() if head.name == ref), None
-    )
+def _advertised(connection: Connection, *, ref: str) -> Oid | None:
+    heads = connection.remote.list_heads(callbacks=connection.callbacks)
+    return next((head.oid for head in heads if head.name == ref), None)
 
 
-def pushed(remote: Remote, *, ref: str, tip: Oid) -> Rejected | None:
+def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
     try:
-        remote.push(list[str]((f"{ref}:{ref}",)))
-        kept = _advertised(remote, ref=ref)
+        connection.remote.push(
+            list[str]((f"{ref}:{ref}",)), callbacks=connection.callbacks
+        )
+        kept = _advertised(connection, ref=ref)
     except GitError as failed:
         return Rejected(reason=str(failed))
     if kept == tip:
@@ -176,9 +232,15 @@ def _merge(repository: Repository, *, kind: Kind, incoming: Oid) -> None:
     )
 
 
-def _fetched(repository: Repository, *, remote: Remote, kind: Kind) -> None:
+def _fetched(
+    repository: Repository, *, connection: Connection, kind: Kind
+) -> None:
+    if _advertised(connection, ref=_ref(kind)) is None:
+        return
     incoming = _incoming(kind)
-    _ = remote.fetch(list[str]((f"{_ref(kind)}:{incoming}",)))
+    _ = connection.remote.fetch(
+        list[str]((f"{_ref(kind)}:{incoming}",)), callbacks=connection.callbacks
+    )
     found = _tip(repository, ref=incoming)
     if found is None:
         return
@@ -189,19 +251,19 @@ def _fetched(repository: Repository, *, remote: Remote, kind: Kind) -> None:
 def _shared(
     repository: Repository,
     *,
-    remote: Remote,
+    connection: Connection,
     kind: Kind,
     push: Push,
     attempts: int,
 ) -> Refused | None:
     try:
-        _fetched(repository, remote=remote, kind=kind)
+        _fetched(repository, connection=connection, kind=kind)
     except GitError as failed:
         return Refused(kind=kind, reason=str(failed))
     tip = _tip(repository, ref=_ref(kind))
     if tip is None:
         return None
-    match push(remote, ref=_ref(kind), tip=tip):
+    match push(connection, ref=_ref(kind), tip=tip):
         case None:
             return None
         case Rejected(reason=reason) if attempts <= 1:
@@ -209,7 +271,7 @@ def _shared(
         case _:
             return _shared(
                 repository,
-                remote=remote,
+                connection=connection,
                 kind=kind,
                 push=push,
                 attempts=attempts - 1,
@@ -217,7 +279,11 @@ def _shared(
 
 
 def synced_through(
-    repository: Repository, *, kinds: Sequence[Kind], remote: Remote, push: Push
+    repository: Repository,
+    *,
+    kinds: Sequence[Kind],
+    connection: Connection,
+    push: Push,
 ) -> Synced | Refused:
     refusals = (
         refused
@@ -225,7 +291,7 @@ def synced_through(
         if (
             refused := _shared(
                 repository,
-                remote=remote,
+                connection=connection,
                 kind=kind,
                 push=push,
                 attempts=ATTEMPTS,
@@ -242,11 +308,21 @@ def _remote(repository: Repository, *, name: str) -> Remote:
 
 
 def sync(
-    repository: Repository, *, kinds: Sequence[Kind], remote: str
+    repository: Repository,
+    *,
+    kinds: Sequence[Kind],
+    remote: str,
+    environment: Mapping[str, str],
 ) -> Synced | Refused:
-    return synced_through(
-        repository,
-        kinds=kinds,
-        remote=_remote(repository, name=remote),
-        push=pushed,
-    )
+    found = _remote(repository, name=remote)
+    match credentials(found, environment=environment):
+        case Rejected(reason=reason):
+            refusals = (Refused(kind=kind, reason=reason) for kind in kinds)
+            return next(refusals, Synced(kinds=FrozenList(kinds)))
+        case callbacks:
+            return synced_through(
+                repository,
+                kinds=kinds,
+                connection=Connection(remote=found, callbacks=callbacks),
+                push=pushed,
+            )
