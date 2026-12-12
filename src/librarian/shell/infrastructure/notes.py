@@ -116,8 +116,12 @@ class Rejected:
 @final
 @record
 class Connection:
-    remote: Remote
+    repository: Repository
+    remote: str
     callbacks: RemoteCallbacks
+
+    def fresh_remote(self) -> Remote:
+        return _remote(self.repository, name=self.remote)
 
 
 class Push(Protocol):
@@ -165,13 +169,13 @@ def _tip(repository: Repository, *, ref: str) -> Oid | None:
 
 
 def _advertised(connection: Connection, *, ref: str) -> Oid | None:
-    heads = connection.remote.list_heads(callbacks=connection.callbacks)
+    heads = connection.fresh_remote().list_heads(callbacks=connection.callbacks)
     return next((head.oid for head in heads if head.name == ref), None)
 
 
 def pushed(connection: Connection, *, ref: str, tip: Oid) -> Rejected | None:
     try:
-        connection.remote.push(
+        connection.fresh_remote().push(
             list[str]((f"{ref}:{ref}",)), callbacks=connection.callbacks
         )
         kept = _advertised(connection, ref=ref)
@@ -238,7 +242,7 @@ def _fetched(
     if _advertised(connection, ref=_ref(kind)) is None:
         return
     incoming = _incoming(kind)
-    _ = connection.remote.fetch(
+    _ = connection.fresh_remote().fetch(
         list[str]((f"{_ref(kind)}:{incoming}",)), callbacks=connection.callbacks
     )
     found = _tip(repository, ref=incoming)
@@ -314,8 +318,9 @@ def sync(
     remote: str,
     environment: Mapping[str, str],
 ) -> Synced | Refused:
-    found = _remote(repository, name=remote)
-    match credentials(found, environment=environment):
+    match credentials(
+        _remote(repository, name=remote), environment=environment
+    ):
         case Rejected(reason=reason):
             refusals = (Refused(kind=kind, reason=reason) for kind in kinds)
             return next(refusals, Synced(kinds=FrozenList(kinds)))
@@ -323,6 +328,8 @@ def sync(
             return synced_through(
                 repository,
                 kinds=kinds,
-                connection=Connection(remote=found, callbacks=callbacks),
+                connection=Connection(
+                    repository=repository, remote=remote, callbacks=callbacks
+                ),
                 push=pushed,
             )

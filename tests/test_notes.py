@@ -184,11 +184,12 @@ def test_a_push_the_moved_remote_rejects_is_retried(clones: Clones) -> None:
         log.add("pushed", "rejected" if found is not None else "accepted")
         return found
 
-    origin = next(each for each in clones.ours.remotes if each.name == "origin")
     assert synced_through(
         clones.ours,
         kinds=kinds,
-        connection=Connection(remote=origin, callbacks=RemoteCallbacks()),
+        connection=Connection(
+            repository=clones.ours, remote="origin", callbacks=RemoteCallbacks()
+        ),
         push=moving,
     ) == Synced(kinds=kinds)
     assert log.calls == FrozenList((
