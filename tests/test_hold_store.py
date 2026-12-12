@@ -42,7 +42,7 @@ VAT: Final = symbol("billing.py::Invoice.vat")
 INVOICE: Final = symbol("billing.py::Invoice")
 A: Final = AgentName("a")
 BILLING_PY: Final = repo_path("billing.py")
-STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"4ea08b0e166c402e","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":""}'
+STORED_TERMS: Final = '{"edits":[{"target":{"kind":"function","id":"billing.py::total","parent":null,"span":{"start":{"line":6,"column":0},"end":{"line":7,"column":38}},"name_at":{"line":6,"column":4},"signature":"72d5554a2f0463b0","body":"6f7845ec2342dbd7"},"aspect":"body"}],"reads":[{"path":"billing.py"}],"intent":""}'
 
 
 def _session() -> KeySession:

@@ -49,6 +49,7 @@ class LanguageSpec:
     member_fields: FrozenOrderedDict[str, str] = NO_FIELDS
     identifier_types: FrozenOrderedSet[str] = IDENTIFIERS
     import_types: FrozenOrderedSet[str] = NO_TYPES
+    literal_types: FrozenOrderedSet[str] = NO_TYPES
     naming: Naming = Naming.NAME_FIELD
     body_field: str = "body"
     name_field: str = "name"
@@ -73,6 +74,7 @@ PYTHON: Final = LanguageSpec(
         "import_from_statement",
         "future_import_statement",
     )),
+    literal_types=FrozenOrderedSet(("string",)),
 )
 
 TYPESCRIPT: Final = LanguageSpec(
@@ -125,6 +127,7 @@ TYPESCRIPT: Final = LanguageSpec(
         "type_identifier",
     )),
     import_types=FrozenOrderedSet(("import_statement",)),
+    literal_types=FrozenOrderedSet(("string", "template_string")),
 )
 
 TSX: Final = replace(
@@ -165,6 +168,11 @@ RUST: Final = LanguageSpec(
     import_types=FrozenOrderedSet((
         "use_declaration",
         "extern_crate_declaration",
+    )),
+    literal_types=FrozenOrderedSet((
+        "string_literal",
+        "raw_string_literal",
+        "char_literal",
     )),
     naming=Naming.RUST_IMPL,
 )

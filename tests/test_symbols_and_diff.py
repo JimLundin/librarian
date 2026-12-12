@@ -1,6 +1,6 @@
 from typing import Final
 
-from std.collections import FrozenOrderedDict, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.check import proposed
 from librarian.core.diff import (
@@ -149,3 +149,85 @@ def test_new_file() -> None:
     assert (symbol("new.py::f"), SymbolAdded) in FrozenOrderedSet(
         (c.symbol_id, type(c)) for c in changes
     )
+
+
+SAME_NAMED: Final = """\
+from typing import overload
+
+class C:
+    @property
+    def x(self) -> int:
+        return 1
+
+    @x.setter
+    def x(self, value: int) -> None:
+        self._x = value
+
+@overload
+def g(a: int) -> int: ...
+@overload
+def g(a: str) -> str: ...
+def g(a: int | str) -> int | str:
+    return a
+"""
+RUST_IMPLS: Final = """\
+impl Foo {
+    const A: u8 = 1;
+}
+impl Foo {
+    const B: u8 = 2;
+}
+"""
+JOIN: Final = 'def join(sep: str = " ") -> str:\n    return sep\n'
+
+
+def changed(path: str, *, old: str, new: str) -> FrozenList[Change]:
+    return proposed(repo_path(path), old=old.encode(), new=new.encode()).changes
+
+
+def test_a_getter_edit_with_a_setter_is_a_body_change() -> None:
+    new = SAME_NAMED.replace("return 1", "return 2")
+    assert changed("p.py", old=SAME_NAMED, new=new) == FrozenList((
+        BodyChanged(symbol_id=symbol("p.py::C.x"), parent=symbol("p.py::C")),
+    ))
+
+
+def test_an_overload_stub_edit_is_a_signature_change() -> None:
+    new = SAME_NAMED.replace(
+        "def g(a: int) -> int: ...", "def g(a: int, b: int = 0) -> int: ..."
+    )
+    assert changed("p.py", old=SAME_NAMED, new=new) == FrozenList((
+        SignatureChanged(symbol_id=symbol("p.py::g"), parent=symbol("p.py::")),
+    ))
+
+
+def test_same_named_definitions_span_all_of_them() -> None:
+    found = entry(
+        extract(repo_path("p.py"), source=SAME_NAMED.encode()),
+        symbol("p.py::C.x"),
+    )
+    assert isinstance(found, Function)
+    assert (found.span.start.line, found.span.end.line) == (4, 10)
+
+
+def test_an_earlier_rust_impl_block_edit_is_a_change() -> None:
+    new = RUST_IMPLS.replace("A: u8 = 1", "A: u8 = 3")
+    assert changed("lib.rs", old=RUST_IMPLS, new=new) == FrozenList((
+        BodyChanged(
+            symbol_id=symbol("lib.rs::impl Foo"), parent=symbol("lib.rs::")
+        ),
+    ))
+
+
+def test_whitespace_inside_a_default_string_is_a_signature_change() -> None:
+    new = JOIN.replace('" "', '""')
+    assert changed("j.py", old=JOIN, new=new) == FrozenList((
+        SignatureChanged(
+            symbol_id=symbol("j.py::join"), parent=symbol("j.py::")
+        ),
+    ))
+
+
+def test_whitespace_around_a_default_string_is_not_a_change() -> None:
+    new = JOIN.replace('sep: str = " "', 'sep : str=" " ')
+    assert not changed("j.py", old=JOIN, new=new)

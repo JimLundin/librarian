@@ -1,15 +1,17 @@
+from dataclasses import replace
 from enum import StrEnum, auto
 from functools import total_ordering
 from hashlib import sha256
 from itertools import chain, pairwise
 from typing import Final, NewType, assert_never, final, override
-lazy from collections.abc import Callable, Sequence
+lazy from collections.abc import Callable, Iterator, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 from tree_sitter import Node
 
 from librarian.core.digests import Digest
+from librarian.core.grouping import group
 from librarian.core.languages import (
     LanguageSpec,
     Naming,
@@ -396,16 +398,90 @@ def _hash(data: bytes) -> Digest:
     return Digest(sha256(data).hexdigest()[:16])
 
 
-def _normalize(data: bytes) -> bytes:
-    return b"".join(data.split())
-
-
 def _bytes(node: Node, *, source: bytes) -> bytes:
     return source[node.start_byte : node.end_byte]
 
 
+def _tokens(
+    node: Node, *, start: int, end: int, spec: LanguageSpec
+) -> Iterator[Node]:
+    if node.end_byte <= start or node.start_byte >= end:
+        return
+    if node.type in spec.literal_types or not node.children:
+        yield node
+        return
+    for child in node.children:
+        yield from _tokens(child, start=start, end=end, spec=spec)
+
+
+def _enclosing(node: Node, *, start: int) -> Node:
+    match node.parent:
+        case Node() as parent if node.start_byte > start:
+            return _enclosing(parent, start=start)
+        case _:
+            return node
+
+
+def _normalized(
+    node: Node, *, start: int, end: int, spec: LanguageSpec, source: bytes
+) -> bytes:
+    return b" ".join(
+        source[max(token.start_byte, start) : min(token.end_byte, end)]
+        for token in _tokens(
+            _enclosing(node, start=start), start=start, end=end, spec=spec
+        )
+    )
+
+
+def _joined(digests: Sequence[Digest]) -> Digest:
+    return _hash("\n".join(digests).encode())
+
+
+def _spanning(definitions: Sequence[Symbol], *, last: Declaration) -> Span:
+    return Span(
+        start=next(
+            (found.span.start for found in declarations(definitions)),
+            last.span.start,
+        ),
+        end=last.span.end,
+    )
+
+
+def _folded(definitions: Sequence[Symbol]) -> Symbol:
+    *earlier, last = definitions
+    if not earlier:
+        return last
+    signature = _joined(FrozenList(map(signature_of, definitions)))
+    body = _joined(FrozenList(map(body_of, definitions)))
+    match last:
+        case Function() | Class() | Constant():
+            return replace(
+                last,
+                span=_spanning(definitions, last=last),
+                signature=signature,
+                body=body,
+            )
+        case Contract() | Alias():
+            return replace(
+                last,
+                span=_spanning(definitions, last=last),
+                signature=_joined((signature, body)),
+            )
+        case TopLevel():
+            return replace(last, body=body)
+        case File():
+            return replace(last, content=body)
+        case _:
+            assert_never(last)
+
+
 def keyed(symbols: Sequence[Symbol]) -> FrozenOrderedDict[SymbolId, Symbol]:
-    return FrozenOrderedDict((symbol.id, symbol) for symbol in symbols)
+    return FrozenOrderedDict(
+        (sid, _folded(FrozenList(definitions)))
+        for sid, definitions in group(
+            FrozenList((symbol.id, symbol) for symbol in symbols)
+        ).items()
+    )
 
 
 @final
@@ -617,7 +693,15 @@ def _declared(
 
 
 def _signature(declaring: Declaring, *, end: int) -> Digest:
-    return _hash(_normalize(declaring.source[declaring.start.start_byte : end]))
+    return _hash(
+        _normalized(
+            declaring.syntax.node,
+            start=declaring.start.start_byte,
+            end=end,
+            spec=declaring.spec,
+            source=declaring.source,
+        )
+    )
 
 
 def _header_end(syntax: DeclarationSyntax) -> int:
@@ -698,12 +782,16 @@ def _constant(declaring: Declaring) -> FrozenList[Symbol]:
             span=declaring.span,
             name_at=declaring.name_at,
             signature=_hash(
-                _normalize(
-                    b":".join(
-                        _bytes(node, source=source)
-                        for node in declared
-                        if node is not None
+                b":".join(
+                    _normalized(
+                        node,
+                        start=node.start_byte,
+                        end=node.end_byte,
+                        spec=declaring.spec,
+                        source=source,
                     )
+                    for node in declared
+                    if node is not None
                 )
             ),
             body=_hash(

@@ -111,7 +111,7 @@ def test_python_symbols_have_exact_spans_and_hashes() -> None:
                 end=Position(line=14, column=28),
             ),
             Position(line=13, column=8),
-            (digest(b"defm(self):"), joined(b"return self.n().o(p)")),
+            (digest(b"def m ( self ) :"), joined(b"return self.n().o(p)")),
         ),
         Class(
             id=symbol("a.py::A"),
@@ -121,7 +121,7 @@ def test_python_symbols_have_exact_spans_and_hashes() -> None:
                 end=Position(line=14, column=28),
             ),
             name_at=Position(line=9, column=6),
-            signature=digest(b"@decoclassA(B):"),
+            signature=digest(b"@ deco class A ( B ) :"),
             body=joined(b"z = 1", b"w = 2"),
         ),
         function(
@@ -132,7 +132,7 @@ def test_python_symbols_have_exact_spans_and_hashes() -> None:
                 end=Position(line=17, column=13),
             ),
             Position(line=17, column=4),
-            (digest(b"deff():"), joined(b"pass")),
+            (digest(b"def f ( ) :"), joined(b"pass")),
         ),
         TopLevel(
             path=PY_PATH,
@@ -308,7 +308,7 @@ def test_later_declarator_spans_only_itself() -> None:
             start=Position(line=1, column=19), end=Position(line=1, column=48)
         ),
         name_at=Position(line=1, column=19),
-        signature=digest(b"q=function()"),
+        signature=digest(b"q = function ( )"),
         body=joined(b"{ return 2; }"),
     )
     match entry(found, symbol("b.ts::p")):
