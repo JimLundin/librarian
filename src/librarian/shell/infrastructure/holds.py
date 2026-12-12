@@ -222,19 +222,19 @@ def _terms(terms: Terms) -> str:
     return TERMS.dump_json(_wire_terms(terms)).decode()
 
 
-def _revise(db: Connection, *, old: Held, new: Held | None) -> int:
+def _revise(db: Connection, *, old: Held, new: Held | None) -> bool:
     match new:
         case None:
             _ = db.execute("DELETE FROM holds WHERE id = ?", (old.id,))
-            return old.terms.size
+            return True
         case _ if new != old:
             _ = db.execute(
                 "UPDATE holds SET terms = ?, fingerprint = ? WHERE id = ?",
                 (_terms(new.terms), new.fingerprint, old.id),
             )
-            return old.terms.size - new.terms.size
+            return True
         case _:
-            return 0
+            return False
 
 
 @final
