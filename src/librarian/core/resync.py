@@ -183,6 +183,7 @@ def resynced(
         ),
         added=FrozenList((symbol.id.path, symbol) for symbol in rows.symbols),
     )
+    symbols = FrozenOrderedSet(chain.from_iterable(defines.values()))
     imports = FrozenOrderedDict(
         chain(
             (
@@ -201,7 +202,8 @@ def resynced(
             configs=Configs.of(
                 configs.settings, imports=imports, environment=environment
             ),
-            symbols=FrozenOrderedSet(chain.from_iterable(defines.values())),
+            symbols=symbols,
+            ids=FrozenOrderedSet(symbol.id for symbol in symbols),
             defines=defines,
             uses=regrouped(
                 graph.uses,

@@ -128,14 +128,14 @@ def test_uses_takes_one_step() -> None:
 def test_a_closure_of_uses_follows_edges_of_the_kinds_transitively() -> None:
     assert _selected(
         Closure(step=Uses(of=One(symbol=RUN), within=EVERYTHING, kinds=CALLS))
-    ) == (FrozenList((HELPER, LEAF)))
+    ) == (FrozenList((LEAF, HELPER)))
     assert _selected(
         Closure(
             step=Uses(
                 of=One(symbol=RUN), within=EVERYTHING, kinds=CALLS_AND_TYPES
             )
         )
-    ) == (FrozenList((HELPER, LEAF, MODEL)))
+    ) == (FrozenList((LEAF, MODEL, HELPER)))
 
 
 def test_a_closure_of_uses_stays_inside_within() -> None:
@@ -143,6 +143,14 @@ def test_a_closure_of_uses_stays_inside_within() -> None:
     assert _selected(
         Closure(step=Uses(of=One(symbol=TEST_RUN), within=within, kinds=CALLS))
     ) == (FrozenList((RUN, HELPER)))
+
+
+def test_a_closure_of_uses_stays_inside_a_directory_of_another_tree() -> None:
+    other = file_tree(FrozenList((repo_path("src/a.py"),)))
+    within = Defines(of=Under(directory=tracked_directory(other, "src")))
+    assert _selected(
+        Closure(step=Uses(of=One(symbol=TEST_RUN), within=within, kinds=CALLS))
+    ) == (FrozenList((RUN,)))
 
 
 def test_used_by_takes_one_step() -> None:
