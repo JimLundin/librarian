@@ -441,7 +441,7 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=2.3" },
     { name = "pydantic", specifier = ">=2.14" },
     { name = "pygit2", specifier = ">=1.21" },
-    { name = "std", git = "https://github.com/orchestra-dev/std.git?rev=885bd56e790c2d929ae984c7492f457bc3524ca8" },
+    { name = "std", git = "https://github.com/orchestra-dev/std.git?rev=410d883b4f7fe77433eeec6f9f904348d48d275b" },
     { name = "tree-sitter", specifier = ">=0.23" },
     { name = "tree-sitter-python", specifier = ">=0.23" },
     { name = "tree-sitter-rust", specifier = ">=0.23" },
@@ -966,7 +966,7 @@ wheels = [
 [[package]]
 name = "std"
 version = "0.1.0"
-source = { git = "https://github.com/orchestra-dev/std.git?rev=885bd56e790c2d929ae984c7492f457bc3524ca8#885bd56e790c2d929ae984c7492f457bc3524ca8" }
+source = { git = "https://github.com/orchestra-dev/std.git?rev=410d883b4f7fe77433eeec6f9f904348d48d275b#410d883b4f7fe77433eeec6f9f904348d48d275b" }
 dependencies = [
     { name = "pydantic" },
 ]

@@ -4,7 +4,7 @@ from functools import partial
 from typing import Final, Never, TypedDict
 
 from std.collections import FrozenList, FrozenOrderedDict
-from std.decode import decode_json, decode_toml, validate
+from std.decode import decoded_json, decoded_toml, validated
 from std.result import Ok, Result
 from std.schema import JsonValue, Malformed, TomlValue
 
@@ -326,13 +326,13 @@ def read_manifest(
 ) -> Manifest | None:
     match path.name:
         case "Cargo.toml":
-            decoded = validate(value, schema=CargoToml)
+            decoded = validated(value, schema=CargoToml)
             return _converted(decoded, convert=partial(_cargo, path=path))
         case "pyproject.toml":
-            decoded = validate(value, schema=Pyproject)
+            decoded = validated(value, schema=Pyproject)
             return _converted(decoded, convert=partial(_uv, path=path))
         case "package.json":
-            decoded = validate(value, schema=PackageJson)
+            decoded = validated(value, schema=PackageJson)
             return _converted(decoded, convert=partial(_npm, path=path))
         case _:
             return None
@@ -349,8 +349,8 @@ def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
 def read_config(path: RepoPath, *, text: str) -> ConfigValue | None:
     match config_format(path):
         case ConfigFormat.TOML:
-            return _value(decode_toml(text, schema=Mapping[str, TomlValue]))
+            return _value(decoded_toml(text, schema=Mapping[str, TomlValue]))
         case ConfigFormat.JSON:
-            return _value(decode_json(text, schema=Mapping[str, JsonValue]))
+            return _value(decoded_json(text, schema=Mapping[str, JsonValue]))
         case None:
             return None
