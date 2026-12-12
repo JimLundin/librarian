@@ -26,7 +26,14 @@ from librarian.core.graph import (
     step,
 )
 from librarian.core.holds import Commit
-from librarian.core.imports import ImportedPath
+from librarian.core.imports import (
+    WHOLE_MODULE,
+    Anchor,
+    ImportedPath,
+    ImportUsers,
+    UsedBy,
+    WholeModule,
+)
 from librarian.core.recordings import Recording
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.scip import (
@@ -83,7 +90,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "11"
+SCHEMA_VERSION: Final = "12"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -139,6 +146,7 @@ CREATE TABLE IF NOT EXISTS graph_imports (
     path   TEXT NOT NULL,
     target TEXT NOT NULL,
     anchor TEXT NOT NULL,
+    users  TEXT,
     PRIMARY KEY (path, target, anchor)
 ) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_fixtures (
@@ -475,6 +483,36 @@ class SymbolImportRow:
 
 @final
 @record
+class ImportedPathRow:
+    path: str
+    target: str
+    anchor: Anchor
+    users: Json[Listed[WireId]] | None
+
+    @property
+    def imported(self) -> ImportedPath:
+        return ImportedPath(
+            path=self.path,
+            target=self.target,
+            anchor=self.anchor,
+            users=UsedBy(symbols=FrozenOrderedSet(self.users))
+            if self.users is not None
+            else WHOLE_MODULE,
+        )
+
+
+def _stored_users(users: ImportUsers) -> str | None:
+    match users:
+        case WholeModule():
+            return None
+        case UsedBy(symbols=symbols):
+            return dumps(FrozenList(map(str, symbols)))
+        case _:
+            assert_never(users)
+
+
+@final
+@record
 class FixtureRow:
     id: WireId
     name: str
@@ -581,7 +619,7 @@ type EdgeRows = Listed[EdgeRow]
 EDGES: Final = TypeAdapter[EdgeRows](EdgeRows)
 type SymbolImportRows = Listed[SymbolImportRow]
 SYMBOL_IMPORTS: Final = TypeAdapter[SymbolImportRows](SymbolImportRows)
-type ImportedPathRows = Listed[ImportedPath]
+type ImportedPathRows = Listed[ImportedPathRow]
 IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
 type FixtureRows = Listed[FixtureRow]
 FIXTURES: Final = TypeAdapter[FixtureRows](FixtureRows)
@@ -760,9 +798,9 @@ def _insert(db: Connection, *, files: Sequence[ReadFile]) -> None:
         ),
     )
     _ = db.executemany(
-        "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?)",
+        "INSERT OR IGNORE INTO graph_imports VALUES (?, ?, ?, ?)",
         (
-            (row.path, row.target, row.anchor.value)
+            (row.path, row.target, row.anchor.value, _stored_users(row.users))
             for _, contents in found
             for row in contents.imports
         ),
@@ -945,12 +983,13 @@ def _file_imports(
 def _imported(
     db: Connection, *, within: str | None
 ) -> FrozenList[ImportedPath]:
-    return fetch(
+    rows = fetch(
         db,
         adapter=IMPORTED_PATHS,
-        sql="SELECT path, target, anchor FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
+        sql="SELECT path, target, anchor, users FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
         parameters=(within, within),
     )
+    return FrozenList(row.imported for row in rows)
 
 
 @final

@@ -565,7 +565,8 @@ class FakeGraph:
         imported = FrozenList(
             found
             for file in self._files.values()
-            for found in imported_paths(file.path, source=file.data)
+            if isinstance(path := parse_path(file.path), RepoPath)
+            for found in imported_paths(path, source=file.data)
         )
         return import_rows(
             imported,

@@ -31,7 +31,7 @@ from librarian.core.tree import (
     parse_path,
 )
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.imports import ThirdParty
+lazy from librarian.core.imports import PartyUsers
 lazy from librarian.core.lockfiles import Configs
 lazy from librarian.core.settings import ConfigKey, KeyPath
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -221,7 +221,7 @@ class FileImport:
 @record
 class ImportRows:
     files: FrozenList[FileImport]
-    third_party: FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]
+    third_party: FrozenOrderedDict[str, PartyUsers]
 
 
 @final
@@ -429,22 +429,23 @@ def _by_path(
     )
 
 
-def _paths(nodes: OrderedSet[Node]) -> FrozenOrderedSet[RepoPath]:
-    return FrozenOrderedSet(
-        chain(
-            (file.path for file in files_of(nodes)),
-            (symbol.id.path for symbol in symbols_of(nodes)),
-        )
-    )
-
-
 def _locked(
     selection: Locked, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
+    nodes = _select(selection.of, tree=tree, graph=graph)
+    configs = graph.configs
+    keys = chain(
+        chain.from_iterable(
+            configs.locks_of(file.path).whole for file in files_of(nodes)
+        ),
+        chain.from_iterable(
+            configs.locks_of(symbol.id.path).of(symbol.id)
+            for symbol in symbols_of(nodes)
+        ),
+    )
     return FrozenOrderedSet(
         Setting(file=lockfile, path=key)
-        for path in _paths(_select(selection.of, tree=tree, graph=graph))
-        for found, key in graph.configs.locked.get(path, ())
+        for found, key in keys
         if isinstance(lockfile := tree.file(found), File)
     )
 

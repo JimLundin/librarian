@@ -4,7 +4,7 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
-from librarian.core.imports import Ecosystem, ThirdParty
+from librarian.core.imports import WHOLE_MODULE, Ecosystem, ThirdParty
 from librarian.core.keys import Key, KeySession
 from librarian.core.lockfiles import Configs
 from librarian.core.selection import Graph, import_graph
@@ -31,9 +31,9 @@ from tools.pilot import (
     changed,
     governing,
     imports_module,
-    in_files,
     key_paths,
     keyed,
+    module_bodies,
     outcomes,
     render,
     ruff_config_for,
@@ -179,13 +179,13 @@ def test_the_edited_function_is_a_top_level_source_function_called_elsewhere() -
     )
 
 
-def test_subjects_in_files_are_those_whose_file_is_listed() -> None:
+def test_module_bodies_are_the_top_levels_of_the_listed_files() -> None:
     subjects = FrozenList((
         *_subjects("tests/test_a.py", CALLER),
         *_subjects("a.py", SOURCE),
     ))
-    assert in_files(subjects, files=("tests/test_a.py",)) == _set(
-        "tests/test_a.py::test_f", "tests/test_a.py::<toplevel>"
+    assert module_bodies(subjects, files=("tests/test_a.py",)) == _set(
+        "tests/test_a.py::<toplevel>"
     )
 
 
@@ -293,8 +293,11 @@ def _configured(pyproject: str, lock: str) -> Keys:
             imports=FrozenOrderedDict((
                 (
                     repo_path("a.py"),
-                    FrozenOrderedSet((
-                        ThirdParty(ecosystem=Ecosystem.PYTHON, name="b"),
+                    FrozenOrderedDict((
+                        (
+                            ThirdParty(ecosystem=Ecosystem.PYTHON, name="b"),
+                            WHOLE_MODULE,
+                        ),
                     )),
                 ),
             )),

@@ -4,8 +4,11 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.graph import SymbolImport, file_imports
 from librarian.core.imports import (
+    WHOLE_MODULE,
     Anchor,
     ImportedPath,
+    ImportUsers,
+    UsedBy,
     imported_paths,
     resolved,
 )
@@ -63,7 +66,7 @@ WORKSPACE: Final = FrozenOrderedDict({
 
 def _reach(path: str, source: str) -> FrozenOrderedSet[str]:
     found = resolved(
-        imported_paths(path, source=source.encode()),
+        imported_paths(repo_path(path), source=source.encode()),
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
@@ -99,7 +102,7 @@ def test_a_package_directory_is_not_a_source_root() -> None:
 def test_relative_script_imports_resolve_with_or_without_an_extension() -> None:
     files = ("web/a.ts", "web/b.ts", "web/lib/index.tsx", "c.ts")
     found = resolved(
-        imported_paths("web/a.ts", source=SCRIPT.encode()),
+        imported_paths(repo_path("web/a.ts"), source=SCRIPT.encode()),
         files=files,
         packages=NO_PACKAGES,
     ).reach
@@ -119,7 +122,7 @@ def test_rust_uses_resolve_against_the_crate_and_its_modules() -> None:
         "util/src/e.rs",
     )
     found = resolved(
-        imported_paths("core/src/a/b.rs", source=RUST.encode()),
+        imported_paths(repo_path("core/src/a/b.rs"), source=RUST.encode()),
         files=files,
         packages=NO_PACKAGES,
     ).reach
@@ -150,7 +153,7 @@ def _workspace() -> PackageGraph:
 
 def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
     found = resolved(
-        imported_paths(APP, source=APP_SOURCE.encode()),
+        imported_paths(repo_path(APP), source=APP_SOURCE.encode()),
         files=FrozenList(WORKSPACE),
         packages=_workspace(),
     ).reach
@@ -166,7 +169,10 @@ def test_workspace_package_imports_resolve_to_their_entry_files() -> None:
 
 
 def test_a_file_without_a_grammar_imports_nothing() -> None:
-    assert imported_paths("notes.txt", source=b"import a\n") == FrozenList()
+    assert (
+        imported_paths(repo_path("notes.txt"), source=b"import a\n")
+        == FrozenList()
+    )
 
 
 def test_a_name_links_only_to_its_own_file_or_what_it_can_import() -> None:
@@ -198,7 +204,7 @@ def test_alias() -> None:
 def test_aliased_module_imports_link_their_module_files() -> None:
     path = "pkg/tests/test_a.py"
     reach = resolved(
-        imported_paths(path, source=ALIASED.encode()),
+        imported_paths(repo_path(path), source=ALIASED.encode()),
         files=FILES,
         packages=NO_PACKAGES,
     ).reach
@@ -212,10 +218,90 @@ def test_aliased_module_imports_link_their_module_files() -> None:
 
 
 def test_imported_paths_name_each_candidate_once() -> None:
-    found = imported_paths("a.py", source=b"import b\nimport b\n")
+    found = imported_paths(repo_path("a.py"), source=b"import b\nimport b\n")
+    users = UsedBy(symbols=FrozenOrderedSet((symbol("a.py::<toplevel>"),)))
     assert found == FrozenList((
-        ImportedPath(path="a.py", target="b.py", anchor=Anchor.SOURCES),
         ImportedPath(
-            path="a.py", target="b/__init__.py", anchor=Anchor.SOURCES
+            path="a.py", target="b.py", anchor=Anchor.SOURCES, users=users
+        ),
+        ImportedPath(
+            path="a.py",
+            target="b/__init__.py",
+            anchor=Anchor.SOURCES,
+            users=users,
         ),
     ))
+
+
+USERS: Final = """\
+import pytest
+from os import path as p
+from star import *
+
+
+def plain() -> None:
+    pass
+
+
+def raises() -> None:
+    with pytest.raises(ValueError):
+        pass
+
+
+class Case:
+    def joined(self) -> str:
+        return p.join("a")
+
+    def attribute(self) -> None:
+        self.pytest = 1
+"""
+SCRIPT_USERS: Final = """\
+import pad from "left-pad";
+import "effect";
+export function padded(): string { return pad(); }
+export function plain(): void {}
+"""
+RUST_USERS: Final = """\
+use serde_json::Value;
+use anyhow::*;
+fn valued() -> Value { todo!() }
+fn plain() {}
+"""
+
+
+def _users(path: str, source: str) -> FrozenOrderedDict[str, ImportUsers]:
+    return FrozenOrderedDict(
+        (found.target, found.users)
+        for found in imported_paths(repo_path(path), source=source.encode())
+    )
+
+
+def _used_by(*symbols: str) -> UsedBy:
+    return UsedBy(symbols=FrozenOrderedSet(map(symbol, symbols)))
+
+
+def test_an_import_is_used_by_the_symbols_naming_what_it_binds() -> None:
+    found = _users("a.py", USERS)
+    assert found.get("pytest.py") == _used_by(
+        "a.py::<toplevel>", "a.py::raises"
+    )
+    assert found.get("os.py") == _used_by(
+        "a.py::<toplevel>", "a.py::Case.joined"
+    )
+
+
+def test_a_star_import_reaches_the_whole_module() -> None:
+    assert _users("a.py", USERS).get("star.py") == WHOLE_MODULE
+
+
+def test_script_and_rust_imports_bind_names_or_reach_the_module() -> None:
+    script = _users("a.ts", SCRIPT_USERS)
+    rust = _users("src/a.rs", RUST_USERS)
+    assert script.get("left-pad") == _used_by(
+        "a.ts::<toplevel>", "a.ts::padded"
+    )
+    assert script.get("effect") == WHOLE_MODULE
+    assert rust.get("serde_json/src/lib.rs") == _used_by(
+        "src/a.rs::<toplevel>", "src/a.rs::valued"
+    )
+    assert rust.get("anyhow/src/lib.rs") == WHOLE_MODULE

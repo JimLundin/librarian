@@ -2,13 +2,20 @@ import re
 from itertools import chain
 from pathlib import PurePosixPath
 from typing import Final, TypeIs, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.grouping import group
-from librarian.core.imports import Ecosystem, ThirdParty
+from librarian.core.imports import (
+    Ecosystem,
+    ImportUsers,
+    PartyUsers,
+    ThirdParty,
+    UsedBy,
+    WholeModule,
+)
 from librarian.core.packages import PackageName
 from librarian.core.settings import (
     LOCKFILES,
@@ -21,6 +28,7 @@ from librarian.core.settings import (
 from librarian.core.tree import RepoPath, parse_path
 lazy from librarian.core.digests import Digest
 lazy from librarian.core.settings import Setting, SettingDigests
+lazy from librarian.core.symbols import SymbolId
 
 SEPARATORS: Final = re.compile(r"[-_.]+")
 MODULE_SUFFIXES: Final = FrozenOrderedSet((".py", ".so"))
@@ -32,7 +40,7 @@ ENTRY_DEPTH: Final = 2
 type Modules = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]
 
 NO_MODULES: Final = FrozenOrderedDict[str, FrozenOrderedSet[PackageName]]()
-NO_IMPORTS: Final = FrozenOrderedDict[RepoPath, FrozenOrderedSet[ThirdParty]]()
+NO_IMPORTS: Final = FrozenOrderedDict[RepoPath, PartyUsers]()
 
 
 @final
@@ -55,21 +63,42 @@ NO_ENVIRONMENT: Final = Environment(listing=FrozenList(), modules=NO_MODULES)
 
 type LockedKey = tuple[RepoPath, KeyPath]
 
+NO_KEYS: Final = FrozenOrderedSet[LockedKey]()
+
+
+@final
+@record
+class FileLocks:
+    module: FrozenOrderedSet[LockedKey]
+    used: FrozenOrderedDict[SymbolId, FrozenOrderedSet[LockedKey]]
+
+    @property
+    def whole(self) -> FrozenOrderedSet[LockedKey]:
+        return self.module | FrozenOrderedSet(
+            chain.from_iterable(self.used.values())
+        )
+
+    def of(self, symbol: SymbolId) -> FrozenOrderedSet[LockedKey]:
+        return self.module | self.used.get(symbol, NO_KEYS)
+
+
+NO_LOCKS: Final = FileLocks(module=NO_KEYS, used=FrozenOrderedDict())
+
 
 @final
 @record
 class Configs:
     settings: FrozenOrderedDict[RepoPath, SettingDigests]
-    imports: FrozenOrderedDict[RepoPath, FrozenOrderedSet[ThirdParty]]
+    imports: FrozenOrderedDict[RepoPath, PartyUsers]
     environment: Environment
-    locked: FrozenOrderedDict[RepoPath, FrozenOrderedSet[LockedKey]]
+    locked: FrozenOrderedDict[RepoPath, FileLocks]
 
     @classmethod
     def of(
         cls,
         settings: Mapping[RepoPath, SettingDigests],
         *,
-        imports: Mapping[RepoPath, FrozenOrderedSet[ThirdParty]] = NO_IMPORTS,
+        imports: Mapping[RepoPath, PartyUsers] = NO_IMPORTS,
         environment: Environment = NO_ENVIRONMENT,
     ) -> Configs:
         locks = FrozenList(
@@ -84,7 +113,7 @@ class Configs:
             locked=FrozenOrderedDict(
                 (
                     path,
-                    _locked(
+                    _file_locks(
                         path,
                         parties=parties,
                         locks=locks,
@@ -95,6 +124,9 @@ class Configs:
             ),
         )
 
+    def locks_of(self, path: RepoPath) -> FileLocks:
+        return self.locked.get(path, NO_LOCKS)
+
     def digest_of(self, setting: Setting) -> Digest | None:
         found = self.settings.get(setting.file.path)
         return found.get(setting.path) if found is not None else None
@@ -104,8 +136,8 @@ NO_CONFIGS: Final = Configs.of(NO_SETTINGS)
 
 
 def third_party_paths(
-    found: Mapping[str, FrozenOrderedSet[ThirdParty]],
-) -> FrozenOrderedDict[RepoPath, FrozenOrderedSet[ThirdParty]]:
+    found: Mapping[str, PartyUsers],
+) -> FrozenOrderedDict[RepoPath, PartyUsers]:
     return FrozenOrderedDict(
         (path, parties)
         for text, parties in found.items()
@@ -242,18 +274,57 @@ def _lock(
 def _locked(
     path: RepoPath,
     *,
-    parties: Iterable[ThirdParty],
+    party: ThirdParty,
     locks: Sequence[_Lock],
     environment: Environment,
 ) -> FrozenOrderedSet[LockedKey]:
-    governing = FrozenList(
-        (lock, party)
-        for party in parties
-        for lock in locks
-        if lock.governs(path, party=party)
-    )
     return FrozenOrderedSet(
         (lock.path, key)
-        for lock, party in governing
+        for lock in locks
+        if lock.governs(path, party=party)
         for key in lock.entries(party, environment=environment)
+    )
+
+
+def _file_locks(
+    path: RepoPath,
+    *,
+    parties: PartyUsers,
+    locks: Sequence[_Lock],
+    environment: Environment,
+) -> FileLocks:
+    keyed = FrozenList(
+        (
+            users,
+            _locked(path, party=party, locks=locks, environment=environment),
+        )
+        for party, users in parties.items()
+    )
+    return FileLocks(
+        module=FrozenOrderedSet(
+            key
+            for users, keys in keyed
+            if isinstance(users, WholeModule)
+            for key in keys
+        ),
+        used=_used(keyed),
+    )
+
+
+def _symbols(users: ImportUsers) -> FrozenOrderedSet[SymbolId]:
+    match users:
+        case UsedBy(symbols=symbols):
+            return symbols
+        case _:
+            return FrozenOrderedSet()
+
+
+def _used(
+    keyed: Sequence[tuple[ImportUsers, FrozenOrderedSet[LockedKey]]],
+) -> FrozenOrderedDict[SymbolId, FrozenOrderedSet[LockedKey]]:
+    by_symbol = FrozenList(
+        (symbol, keys) for users, keys in keyed for symbol in _symbols(users)
+    )
+    return group(
+        FrozenList((symbol, key) for symbol, keys in by_symbol for key in keys)
     )
