@@ -73,6 +73,7 @@ NO_PLAN: Final = IndexPlan(
     commands=FrozenList(),
     missing=FrozenList(),
     environment=None,
+    tsconfig=None,
 )
 REFRESHED: Final = Refresh(
     files=SyncReport(files=0, parsed=0, removed=0), reindexed=False

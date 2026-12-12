@@ -38,6 +38,7 @@ def test_rebuild_names_each_missing_indexer(
         commands=FrozenList(),
         missing=INDEXERS,
         environment=None,
+        tsconfig=None,
     )
     opener = FakeOpener(application=FakeApplication(plan=plan))
     assert (

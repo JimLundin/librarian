@@ -39,7 +39,14 @@ from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
-from librarian.core.indexers import IndexSource, configured, given, plan, stale
+from librarian.core.indexers import (
+    TSCONFIG,
+    IndexSource,
+    configured,
+    given,
+    plan,
+    stale,
+)
 from librarian.core.keys import KeySession
 from librarian.core.lockfiles import NO_ENVIRONMENT, Configs, third_party_paths
 from librarian.core.notices import AgentAt, by_others, since_base
@@ -101,7 +108,6 @@ lazy from librarian.core.tree import FileTree
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
-TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
 MODULE_CODE: Final = "<module>"
 

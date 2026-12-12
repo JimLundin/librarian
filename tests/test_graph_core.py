@@ -7,14 +7,18 @@ from librarian.core.graph import edges_from_names, is_test, start_walk, step
 from librarian.core.indexers import (
     INDEXERS,
     PYTHON_ENVIRONMENT,
+    CompilerOptions,
     IndexPlan,
+    InferredTsconfig,
     PyrightConfig,
     Tool,
+    TypescriptConfig,
     command_for,
     configured,
     environment_command,
     plan,
     pyright_config,
+    typescript_config,
     wanted,
 )
 from librarian.core.symbols import TopLevel
@@ -115,21 +119,55 @@ def test_rust_runs_only_for_manifests_rust_analyzer_finds_from_the_root() -> (
         commands=FrozenList(),
         missing=FrozenList((PYTHON,)),
         environment=None,
+        tsconfig=None,
     )
     assert wanted(("rust/Cargo.toml",)) == FrozenList((RUST,))
 
 
-def test_typescript_infers_a_tsconfig_only_when_missing() -> None:
+def test_typescript_reads_a_workdir_tsconfig_only_when_missing() -> None:
     assert (
         command_for(TYPESCRIPT, has_tsconfig=True, has_uv_lock=False)
         == TYPESCRIPT.command
     )
     assert command_for(TYPESCRIPT, has_tsconfig=False, has_uv_lock=False) == (
-        f"{TYPESCRIPT.command} --infer-tsconfig"
+        f"{TYPESCRIPT.command} {{workdir}}/tsconfig.json"
     )
     assert (
         command_for(PYTHON, has_tsconfig=False, has_uv_lock=False)
         == PYTHON.command
+    )
+
+
+def _tsconfig(*files: str, has_tsconfig: bool) -> InferredTsconfig | None:
+    return plan(
+        files,
+        installed=FrozenOrderedSet((Tool.NPX,)),
+        has_tsconfig=has_tsconfig,
+        has_uv_lock=False,
+    ).tsconfig
+
+
+def test_the_inferred_tsconfig_allows_javascript_only_without_typescript() -> (
+    None
+):
+    assert _tsconfig("web/app.js", has_tsconfig=False) == InferredTsconfig(
+        allow_js=True
+    )
+    assert _tsconfig(
+        "web/app.js", "web/types.d.ts", has_tsconfig=False
+    ) == InferredTsconfig(allow_js=False)
+    assert _tsconfig("web/app.ts", has_tsconfig=True) is None
+    assert _tsconfig("a.py", has_tsconfig=False) is None
+
+
+def test_the_workdir_tsconfig_includes_the_checkout_and_its_types() -> None:
+    assert typescript_config(
+        PurePosixPath("/repo"), inferred=InferredTsconfig(allow_js=True)
+    ) == TypescriptConfig(
+        compiler_options=CompilerOptions(
+            allow_js=True, type_roots=FrozenList(("/repo/node_modules/@types",))
+        ),
+        include=FrozenList(("/repo/**/*",)),
     )
 
 
@@ -159,6 +197,7 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
         commands=FrozenList((RUST.command,)),
         missing=FrozenList((PYTHON, TYPESCRIPT)),
         environment=None,
+        tsconfig=None,
     )
     assert plan(
         files,
@@ -170,6 +209,7 @@ def test_a_language_whose_tool_is_missing_falls_back_to_names() -> None:
         commands=FrozenList((PYTHON.command, TYPESCRIPT.command)),
         missing=FrozenList((RUST,)),
         environment=None,
+        tsconfig=None,
     )
 
 

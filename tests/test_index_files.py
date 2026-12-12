@@ -20,6 +20,7 @@ from librarian.shell.infrastructure.index import (
     ENVIRONMENT,
     PACKAGES,
     REBUILD,
+    TSCONFIG_FILE,
     Detached,
     IndexFiles,
     Package,
@@ -27,6 +28,8 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     PyrightFile,
     PythonEnvironment,
+    TsconfigFile,
+    TsconfigOptions,
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, entry
@@ -123,6 +126,7 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
         commands=FrozenList(commands),
         missing=FrozenList(),
         environment=None,
+        tsconfig=None,
     )
 
 
@@ -306,6 +310,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         commands=FrozenList(("index {workdir} --output {output}",)),
         missing=FrozenList(),
         environment="environment",
+        tsconfig=None,
     )
     _ = files.build(
         root,
@@ -436,10 +441,11 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
     assert _built(tmp_path, root, chosen, starter) == package
 
 
-def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
+def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     tmp_path: Path,
 ) -> None:
     root = _project(tmp_path)
+    work = (tmp_path / "work").resolve()
     chosen = plan(
         ("web/app.ts",),
         installed=FrozenOrderedSet((Tool.NPX,)),
@@ -458,11 +464,21 @@ def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
                 "index",
                 OUTPUT,
                 _part(tmp_path, 0),
-                "--infer-tsconfig",
+                f"{work}/tsconfig.json",
             ): Reply(output=b"typescript")
         }),
     )
     assert _built(tmp_path, root, chosen, starter) == b"typescript"
+    assert TSCONFIG_FILE.validate_json(
+        (work / "tsconfig.json").read_bytes()
+    ) == TsconfigFile(
+        compiler_options=TsconfigOptions(
+            allow_js=False,
+            type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
+        ),
+        include=FrozenList((f"{root.resolve()}/**/*",)),
+    )
+    assert not (root / "tsconfig.json").exists()
 
 
 def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
