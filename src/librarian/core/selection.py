@@ -1,6 +1,6 @@
 from itertools import accumulate, chain, islice, takewhile
 from typing import Final, final
-lazy from collections.abc import Callable, Container, Iterable, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -227,6 +227,7 @@ class ImportGraph:
 class Graph:
     files: ImportGraph
     symbols: FrozenOrderedSet[Symbol]
+    ids: FrozenOrderedSet[SymbolId]
     defines: FrozenOrderedDict[RepoPath, FrozenOrderedSet[Symbol]]
     uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
@@ -248,6 +249,7 @@ class Graph:
             packages=packages,
             configs=configs,
             symbols=FrozenOrderedSet(symbols),
+            ids=FrozenOrderedSet(symbol.id for symbol in symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
             ),
@@ -448,28 +450,32 @@ def _files(node: Directory | File) -> FrozenList[File]:
             return FrozenList((node,))
 
 
+def _linked[K](
+    frontier: Iterable[K], *, links: Callable[[K], Iterable[K]]
+) -> FrozenOrderedSet[K]:
+    return FrozenOrderedSet(linked for key in frontier for linked in links(key))
+
+
 def _step[K](
     frontier: Iterable[K],
     *,
-    allowed: Container[K],
+    allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[K]:
-    return FrozenOrderedSet(
-        linked for key in frontier for linked in links(key) if linked in allowed
-    )
+    return FrozenOrderedSet(filter(allowed, _linked(frontier, links=links)))
 
 
 def _closure[K](
     seen: OrderedSet[K],
     *,
     frontier: Iterable[K],
-    allowed: Container[K],
+    allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[K]:
     new = FrozenOrderedSet(
         linked
-        for linked in _step(frontier, allowed=allowed, links=links)
-        if linked not in seen
+        for linked in _linked(frontier, links=links)
+        if linked not in seen and allowed(linked)
     )
     if not new:
         return FrozenOrderedSet(seen)
@@ -480,7 +486,7 @@ def _walk[K](
     walk: Walk,
     *,
     frontier: Sequence[K],
-    allowed: Container[K],
+    allowed: Callable[[K], bool],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[K]:
     match walk:
@@ -495,21 +501,107 @@ def _walk[K](
             return _step(frontier, allowed=allowed, links=links)
 
 
+@final
+@record
+class _Within[K, N]:
+    allows: Callable[[K], bool]
+    reached: Callable[[OrderedSet[K]], Iterable[N]]
+
+
+def _listed[K, N](
+    nodes: Sequence[N], *, key: Callable[[N], K]
+) -> _Within[K, N]:
+    keys = FrozenOrderedSet(key(node) for node in nodes)
+    return _Within(
+        allows=lambda found: found in keys,
+        reached=lambda found: (node for node in nodes if key(node) in found),
+    )
+
+
+def _inside(path: RepoPath, *, directory: Directory, tree: FileTree) -> bool:
+    parent = directory.path.parts
+    return path.parts[: len(parent)] == parent and _tracked(tree, path=path)
+
+
+def _stored_symbols(
+    ids: OrderedSet[SymbolId], *, graph: Graph
+) -> Iterator[Symbol]:
+    return (
+        symbol
+        for path in sorted(
+            FrozenOrderedSet(symbol_id.path for symbol_id in ids)
+        )
+        for symbol in graph.defines.get(path, ())
+        if symbol.id in ids
+    )
+
+
+def _files_under(
+    directory: Directory, *, tree: FileTree
+) -> _Within[RepoPath, File]:
+    return _Within(
+        allows=lambda path: _inside(path, directory=directory, tree=tree),
+        reached=lambda found: (
+            file
+            for path in sorted(found)
+            if isinstance(file := tree.file(path), File)
+        ),
+    )
+
+
+def _defined_under(
+    directory: Directory, *, tree: FileTree, graph: Graph
+) -> _Within[SymbolId, Symbol]:
+    return _Within(
+        allows=lambda symbol: (
+            _inside(symbol.path, directory=directory, tree=tree)
+            and symbol in graph.ids
+        ),
+        reached=lambda found: _stored_symbols(found, graph=graph),
+    )
+
+
+def _own(directory: Directory, *, tree: FileTree) -> bool:
+    return tree.nodes.get(directory.path) == directory
+
+
+def _files_within(
+    within: Selection, *, tree: FileTree, graph: Graph
+) -> _Within[RepoPath, File]:
+    match within:
+        case Under(directory=directory) if _own(directory, tree=tree):
+            return _files_under(directory, tree=tree)
+        case _:
+            return _listed(
+                FrozenList(files_of(_select(within, tree=tree, graph=graph))),
+                key=_path,
+            )
+
+
+def _symbols_within(
+    within: Selection, *, tree: FileTree, graph: Graph
+) -> _Within[SymbolId, Symbol]:
+    match within:
+        case Defines(of=Under(directory=directory)) if _own(
+            directory, tree=tree
+        ):
+            return _defined_under(directory, tree=tree, graph=graph)
+        case _:
+            return _listed(
+                FrozenList(symbols_of(_select(within, tree=tree, graph=graph))),
+                key=_id,
+            )
+
+
 def _reach[K, N](
     walk: Walk,
     *,
     seeds: Sequence[K],
-    within: Sequence[N],
-    key: Callable[[N], K],
+    within: _Within[K, N],
     links: Callable[[K], Iterable[K]],
 ) -> FrozenOrderedSet[N]:
-    reached = _walk(
-        walk,
-        frontier=seeds,
-        allowed=FrozenOrderedSet(key(node) for node in within),
-        links=links,
-    )
-    return FrozenOrderedSet(node for node in within if key(node) in reached)
+    reached = _walk(walk, frontier=seeds, allowed=within.allows, links=links)
+    return FrozenOrderedSet(within.reached(reached))
 
 
 def _path(file: File) -> RepoPath:
@@ -641,7 +733,7 @@ def _packaged(
     reached = _walk(
         walk,
         frontier=FrozenList(seeds),
-        allowed=graph.packages.packages,
+        allowed=lambda name: name in graph.packages.packages,
         links=_package_links(step, packages=graph.packages),
     )
     return FrozenOrderedSet(
@@ -667,15 +759,13 @@ def _traced(
     graph: Graph,
 ) -> FrozenOrderedSet[Node]:
     seeds = _select(step.of, tree=tree, graph=graph)
-    within = _select(step.within, tree=tree, graph=graph)
     match step:
         case Imports() | ImportedBy():
             return FrozenOrderedSet(
                 _reach(
                     walk,
                     seeds=FrozenList(file.path for file in files_of(seeds)),
-                    within=FrozenList(files_of(within)),
-                    key=_path,
+                    within=_files_within(step.within, tree=tree, graph=graph),
                     links=_file_links(step, graph=graph.files),
                 )
             )
@@ -684,8 +774,7 @@ def _traced(
                 _reach(
                     walk,
                     seeds=FrozenList(symbol.id for symbol in symbols_of(seeds)),
-                    within=FrozenList(symbols_of(within)),
-                    key=_id,
+                    within=_symbols_within(step.within, tree=tree, graph=graph),
                     links=_symbol_links(step, graph=graph),
                 )
             )
@@ -758,11 +847,12 @@ def select(
     found = _select(selection, tree=tree, graph=graph)
     if len(found) == 1:
         return _stored(next(iter(found)), tree=tree, graph=graph)
+    tracked = files_of(found)
     files = (
         node
-        for node in tree.nodes.values()
-        if isinstance(node, File) and node in found
+        for node in (tree.nodes.values() if tracked else ())
+        if isinstance(node, File) and node in tracked
     )
     ids = FrozenOrderedSet(symbol.id for symbol in symbols_of(found))
-    symbols = (symbol for symbol in graph.symbols if symbol.id in ids)
+    symbols = _stored_symbols(ids, graph=graph)
     return FrozenOrderedSet(chain(files, symbols, settings_of(found)))
