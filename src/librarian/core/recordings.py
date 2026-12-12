@@ -1,3 +1,4 @@
+from itertools import chain
 from typing import assert_never, final
 lazy from collections.abc import Sequence
 
@@ -8,7 +9,15 @@ lazy from std.collections import OrderedSet
 from librarian.core.digests import Digest
 from librarian.core.edges import EdgeKind
 from librarian.core.grouping import group
-from librarian.core.holds import Aspect, Commit, Read
+from librarian.core.holds import (
+    Aspect,
+    CheckRun,
+    Commit,
+    Read,
+    digested,
+    keyed,
+    read_digests,
+)
 from librarian.core.selection import (
     Closure,
     Defines,
@@ -28,7 +37,7 @@ from librarian.core.symbols import (
     scope_of,
 )
 from librarian.core.tree import File, RepoPath
-lazy from librarian.core.keys import KeySession
+lazy from librarian.core.keys import Key, KeySession
 lazy from librarian.core.selection import Graph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.tree import FileTree
@@ -213,7 +222,7 @@ def reads_for_test(
 @record
 class Covered:
     symbol: Symbol
-    tests: FrozenOrderedDict[File, Recording]
+    tests: FrozenOrderedSet[File]
 
 
 @final
@@ -225,37 +234,96 @@ class Uncovered:
 type Coverage = Covered | Uncovered
 
 
-def coverage(
-    symbol: Symbol, *, recordings: Sequence[Recording], tree: FileTree
-) -> Coverage:
+@final
+@record
+class Coverages:
+    recordings: FrozenOrderedDict[File, Recording]
+    symbols: FrozenList[Coverage]
+
+
+def _coverage(symbol: Symbol, *, tests: OrderedSet[File]) -> Coverage:
+    if not tests:
+        return Uncovered(symbol=symbol)
+    return Covered(symbol=symbol, tests=FrozenOrderedSet(tests))
+
+
+def coverages(
+    symbols: Sequence[Symbol],
+    *,
+    recordings: Sequence[Recording],
+    tree: FileTree,
+) -> Coverages:
     tests = FrozenOrderedDict(
         (test, recording)
         for recording in recordings
-        if symbol.id in recording.symbols
-        and isinstance(test := tree.file(recording.test), File)
+        if isinstance(test := tree.file(recording.test), File)
     )
-    if not tests:
-        return Uncovered(symbol=symbol)
-    return Covered(symbol=symbol, tests=tests)
+    ran = group(
+        FrozenList(
+            (symbol_id, test)
+            for test, recording in tests.items()
+            for symbol_id in recording.symbols
+        )
+    )
+    return Coverages(
+        recordings=tests,
+        symbols=FrozenList(
+            _coverage(symbol, tests=ran.get(symbol.id, FrozenOrderedSet()))
+            for symbol in symbols
+        ),
+    )
 
 
-def reads_for_coverage(
-    coverage: Coverage, *, session: KeySession
-) -> FrozenList[Read]:
-    own = Read(selection=One(symbol=coverage.symbol), aspect=Aspect.BODY)
+def _tests(coverage: Coverage) -> OrderedSet[File]:
     match coverage:
         case Covered(tests=tests):
-            return FrozenList((
-                own,
-                *(
-                    read
-                    for test, recording in tests.items()
-                    for read in reads_for_test(
-                        test, recording=recording, session=session
-                    )
-                ),
-            ))
+            return tests
         case Uncovered():
-            return FrozenList((own,))
+            return FrozenOrderedSet()
         case _:
             assert_never(coverage)
+
+
+def covered_keys(
+    run: CheckRun, *, coverages: Coverages, session: KeySession
+) -> FrozenOrderedDict[Symbol, Key]:
+    tested = FrozenOrderedDict(
+        (test, reads_for_test(test, recording=recording, session=session))
+        for test, recording in coverages.recordings.items()
+    )
+    owned = FrozenOrderedDict(
+        (each, Read(selection=One(symbol=each.symbol), aspect=Aspect.BODY))
+        for each in coverages.symbols
+    )
+    digests = read_digests(
+        FrozenList(chain(owned.values(), *tested.values())), session=session
+    )
+    tests = FrozenOrderedDict(
+        (
+            test,
+            keyed(
+                run,
+                reads=digested(reads, digests=digests),
+                provenance=session.provenance,
+            ),
+        )
+        for test, reads in tested.items()
+    )
+    return FrozenOrderedDict(
+        (
+            each.symbol,
+            keyed(
+                run,
+                reads=FrozenList((
+                    *digested((own,), digests=digests),
+                    *(
+                        key
+                        for test in _tests(each)
+                        if (key := tests.get(test)) is not None
+                    ),
+                )),
+                provenance=session.provenance,
+            ),
+        )
+        for each, own in owned.items()
+    )

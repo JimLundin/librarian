@@ -3,6 +3,7 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 
 import pytest
+from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest
@@ -18,11 +19,12 @@ from librarian.core.holds import (
 )
 from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
 from librarian.core.recordings import (
+    Coverages,
     Covered,
     Recording,
     Uncovered,
-    coverage,
-    reads_for_coverage,
+    coverages,
+    covered_keys,
     reads_for_test,
 )
 from librarian.core.selection import (
@@ -351,15 +353,35 @@ def _subject(session: KeySession, text: str) -> Symbol:
     return entry(session.graph.by_id, symbol(text))
 
 
+def _coverages(
+    session: KeySession,
+    texts: Sequence[str],
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> Coverages:
+    return coverages(
+        FrozenList(_subject(session, text) for text in texts),
+        recordings=FrozenList(recordings.values()),
+        tree=session.tree,
+    )
+
+
 def _coverage(
     session: KeySession,
     text: str,
     recordings: Mapping[RepoPath, Recording] = RECORDINGS,
 ) -> Coverage:
-    return coverage(
-        _subject(session, text),
-        recordings=FrozenList(recordings.values()),
-        tree=session.tree,
+    (found,) = _coverages(session, (text,), recordings).symbols
+    return found
+
+
+def _covered_keys(
+    session: KeySession,
+    texts: Sequence[str],
+    recordings: Mapping[RepoPath, Recording] = RECORDINGS,
+) -> FrozenList[Key]:
+    found = _coverages(session, texts, recordings)
+    return FrozenList(
+        covered_keys(RUN, coverages=found, session=session).values()
     )
 
 
@@ -368,8 +390,8 @@ def _covered_key(
     text: str,
     recordings: Mapping[RepoPath, Recording] = RECORDINGS,
 ) -> Key:
-    found = _coverage(session, text, recordings)
-    return _key(session, reads_for_coverage(found, session=session))
+    (found,) = _covered_keys(session, (text,), recordings)
+    return found
 
 
 def _rerecorded(
@@ -432,3 +454,26 @@ def test_a_change_to_what_a_covering_test_ran_rekeys_the_symbol() -> None:
     unrelated = _session(FrozenOrderedDict({**SOURCES, "calc.py": tripled}))
     assert _covered_key(after, "calc.py::Box.size") != before
     assert _covered_key(unrelated, "calc.py::Box.size") == before
+
+
+SUBJECTS: Final = FrozenList((
+    "calc.py::<toplevel>",
+    "calc.py::Base",
+    "calc.py::Base.name",
+    "calc.py::Box.size",
+    "calc.py::Plain",
+    "calc.py::double",
+    "calc.py::triple",
+))
+
+
+@given(strategies.lists(strategies.sampled_from(SUBJECTS), max_size=7))
+def test_keying_many_symbols_gives_each_the_key_it_gets_alone(
+    texts: Sequence[str],
+) -> None:
+    session = _session(SOURCES)
+    assert _covered_keys(session, texts) == FrozenList(
+        FrozenOrderedDict(
+            (text, _covered_key(session, text)) for text in texts
+        ).values()
+    )

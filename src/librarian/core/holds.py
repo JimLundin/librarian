@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Iterable, Sequence
+lazy from collections.abc import Mapping, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -474,8 +474,8 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     )
 
 
-def _keyed(
-    holder: Holder, *, reads: Iterable[Key], provenance: Provenance
+def keyed(
+    holder: Holder, *, reads: Sequence[Key], provenance: Provenance
 ) -> Key:
     document = _Document(
         holder=_holder(holder),
@@ -485,25 +485,36 @@ def _keyed(
     return _digest(document)
 
 
+def read_digests(
+    reads: Sequence[Read], *, session: KeySession
+) -> FrozenOrderedDict[Read, Key]:
+    return FrozenOrderedDict(
+        (read, _read_digest(read, session=session))
+        for read in FrozenOrderedSet(reads)
+    )
+
+
+def digested(
+    reads: Sequence[Read], *, digests: Mapping[Read, Key]
+) -> FrozenList[Key]:
+    return FrozenList(
+        digest for read in reads if (digest := digests.get(read)) is not None
+    )
+
+
 def fingerprints(
     claims: Sequence[Claimed], *, session: KeySession
 ) -> FrozenOrderedDict[Claimed, Key]:
-    digests = FrozenOrderedDict(
-        (read, _read_digest(read, session=session))
-        for read in FrozenOrderedSet(
-            read for claimed in claims for read in claimed.reads
-        )
+    digests = read_digests(
+        FrozenList(read for claimed in claims for read in claimed.reads),
+        session=session,
     )
     return FrozenOrderedDict(
         (
             claimed,
-            _keyed(
+            keyed(
                 claimed.run,
-                reads=(
-                    digest
-                    for read in claimed.reads
-                    if (digest := digests.get(read)) is not None
-                ),
+                reads=digested(claimed.reads, digests=digests),
                 provenance=session.provenance,
             ),
         )
@@ -512,9 +523,11 @@ def fingerprints(
 
 
 def fingerprint(claim: Claim, *, session: KeySession) -> Key:
-    return _keyed(
+    return keyed(
         claim.holder,
-        reads=(_read_digest(read, session=session) for read in claim.reads),
+        reads=FrozenList(
+            _read_digest(read, session=session) for read in claim.reads
+        ),
         provenance=session.provenance,
     )
 

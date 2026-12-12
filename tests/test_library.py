@@ -17,7 +17,7 @@ from librarian.core.keys import (
     Version,
 )
 from librarian.core.lockfiles import Configs
-from librarian.core.recordings import Covered, Recording, Uncovered
+from librarian.core.recordings import Coverages, Covered, Recording, Uncovered
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
     ByPath,
@@ -470,11 +470,15 @@ def test_a_symbol_is_covered_by_the_recorded_tests_that_ran_it() -> None:
     )
     function = entry(subjects, symbol("a.py::f"))
     module = entry(subjects, symbol("a.py::<toplevel>"))
-    covered = keys.coverage(function)
-    assert covered == Covered(
-        symbol=function, tests=FrozenOrderedDict(((test, ran),))
+    found = keys.coverages((function, module))
+    assert found == Coverages(
+        recordings=FrozenOrderedDict(((test, ran),)),
+        symbols=FrozenList((
+            Covered(symbol=function, tests=FrozenOrderedSet((test,))),
+            Uncovered(symbol=module),
+        )),
     )
-    assert keys.coverage(module) == Uncovered(symbol=module)
-    assert keys.covered_key(RUN, coverage=covered) != keys.covered_key(
-        RUN, coverage=Uncovered(symbol=function)
-    )
+    covered = keys.covered_keys(RUN, coverages=found)
+    alone = keys.covered_keys(RUN, coverages=keys.coverages((module,)))
+    assert FrozenList(covered) == FrozenList((function, module))
+    assert entry(covered, module) == entry(alone, module)

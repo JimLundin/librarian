@@ -11,16 +11,12 @@ from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import fingerprint, fingerprints
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
-from librarian.core.recordings import (
-    coverage,
-    reads_for_coverage,
-    reads_for_test,
-)
+from librarian.core.recordings import coverages, covered_keys, reads_for_test
 from librarian.core.resync import Since, resync_paths
 from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.recordings import Coverage, Recording
+lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
 lazy from librarian.core.tree import File, RepoPath, Untracked
@@ -120,25 +116,21 @@ class Keys:
             ),
         )
 
-    def coverage(self, symbol: symbols.Symbol) -> Coverage:
+    def coverages(self, subjects: Iterable[symbols.Symbol]) -> Coverages:
+        wanted = FrozenList(subjects)
         graph = self.librarian.graph
-        found = (
-            graph.recording(each.test)
-            for each in graph.recorded_tests((symbol.id,))
-            if each.ran
-        )
-        return coverage(
-            symbol,
+        ran = graph.recorded_tests(FrozenList(each.id for each in wanted))
+        found = (graph.recording(each.test) for each in ran if each.ran)
+        return coverages(
+            wanted,
             recordings=FrozenList(each for each in found if each is not None),
             tree=self.tree,
         )
 
-    def covered_key(
-        self, run: holds.CheckRun, *, coverage: Coverage
-    ) -> keys.Key:
-        return self.key(
-            run, reads=reads_for_coverage(coverage, session=self.session)
-        )
+    def covered_keys(
+        self, run: holds.CheckRun, *, coverages: Coverages
+    ) -> FrozenOrderedDict[symbols.Symbol, keys.Key]:
+        return covered_keys(run, coverages=coverages, session=self.session)
 
     def key(
         self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
