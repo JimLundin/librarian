@@ -127,9 +127,9 @@ def _owners(
 ) -> FrozenOrderedSet[Class]:
     scopes = FrozenOrderedSet(scope_of(symbol) for symbol in ran)
     return FrozenOrderedSet(
-        symbol
-        for symbol in graph.symbols
-        if isinstance(symbol, Class) and symbol.id in scopes
+        owner
+        for scope in scopes
+        if isinstance(owner := graph.by_id.get(scope), Class)
     )
 
 
@@ -166,7 +166,9 @@ def _recorded(
 ) -> FrozenList[Read]:
     graph = session.graph
     ran = FrozenOrderedSet(
-        symbol for symbol in graph.symbols if symbol.id in recording.symbols
+        symbol
+        for symbol_id in recording.symbols
+        if (symbol := graph.by_id.get(symbol_id)) is not None
     )
     return FrozenList((
         *(

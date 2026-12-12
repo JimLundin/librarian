@@ -236,7 +236,7 @@ class ImportGraph:
 class Graph:
     files: ImportGraph
     symbols: FrozenOrderedSet[Symbol]
-    ids: FrozenOrderedSet[SymbolId]
+    by_id: FrozenOrderedDict[SymbolId, Symbol]
     defines: FrozenOrderedDict[RepoPath, FrozenOrderedSet[Symbol]]
     uses: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
     users: FrozenOrderedDict[SymbolId, FrozenOrderedSet[Edge]]
@@ -258,7 +258,7 @@ class Graph:
             packages=packages,
             configs=configs,
             symbols=FrozenOrderedSet(symbols),
-            ids=FrozenOrderedSet(symbol.id for symbol in symbols),
+            by_id=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
             defines=group(
                 FrozenList((symbol.id.path, symbol) for symbol in symbols)
             ),
@@ -564,7 +564,7 @@ def _defined_under(
     return _Within(
         allows=lambda symbol: (
             _inside(symbol.path, directory=directory, tree=tree)
-            and symbol in graph.ids
+            and symbol in graph.by_id
         ),
         reached=lambda found: _stored_symbols(found, graph=graph),
     )

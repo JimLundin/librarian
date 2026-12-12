@@ -348,8 +348,7 @@ def test_a_body_change_under_any_root_rekeys_the_test_that_ran_it(
 
 
 def _subject(session: KeySession, text: str) -> Symbol:
-    wanted = symbol(text)
-    return next(each for each in session.graph.symbols if each.id == wanted)
+    return entry(session.graph.by_id, symbol(text))
 
 
 def _coverage(

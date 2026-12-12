@@ -560,9 +560,6 @@ def _runs(
             if (test := node_symbol(context)) is not None
         )
     )
-    symbols = FrozenOrderedDict(
-        (symbol.id, symbol) for symbol in session.graph.symbols
-    )
     return FrozenList(
         _run(
             seed,
@@ -572,7 +569,7 @@ def _runs(
             callers=callers,
         )
         for test, contexts in tests.items()
-        if (seed := symbols.get(test)) is not None
+        if (seed := session.graph.by_id.get(test)) is not None
     )
 
 

@@ -116,11 +116,7 @@ def _named(written: SymbolId, *recorded: RecordedTest) -> FrozenList[str]:
 
 def test_a_body_hold_writes_its_symbol() -> None:
     session = _session()
-    triple = next(
-        each
-        for each in session.graph.symbols
-        if each.id == symbol("calc.py::triple")
-    )
+    triple = entry(session.graph.by_id, symbol("calc.py::triple"))
     terms = Terms(
         edits=FrozenList((Edit(target=triple, aspect=Aspect.BODY),)),
         reads=FrozenList(),
