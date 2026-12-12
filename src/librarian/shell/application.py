@@ -48,7 +48,13 @@ from librarian.core.indexers import (
     plan,
     stale,
 )
-from librarian.core.keys import Indexed, KeySession, NameMatched, Provenance
+from librarian.core.keys import (
+    Indexed,
+    KeySession,
+    NameMatched,
+    Opened,
+    Provenance,
+)
 from librarian.core.lockfiles import NO_ENVIRONMENT, Configs, third_party_paths
 from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
@@ -436,20 +442,20 @@ class Librarian:
     def _worktree(self) -> WorktreeRoot:
         return WorktreeRoot(str(self.checkout.root))
 
-    def _session(self) -> KeySession | InvalidPath:
+    def _holding(self) -> Opened | InvalidPath:
         _ = self.refresh()
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                digests = self.checkout.digests(tree)
-                return self._keyed(
-                    tree,
-                    packages=NO_PACKAGES,
-                    digests=digests,
-                    configs=self._decoded(config_paths(tree), digests=digests),
-                    environment=self._environment(NO_ENVIRONMENT),
-                )
+                return self._linked(tree)
+
+    def _session(self) -> KeySession | InvalidPath:
+        match self._holding():
+            case InvalidPath() as invalid:
+                return invalid
+            case opened:
+                return opened.session
 
     def resolve(
         self, symbols: Sequence[SymbolId]
@@ -461,16 +467,17 @@ class Librarian:
                 return resolve(symbols, graph=session.graph)
 
     def _held(
-        self, agent: AgentName, *, terms: Terms, session: KeySession
+        self, agent: AgentName, *, terms: Terms, opened: Opened
     ) -> ClaimResult:
-        return self.holds.claim(
+        result = self.holds.claim(
             agent,
             plan=lambda live, cap: plan_claim(
-                agent, terms=terms, session=session, live=live, cap=cap
+                agent, terms=terms, session=opened.session, live=live, cap=cap
             ),
             base=self._base(),
             worktree=self._worktree(),
         )
+        return replace(result, unlinked=opened.unlinked)
 
     def _tested(
         self, result: ClaimResult, *, session: KeySession
@@ -484,29 +491,29 @@ class Librarian:
         )
 
     def claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
-        match self._session():
+        match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
                     granted=FrozenList(),
                     conflicts=FrozenList(),
                     error=str(invalid),
                 )
-            case session:
+            case opened:
                 return self._tested(
-                    self._held(agent, terms=terms, session=session),
-                    session=session,
+                    self._held(agent, terms=terms, opened=opened),
+                    session=opened.session,
                 )
 
     def _auto_claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
-        match self._session():
+        match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
                     granted=FrozenList(),
                     conflicts=FrozenList(),
                     error=str(invalid),
                 )
-            case session:
-                return self._held(agent, terms=terms, session=session)
+            case opened:
+                return self._held(agent, terms=terms, opened=opened)
 
     def renew(self, agent: AgentName) -> int:
         return self.holds.renew(agent)
@@ -660,24 +667,35 @@ class Librarian:
             str(file.path) for file in tree_files(tree)
         )
 
+    def _linked(self, tree: FileTree) -> Opened:
+        digests = self.checkout.digests(tree)
+        configs = self._decoded(config_paths(tree), digests=digests)
+        match package_graph(configs.manifests.values(), tree=tree):
+            case DuplicatePackage() as duplicate:
+                packages, unlinked = NO_PACKAGES, duplicate
+            case packages:
+                unlinked = None
+        return Opened(
+            session=self._keyed(
+                tree,
+                packages=packages,
+                digests=digests,
+                configs=configs,
+                environment=self._environment(NO_ENVIRONMENT),
+            ),
+            unlinked=unlinked,
+        )
+
     def _opened(self) -> KeySession | InvalidPath | DuplicatePackage:
         match self.checkout.tree():
             case InvalidPath() as invalid:
                 return invalid
             case tree:
-                digests = self.checkout.digests(tree)
-                configs = self._decoded(config_paths(tree), digests=digests)
-                match package_graph(configs.manifests.values(), tree=tree):
-                    case DuplicatePackage() as duplicate:
+                match self._linked(tree):
+                    case Opened(unlinked=DuplicatePackage() as duplicate):
                         return duplicate
-                    case packages:
-                        return self._keyed(
-                            tree,
-                            packages=packages,
-                            digests=digests,
-                            configs=configs,
-                            environment=self._environment(NO_ENVIRONMENT),
-                        )
+                    case opened:
+                        return opened.session
 
     def _decoded(
         self,
