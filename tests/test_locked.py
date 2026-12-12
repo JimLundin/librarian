@@ -14,6 +14,7 @@ from librarian.core.holds import (
 )
 from librarian.core.imports import (
     Ecosystem,
+    PartyUsers,
     ThirdParty,
     imported_paths,
     resolved,
@@ -32,10 +33,12 @@ from librarian.core.selection import (
     Exactly,
     Graph,
     Locked,
+    One,
     import_graph,
     select,
 )
 from librarian.core.settings import Setting, config_settings
+from librarian.core.symbols import extract
 from librarian.core.tree import ROOT, file_tree
 from librarian.shell.manifests import read_config
 from tests.support import (
@@ -43,6 +46,7 @@ from tests.support import (
     manifest_of,
     regular,
     repo_path,
+    symbol,
     tracked_file,
 )
 lazy from librarian.core.keys import Key
@@ -84,6 +88,10 @@ SOURCES: Final = FrozenOrderedDict({
     ),
     "pkg/src/pkg/lint.py": "import ruff.api\nimport zope.interface\n",
     "pkg/src/pkg/plain.py": "import yaml\n",
+    "pkg/src/pkg/use.py": (
+        "import ruff\n\n\ndef lints() -> None:\n    ruff.run()\n\n\n"
+        "def other() -> None:\n    pass\n"
+    ),
     "crate/src/lib.rs": "use serde_json::Value;\nuse crate::inner;\n",
     "crate/src/inner.rs": "",
     "web/package.json": '{"name": "app", "workspaces": ["ui"]}',
@@ -153,12 +161,12 @@ def _packages() -> PackageGraph:
             return NO_PACKAGES
 
 
-def _third_party() -> FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]:
+def _third_party() -> FrozenOrderedDict[str, PartyUsers]:
     return resolved(
         FrozenList(
             found
             for path, text in SOURCES.items()
-            for found in imported_paths(path, source=text.encode())
+            for found in imported_paths(repo_path(path), source=text.encode())
         ),
         files=FrozenList(SOURCES),
         packages=_packages(),
@@ -200,6 +208,14 @@ def _locked(path: str) -> Locked:
     return Locked(of=Exactly(file=tracked_file(TREE, path)))
 
 
+def _symbol_locked(text: str) -> Locked:
+    symbol_id = symbol(text)
+    source = SOURCES.get(str(symbol_id.path), "").encode()
+    found = extract(symbol_id.path, source=source).get(symbol_id)
+    assert found is not None
+    return Locked(of=One(symbol=found))
+
+
 def _selected(
     path: str, *, environment: Environment = INSTALLED
 ) -> FrozenOrderedSet[str]:
@@ -215,10 +231,19 @@ def _selected(
 def _key(
     path: str, *, locks: Mapping[str, str], environment: Environment = INSTALLED
 ) -> Key:
+    return _keyed(_locked(path), locks=locks, environment=environment)
+
+
+def _keyed(
+    locked: Locked,
+    *,
+    locks: Mapping[str, str],
+    environment: Environment = INSTALLED,
+) -> Key:
     claim = Claim(
         holder=RUN,
         writes=FrozenList(),
-        reads=FrozenList((Read(selection=_locked(path), aspect=Aspect.BODY),)),
+        reads=FrozenList((Read(selection=locked, aspect=Aspect.BODY),)),
         intent=Intent("check"),
     )
     return fingerprint(claim, session=_session(locks, environment=environment))
@@ -231,10 +256,15 @@ def _party(ecosystem: Ecosystem, *names: str) -> FrozenOrderedSet[ThirdParty]:
 
 
 def test_only_imports_resolving_to_no_tracked_file_are_third_party() -> None:
-    assert _third_party() == FrozenOrderedDict({
+    found = FrozenOrderedDict(
+        (path, FrozenOrderedSet(parties))
+        for path, parties in _third_party().items()
+    )
+    assert found == FrozenOrderedDict({
         "pkg/src/pkg/models.py": _party(Ecosystem.PYTHON, "os", "pydantic"),
         "pkg/src/pkg/lint.py": _party(Ecosystem.PYTHON, "ruff", "zope"),
         "pkg/src/pkg/plain.py": _party(Ecosystem.PYTHON, "yaml"),
+        "pkg/src/pkg/use.py": _party(Ecosystem.PYTHON, "ruff"),
         "crate/src/lib.rs": _party(Ecosystem.CARGO, "serde_json"),
         "web/main.ts": _party(Ecosystem.NPM, "left-pad"),
     })
@@ -291,3 +321,21 @@ def test_without_an_environment_python_imports_read_every_lock_entry() -> None:
     assert _key(plain, locks=LOCKFILES, environment=NO_ENVIRONMENT) != _key(
         plain, locks=bumped, environment=NO_ENVIRONMENT
     )
+
+
+def test_bumping_a_package_changes_only_keys_of_symbols_using_it() -> None:
+    bumped = FrozenOrderedDict({**LOCKFILES, "pkg/uv.lock": BUMPED})
+    changed = FrozenOrderedSet(
+        text
+        for text in (
+            "pkg/src/pkg/use.py::lints",
+            "pkg/src/pkg/use.py::other",
+            "pkg/src/pkg/use.py::<toplevel>",
+        )
+        if _keyed(_symbol_locked(text), locks=LOCKFILES)
+        != _keyed(_symbol_locked(text), locks=bumped)
+    )
+    assert changed == FrozenOrderedSet((
+        "pkg/src/pkg/use.py::lints",
+        "pkg/src/pkg/use.py::<toplevel>",
+    ))

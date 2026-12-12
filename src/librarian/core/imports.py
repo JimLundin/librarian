@@ -1,3 +1,4 @@
+from dataclasses import replace
 from enum import StrEnum, auto
 from itertools import accumulate, chain, islice
 from pathlib import PurePosixPath
@@ -14,12 +15,23 @@ from librarian.core.languages import (
     TSX,
     TYPESCRIPT,
     Grammar,
+    LanguageSpec,
     parse,
+    preorder,
     spec_for,
     text,
 )
 from librarian.core.packages import Package, PackageGraph, PackageName
-from librarian.core.tree import Directory, normalized
+from librarian.core.symbols import (
+    TOPLEVEL,
+    SymbolId,
+    declarations,
+    extract,
+    innermost,
+    start_of,
+)
+from librarian.core.tree import Directory, RepoPath, normalized
+lazy from librarian.core.symbols import Declaration
 
 PYTHON_MODULE: Final = ("{}.py", "{}/__init__.py")
 PYTHON_PACKAGE: Final = FrozenOrderedSet(("__init__.py", "__init__.pyi"))
@@ -60,10 +72,49 @@ class ThirdParty:
 
 @final
 @record
+class WholeModule:
+    pass
+
+
+WHOLE_MODULE: Final = WholeModule()
+
+
+@final
+@record
+class UsedBy:
+    symbols: FrozenOrderedSet[SymbolId]
+
+
+type ImportUsers = UsedBy | WholeModule
+type Binding = FrozenOrderedSet[str] | WholeModule
+type PartyUsers = FrozenOrderedDict[ThirdParty, ImportUsers]
+
+
+@final
+@record
 class ImportedPath:
     path: str
     target: str
     anchor: Anchor
+    users: ImportUsers
+
+
+@final
+@record
+class _Candidate:
+    target: str
+    anchor: Anchor
+    binds: Binding
+
+
+@final
+@record
+class _Use:
+    segments: FrozenList[str]
+    binds: Binding
+
+
+NO_USE: Final = _Use(segments=FrozenList(), binds=FrozenOrderedSet())
 
 
 def _join(left: str, right: str) -> str:
@@ -106,11 +157,28 @@ def _relative(
     return _climb(path, levels=level - 1), parts
 
 
-def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
+def _bound(name: Node) -> str:
+    match name.type:
+        case "aliased_import":
+            return text(name.child_by_field_name("alias") or name)
+        case _:
+            return next(iter(_dotted(name)), text(name))
+
+
+def _from_binds(node: Node) -> Binding:
+    if any(child.type == "wildcard_import" for child in node.named_children):
+        return WHOLE_MODULE
+    return FrozenOrderedSet(
+        _bound(name) for name in node.children_by_field_name("name")
+    )
+
+
+def _python_from(path: str, *, node: Node) -> FrozenList[_Candidate]:
     module = node.child_by_field_name("module_name")
     names = FrozenList(
         _dotted(name) for name in node.children_by_field_name("name")
     )
+    binds = _from_binds(node)
     match module:
         case Node(type="relative_import"):
             base, parts = _relative(path, node=module)
@@ -123,7 +191,7 @@ def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
                 ),
             )
             return FrozenList(
-                ImportedPath(path=path, target=target, anchor=Anchor.REPO)
+                _Candidate(target=target, anchor=Anchor.REPO, binds=binds)
                 for target in _under(base, targets=targets)
             )
         case Node():
@@ -136,18 +204,22 @@ def _python_from(path: str, *, node: Node) -> FrozenList[ImportedPath]:
                 ),
             )
             return FrozenList(
-                ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
+                _Candidate(target=target, anchor=Anchor.SOURCES, binds=binds)
                 for target in targets
             )
         case _:
             return FrozenList()
 
 
-def _python(path: str, *, node: Node) -> FrozenList[ImportedPath]:
+def _python(path: str, *, node: Node) -> FrozenList[_Candidate]:
     match node.type:
         case "import_statement":
             return FrozenList(
-                ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
+                _Candidate(
+                    target=target,
+                    anchor=Anchor.SOURCES,
+                    binds=FrozenOrderedSet((_bound(name),)),
+                )
                 for name in node.children_by_field_name("name")
                 for target in _modules(_dotted(name), forms=PYTHON_MODULE)
             )
@@ -167,24 +239,69 @@ def _script_targets(target: str) -> FrozenOrderedSet[str]:
     )
 
 
-def _script(path: str, *, node: Node) -> FrozenList[ImportedPath]:
+def _script_names(node: Node) -> FrozenList[Node]:
+    match node.type:
+        case "identifier":
+            return FrozenList((node,))
+        case "import_specifier":
+            return FrozenList((
+                node.child_by_field_name("alias")
+                or node.child_by_field_name("name")
+                or node,
+            ))
+        case _:
+            return FrozenList(
+                chain.from_iterable(
+                    _script_names(child) for child in node.named_children
+                )
+            )
+
+
+def _script_binds(node: Node) -> Binding:
+    clauses = (
+        child for child in node.named_children if child.type == "import_clause"
+    )
+    match next(clauses, None):
+        case Node() as clause:
+            return FrozenOrderedSet(map(text, _script_names(clause)))
+        case _:
+            return WHOLE_MODULE
+
+
+def _script(path: str, *, node: Node) -> FrozenList[_Candidate]:
     match node.child_by_field_name("source"):
         case Node() as source:
             spec = text(source).strip("\"'")
         case _:
             return FrozenList()
+    binds = _script_binds(node)
     if not spec.startswith(CURRENT):
         return FrozenList((
-            ImportedPath(path=path, target=spec, anchor=Anchor.PACKAGE),
+            _Candidate(target=spec, anchor=Anchor.PACKAGE, binds=binds),
         ))
     target = normalized(f"{PurePosixPath(path).parent}/{spec}")
     return FrozenList(
-        ImportedPath(path=path, target=found, anchor=Anchor.REPO)
+        _Candidate(target=found, anchor=Anchor.REPO, binds=binds)
         for found in _script_targets(target)
     )
 
 
-def _use_paths(node: Node) -> FrozenList[FrozenList[str]]:
+def _joined_use(head: _Use, *, tail: _Use) -> _Use:
+    match tail.segments:
+        case ["self"]:
+            binds = head.binds
+        case _:
+            binds = tail.binds
+    return _Use(
+        segments=FrozenList((*head.segments, *tail.segments)), binds=binds
+    )
+
+
+def _rebound(uses: Sequence[_Use], *, binds: Binding) -> FrozenList[_Use]:
+    return FrozenList(replace(use, binds=binds) for use in uses)
+
+
+def _use_paths(node: Node) -> FrozenList[_Use]:
     match node.type:
         case "scoped_identifier" | "scoped_use_list":
             heads = _scope(node.child_by_field_name("path"))
@@ -194,7 +311,7 @@ def _use_paths(node: Node) -> FrozenList[FrozenList[str]]:
                 or node
             )
             return FrozenList(
-                FrozenList((*head, *tail)) for head in heads for tail in tails
+                _joined_use(head, tail=tail) for head in heads for tail in tails
             )
         case "use_list":
             return FrozenList(
@@ -203,25 +320,38 @@ def _use_paths(node: Node) -> FrozenList[FrozenList[str]]:
                 )
             )
         case "use_as_clause":
-            return _use_paths(node.child_by_field_name("path") or node)
+            alias = node.child_by_field_name("alias") or node
+            return _rebound(
+                _use_paths(node.child_by_field_name("path") or node),
+                binds=FrozenOrderedSet((text(alias),)),
+            )
         case "use_wildcard":
-            return FrozenList(
-                chain.from_iterable(
-                    _use_paths(child) for child in node.named_children
-                )
+            return _rebound(
+                FrozenList(
+                    chain.from_iterable(
+                        _use_paths(child) for child in node.named_children
+                    )
+                ),
+                binds=WHOLE_MODULE,
             )
         case "identifier" | "crate" | "self" | "super":
-            return FrozenList((FrozenList((text(node),)),))
+            name = text(node)
+            return FrozenList((
+                _Use(
+                    segments=FrozenList((name,)),
+                    binds=FrozenOrderedSet((name,)),
+                ),
+            ))
         case _:
             return FrozenList()
 
 
-def _scope(node: Node | None) -> FrozenList[FrozenList[str]]:
+def _scope(node: Node | None) -> FrozenList[_Use]:
     match node:
         case Node():
             return _use_paths(node)
         case _:
-            return FrozenList((FrozenList[str](),))
+            return FrozenList((NO_USE,))
 
 
 def _crate_root(path: str) -> PurePosixPath:
@@ -267,9 +397,8 @@ def _local(
             ))
 
 
-def _rust_use(
-    path: str, *, segments: Sequence[str]
-) -> FrozenList[ImportedPath]:
+def _rust_use(path: str, *, use: _Use) -> FrozenList[_Candidate]:
+    segments = use.segments
     root = _crate_root(path)
     module = _local(_module_of(path, root=root), segments=segments)
     local = (*RUST_ROOTS, *_modules(module, forms=RUST_MODULE))
@@ -289,52 +418,152 @@ def _rust_use(
     )
     return FrozenList((
         *(
-            ImportedPath(path=path, target=target, anchor=Anchor.REPO)
+            _Candidate(target=target, anchor=Anchor.REPO, binds=use.binds)
             for target in _under(root, targets=local)
         ),
         *(
-            ImportedPath(path=path, target=target, anchor=Anchor.SOURCES)
+            _Candidate(target=target, anchor=Anchor.SOURCES, binds=use.binds)
             for target in external
         ),
     ))
 
 
-def _rust(path: str, *, node: Node) -> FrozenList[ImportedPath]:
+def _rust(path: str, *, node: Node) -> FrozenList[_Candidate]:
     match node.type:
         case "use_declaration":
             return FrozenList(
                 chain.from_iterable(
-                    _rust_use(path, segments=segments)
-                    for segments in _use_paths(
+                    _rust_use(path, use=use)
+                    for use in _use_paths(
                         node.child_by_field_name("argument") or node
                     )
-                    if segments
+                    if use.segments
                 )
             )
         case _:
             return FrozenList()
 
 
-def imported_paths(path: str, *, source: bytes) -> FrozenList[ImportedPath]:
-    spec = spec_for(path)
+@final
+@record
+class _Owners:
+    declared: FrozenList[Declaration]
+    toplevel: SymbolId
+
+    def of(self, node: Node) -> SymbolId:
+        found = innermost(self.declared, position=start_of(node))
+        return found.id if found is not None else self.toplevel
+
+
+def _member(node: Node, *, spec: LanguageSpec) -> bool:
+    parent = node.parent
+    return (
+        parent is not None
+        and (field := spec.member_fields.get(parent.type)) is not None
+        and parent.child_by_field_name(field) == node
+    )
+
+
+def _names_one_of(
+    node: Node, *, names: OrderedSet[str], spec: LanguageSpec
+) -> bool:
+    return (
+        node.type in spec.identifier_types
+        and text(node) in names
+        and not _member(node, spec=spec)
+    )
+
+
+def _named_uses(
+    root: Node, *, names: OrderedSet[str], spec: LanguageSpec, owners: _Owners
+) -> FrozenOrderedDict[str, FrozenOrderedSet[SymbolId]]:
+    return group(
+        FrozenList(
+            (text(node), owners.of(node))
+            for node in preorder(root)
+            if _names_one_of(node, names=names, spec=spec)
+        )
+    )
+
+
+def _users(
+    binds: Binding, *, owner: SymbolId, uses: Mapping[str, OrderedSet[SymbolId]]
+) -> ImportUsers:
+    match binds:
+        case WholeModule():
+            return binds
+        case names:
+            used = chain.from_iterable(uses.get(name, ()) for name in names)
+            return UsedBy(symbols=FrozenOrderedSet((owner, *used)))
+
+
+def _joined_users(users: OrderedSet[ImportUsers]) -> ImportUsers:
+    if any(isinstance(each, WholeModule) for each in users):
+        return WHOLE_MODULE
+    return UsedBy(
+        symbols=FrozenOrderedSet(
+            chain.from_iterable(
+                each.symbols for each in users if isinstance(each, UsedBy)
+            )
+        )
+    )
+
+
+def _bound_names(binds: Binding) -> FrozenOrderedSet[str]:
+    match binds:
+        case WholeModule():
+            return FrozenOrderedSet()
+        case names:
+            return names
+
+
+def imported_paths(
+    path: RepoPath, *, source: bytes
+) -> FrozenList[ImportedPath]:
+    named = str(path)
+    spec = spec_for(named)
     if spec is None:
         return FrozenList()
     match spec.grammar:
         case Grammar.PYTHON:
-            extract = _python
+            candidates = _python
         case Grammar.TYPESCRIPT | Grammar.TSX:
-            extract = _script
+            candidates = _script
         case Grammar.RUST:
-            extract = _rust
+            candidates = _rust
         case _:
             assert_never(spec.grammar)
-    found = chain.from_iterable(
-        extract(path, node=node)
-        for node in _import_nodes(
-            parse(spec, source=source).root_node, types=spec.import_types
+    root = parse(spec, source=source).root_node
+    found = FrozenList(
+        (node, candidate)
+        for node in _import_nodes(root, types=spec.import_types)
+        for candidate in candidates(named, node=node)
+    )
+    owners = _Owners(
+        declared=declarations(
+            FrozenList(extract(path, source=source).values())
+        ),
+        toplevel=SymbolId(path=path, qualname=TOPLEVEL),
+    )
+    bound = chain.from_iterable(_bound_names(each.binds) for _, each in found)
+    uses = _named_uses(
+        root, names=FrozenOrderedSet(bound), spec=spec, owners=owners
+    )
+    users = group(
+        FrozenList(
+            (
+                (candidate.target, candidate.anchor),
+                _users(candidate.binds, owner=owners.of(node), uses=uses),
+            )
+            for node, candidate in found
         )
     )
-    return FrozenList(FrozenOrderedSet(found))
+    return FrozenList(
+        ImportedPath(
+            path=named, target=target, anchor=anchor, users=_joined_users(each)
+        )
+        for (target, anchor), each in users.items()
+    )
 
 
 def _import_nodes(node: Node, *, types: OrderedSet[str]) -> FrozenList[Node]:
@@ -515,7 +744,21 @@ def _third_party(
 @record
 class Resolved:
     reach: FrozenOrderedDict[str, FrozenOrderedSet[str]]
-    third_party: FrozenOrderedDict[str, FrozenOrderedSet[ThirdParty]]
+    third_party: FrozenOrderedDict[str, PartyUsers]
+
+
+def _by_path(
+    users: Mapping[tuple[str, ThirdParty], OrderedSet[ImportUsers]],
+) -> FrozenOrderedDict[str, PartyUsers]:
+    grouped = group(
+        FrozenList(
+            (path, (party, _joined_users(each)))
+            for (path, party), each in users.items()
+        )
+    )
+    return FrozenOrderedDict(
+        (path, FrozenOrderedDict(parties)) for path, parties in grouped.items()
+    )
 
 
 def resolved(
@@ -526,11 +769,11 @@ def resolved(
 ) -> Resolved:
     resolutions = _resolutions(imports, files=files, packages=packages)
     candidates = FrozenList(
-        ((found.path, party), bool(targets))
+        ((found.path, party), found.users, bool(targets))
         for found, targets in resolutions
         if (party := _third_party(found, packages=packages)) is not None
     )
-    local = FrozenOrderedSet(key for key, hit in candidates if hit)
+    local = FrozenOrderedSet(key for key, _, hit in candidates if hit)
     return Resolved(
         reach=group(
             FrozenList(
@@ -539,10 +782,12 @@ def resolved(
                 for target in targets
             )
         ),
-        third_party=group(
-            FrozenList(
-                FrozenOrderedSet(
-                    key for key, _ in candidates if key not in local
+        third_party=_by_path(
+            group(
+                FrozenList(
+                    (key, users)
+                    for key, users, _ in candidates
+                    if key not in local
                 )
             )
         ),

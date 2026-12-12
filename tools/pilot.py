@@ -34,7 +34,7 @@ from librarian.core.selection import (
     Uses,
 )
 from librarian.core.settings import InvalidKeyPath, config_settings, key_path
-from librarian.core.symbols import Function
+from librarian.core.symbols import Function, TopLevel
 from librarian.core.tree import File, Language, Role, Untracked
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
@@ -257,11 +257,14 @@ def outcomes(found: Changes, *, expected: Changes) -> FrozenList[Outcome]:
     )
 
 
-def in_files(
+def module_bodies(
     subjects: Sequence[Subject], *, files: Container[str]
 ) -> FrozenOrderedSet[str]:
     return FrozenOrderedSet(
-        subject.id for subject in subjects if str(subject.file.path) in files
+        subject.id
+        for subject in subjects
+        if isinstance(subject.symbol, TopLevel)
+        and str(subject.file.path) in files
     )
 
 
@@ -731,7 +734,9 @@ def _lock_edit(
                 for path, found in texts.items()
                 if imports_module(found, module=PACKAGE)
             )
-            expectation = f"only the type keys of subjects in the {len(importers)} files importing `{PACKAGE}` change."
+            using = _using(keys, texts=texts)
+            bodies = module_bodies(subjects_of(keys), files=importers)
+            expectation = f"only the type keys of the {len(using)} subjects using a name bound from `{PACKAGE}` and the module bodies of the {len(importers)} files importing it change."
             return Edit(
                 title=title,
                 expectation=expectation,
@@ -739,9 +744,9 @@ def _lock_edit(
                 text=text,
                 expected=FrozenOrderedDict((
                     (RUFF, NO_SUBJECTS),
-                    (TYPES, in_files(subjects_of(keys), files=importers)),
+                    (TYPES, using | bodies),
                 )),
-                using=_using(keys, texts=texts),
+                using=using,
             )
 
 

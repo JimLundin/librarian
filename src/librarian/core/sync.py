@@ -135,7 +135,7 @@ def parsed(path: RepoPath, *, data: bytes) -> ParsedFile:
             for src, names in references(path, source=data).items()
             for name in names
         ),
-        imports=imported_paths(str(path), source=data),
+        imports=imported_paths(path, source=data),
         fixtures=sites.fixtures,
         requests=sites.requests,
     )
