@@ -5,6 +5,7 @@ from typing import Final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
+from hypothesis import given, strategies
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core.digests import Digest, FileDigest, Mode
@@ -12,9 +13,11 @@ from librarian.core.holds import (
     Aspect,
     CheckRun,
     Claim,
+    Claimed,
     Intent,
     Read,
     fingerprint,
+    fingerprints,
 )
 from librarian.core.keys import (
     CheckName,
@@ -338,7 +341,9 @@ def test_checks_scopes_parts_pins_and_inputs_separate_keys() -> None:
 
 
 def test_a_check_key_hashes_one_canonical_document() -> None:
-    document = '{"holder":{"check":"lint","scope":{"path":"src","part":""},"pins":[["ruff","1"]],"inputs":[["schema","d"]]},"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
+    read = '{"symbols":[],"files":[["a.py",{"content":"1a","mode":"regular"}],["b.py",{"content":"2b","mode":"regular"}]],"present":[],"settings":[]}'
+    digest = sha256(read.encode()).hexdigest()
+    document = f'{{"holder":{{"check":"lint","scope":{{"path":"src","part":""}},"pins":[["ruff","1"]],"inputs":[["schema","d"]]}},"reads":["{digest}"]}}'
     expected = sha256(document.encode()).hexdigest()
     run = CheckRun(
         check=CHECK,
@@ -347,3 +352,42 @@ def test_a_check_key_hashes_one_canonical_document() -> None:
         inputs=FrozenOrderedDict(((InputName("schema"), Digest("d")),)),
     )
     assert _fingerprint(run) == expected
+
+
+SELECTIONS: Final = FrozenList((
+    Under(directory=TRACKED_TREE.root),
+    Under(directory=tracked_directory(TRACKED_TREE, "src")),
+    Exactly(file=tracked_file(TRACKED_TREE, "lib/helper.py")),
+    Exactly(file=tracked_file(TRACKED_TREE, "lib/other.py")),
+))
+RUNS: Final = FrozenList((
+    RUN,
+    CheckRun(check=CheckName("types"), scope=SCOPE, pins=PINS),
+))
+
+
+CLAIMS: Final = strategies.builds(
+    Claimed,
+    run=strategies.sampled_from(RUNS),
+    reads=strategies.lists(
+        strategies.builds(
+            Read,
+            selection=strategies.sampled_from(SELECTIONS),
+            aspect=strategies.sampled_from(Aspect),
+        ),
+        max_size=4,
+    ).map(FrozenList),
+)
+
+
+@given(strategies.lists(CLAIMS, max_size=6))
+def test_keying_many_claims_gives_each_the_key_it_gets_alone(
+    claims: Sequence[Claimed],
+) -> None:
+    session = _session()
+    assert fingerprints(
+        FrozenList(claims), session=session
+    ) == FrozenOrderedDict(
+        (claimed, fingerprint(claimed.claim, session=session))
+        for claimed in claims
+    )

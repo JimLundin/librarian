@@ -4,11 +4,11 @@ from typing import Protocol, final
 lazy from collections.abc import Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core import holds, keys, selection, symbols
-from librarian.core.holds import Claim, Intent, fingerprint
+from librarian.core.holds import fingerprint, fingerprints
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
 from librarian.core.recordings import (
@@ -143,10 +143,10 @@ class Keys:
     def key(
         self, run: holds.CheckRun, *, reads: Sequence[holds.Read]
     ) -> keys.Key:
-        claim = Claim(
-            holder=run,
-            writes=FrozenList(),
-            reads=FrozenList(reads),
-            intent=Intent("check"),
-        )
-        return fingerprint(claim, session=self.session)
+        claimed = holds.Claimed(run=run, reads=FrozenList(reads))
+        return fingerprint(claimed.claim, session=self.session)
+
+    def keys(
+        self, claims: Iterable[holds.Claimed]
+    ) -> FrozenOrderedDict[holds.Claimed, keys.Key]:
+        return fingerprints(FrozenList(claims), session=self.session)

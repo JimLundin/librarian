@@ -6,7 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 
 from librarian.core import symbols
 from librarian.core.digests import Digest
-from librarian.core.holds import Aspect, CheckRun, Commit, Read
+from librarian.core.holds import Aspect, CheckRun, Claimed, Commit, Read
 from librarian.core.keys import (
     CheckName,
     InputName,
@@ -378,7 +378,7 @@ def _configured(ignored: str) -> Keys:
     )
 
 
-def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
+def _claim_reads(keys: Keys) -> FrozenOrderedDict[str, Read]:
     file = tracked_file(keys.tree, "a.py")
     subject = keys.owner(file, line=5)
     assert not isinstance(subject, Untracked)
@@ -390,7 +390,7 @@ def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
     pyproject = Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
     ruff = Settings(of=pyproject, under=ruff_path)
     ignores = Settings(of=pyproject, under=ignores_path)
-    reads = FrozenOrderedDict((
+    return FrozenOrderedDict((
         ("body", Read(selection=own, aspect=Aspect.BODY)),
         (
             "signatures",
@@ -409,8 +409,25 @@ def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
         ),
         ("locked", Read(selection=Locked(of=own), aspect=Aspect.BODY)),
     ))
+
+
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
     return FrozenOrderedDict(
-        (name, keys.key(RUN, reads=(read,))) for name, read in reads.items()
+        (name, keys.key(RUN, reads=(read,)))
+        for name, read in _claim_reads(keys).items()
+    )
+
+
+def test_keys_of_many_claims_are_the_keys_of_each() -> None:
+    keys = _configured("F401")
+    reads = FrozenList(_claim_reads(keys).values())
+    claims = FrozenList((
+        *(Claimed(run=RUN, reads=FrozenList((read,))) for read in reads),
+        Claimed(run=RUN, reads=reads),
+    ))
+    assert keys.keys(claims) == FrozenOrderedDict(
+        (claimed, keys.key(claimed.run, reads=claimed.reads))
+        for claimed in claims
     )
 
 
