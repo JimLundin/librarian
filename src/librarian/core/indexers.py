@@ -3,7 +3,7 @@ from pathlib import PurePosixPath
 from typing import Final, final
 lazy from collections.abc import Sequence
 
-from std.collections import FrozenList, FrozenOrderedSet
+from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 lazy from std.collections import OrderedSet
 
@@ -264,13 +264,30 @@ def indexed(path: str) -> bool:
 
 @final
 @record
+class BuildSources:
+    commit: str | None
+    sources: FrozenOrderedDict[str, bytes]
+
+
+@final
+@record
+class FailedBuild:
+    commit: str | None
+    commands: FrozenList[str]
+
+
+type Build = IndexMeta | FailedBuild
+
+
+@final
+@record
 class IndexSource:
     commands: FrozenList[str]
     changed: FrozenList[str] | None
     staged: FrozenList[str]
 
 
-def _outdated(built: IndexMeta, *, source: IndexSource) -> bool:
+def _outdated(built: Build, *, source: IndexSource) -> bool:
     match source.changed:
         case None:
             return True
@@ -280,7 +297,7 @@ def _outdated(built: IndexMeta, *, source: IndexSource) -> bool:
             )
 
 
-def stale(built: IndexMeta | None, *, source: IndexSource) -> bool:
+def stale(built: Build | None, *, source: IndexSource) -> bool:
     match built:
         case None:
             return bool(source.commands)

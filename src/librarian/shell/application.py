@@ -42,9 +42,11 @@ from librarian.core.holds import AgentName, Commit, WorktreeRoot
 from librarian.core.indexers import (
     INDEXER_PINS,
     TSCONFIG,
+    BuildSources,
     IndexSource,
     configured,
     given,
+    indexed,
     plan,
     stale,
 )
@@ -101,7 +103,7 @@ lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.indexers import Build, IndexPlan
 lazy from librarian.core.lockfiles import Environment
 lazy from librarian.core.notices import Drift, Notice
 lazy from librarian.core.packages import PackageGraph
@@ -302,22 +304,13 @@ class Index(Protocol):
 
     def built(self) -> IndexMeta | None: ...
 
-    def contents(self) -> IndexContents: ...
+    def last_build(self) -> Build | None: ...
 
-    def indexed_paths(self) -> FrozenList[str]: ...
+    def contents(self) -> IndexContents: ...
 
     def rebuild(
         self, root: Path, /, *, environment: Mapping[str, str]
     ) -> bool: ...
-
-    def write_meta(
-        self,
-        commit: str | None,
-        /,
-        *,
-        commands: Sequence[str],
-        sources: Mapping[str, bytes],
-    ) -> IndexMeta: ...
 
     def build(
         self,
@@ -326,8 +319,8 @@ class Index(Protocol):
         *,
         plan: IndexPlan,
         indexer: Indexer,
-        record: Callable[[], IndexMeta],
-    ) -> IndexMeta | None: ...
+        snapshot: Callable[[], BuildSources],
+    ) -> Build | None: ...
 
 
 @final
@@ -809,15 +802,19 @@ class Librarian:
     def _reindex(self, staged: Sequence[str]) -> bool:
         return index_stale(self, staged=staged) and self._rebuild()
 
-    def _record_index(self, commands: Sequence[str]) -> IndexMeta:
-        return self.index.write_meta(
-            self.checkout.head_commit(),
-            commands=commands,
-            sources=self.checkout.contents(self.index.indexed_paths()),
+    def _build_sources(self) -> BuildSources:
+        checkout = self.checkout
+        return BuildSources(
+            commit=checkout.head_commit(),
+            sources=checkout.contents(
+                FrozenList(
+                    filter(indexed, checkout.tracked_files(untracked=True))
+                )
+            ),
         )
 
     def _index_now(self) -> None:
-        if self.index.built() is None:
+        if self.index.built() is None and index_stale(self, staged=()):
             _ = self.build_index()
 
     def _committed_changes(self, base: str) -> FrozenList[Change]:
@@ -863,7 +860,7 @@ class Librarian:
             self.checkout.root,
             plan=chosen,
             indexer=self.indexer,
-            record=partial(self._record_index, chosen.commands),
+            snapshot=self._build_sources,
         )
         return chosen
 
@@ -881,7 +878,7 @@ def _index_plan(librarian: Librarian) -> IndexPlan:
 
 
 def _index_source(
-    librarian: Librarian, *, built: IndexMeta | None, staged: Sequence[str]
+    librarian: Librarian, *, built: Build | None, staged: Sequence[str]
 ) -> IndexSource:
     return IndexSource(
         commands=_index_plan(librarian).commands,
@@ -893,7 +890,7 @@ def _index_source(
 
 
 def index_stale(librarian: Librarian, *, staged: Sequence[str]) -> bool:
-    built = librarian.index.built()
+    built = librarian.index.last_build()
     return stale(
         built, source=_index_source(librarian, built=built, staged=staged)
     )

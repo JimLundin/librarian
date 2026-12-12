@@ -3,9 +3,15 @@ from typing import Final
 lazy from collections.abc import Sequence
 lazy from pathlib import Path
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedDict
 
-from librarian.core.indexers import IndexPlan, IndexSource, stale
+from librarian.core.indexers import (
+    BuildSources,
+    FailedBuild,
+    IndexPlan,
+    IndexSource,
+    stale,
+)
 from librarian.core.scip import IndexMeta
 from librarian.shell.infrastructure.index import IndexFiles
 from tests.fakes import EMPTY_INDEX
@@ -13,6 +19,7 @@ from tests.fakes import EMPTY_INDEX
 BUILT: Final = IndexMeta(
     commit="abc", files=FrozenList(), commands=FrozenList(("index",))
 )
+FAILED: Final = FailedBuild(commit="abc", commands=FrozenList(("index",)))
 
 
 def _files(tmp_path: Path) -> IndexFiles:
@@ -61,6 +68,14 @@ def test_staged_indexed_file_makes_index_stale() -> None:
     assert stale(BUILT, source=_source(staged=("README.md", "src/app.ts")))
 
 
+def test_a_failed_build_waits_for_its_sources_or_indexers_to_change() -> None:
+    assert not stale(FAILED, source=_source(changed=("README.md",)))
+    assert stale(FAILED, source=_source(changed=("billing.py",)))
+    assert stale(FAILED, source=_source(staged=("billing.py",)))
+    assert stale(FAILED, source=_source(commands=("other",)))
+    assert stale(FAILED, source=_source(changed=None))
+
+
 def test_a_held_lock_starts_nothing(tmp_path: Path) -> None:
     files = _files(tmp_path)
     spawned = list[str]()
@@ -86,7 +101,12 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
         flock(other, LOCK_EX)
         assert (
             files.build(
-                tmp_path, plan=plan, indexer=EMPTY_INDEX, record=lambda: BUILT
+                tmp_path,
+                plan=plan,
+                indexer=EMPTY_INDEX,
+                snapshot=lambda: BuildSources(
+                    commit="abc", sources=FrozenOrderedDict()
+                ),
             )
             is None
         )

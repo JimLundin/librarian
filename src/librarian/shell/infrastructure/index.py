@@ -16,7 +16,7 @@ from os import (
 from pathlib import Path, PurePosixPath
 from shlex import quote, split
 from shutil import which
-from subprocess import PIPE, run
+from subprocess import PIPE, SubprocessError, run
 from sys import executable
 from typing import Final, Protocol, assert_never, final
 lazy from collections.abc import Callable, Generator, Mapping, Sequence
@@ -45,6 +45,7 @@ from librarian.core.indexers import (
     ENVIRONMENT_FILE,
     PYRIGHT_CONFIG,
     TSCONFIG,
+    FailedBuild,
     Tool,
     pyright_config,
     typescript_config,
@@ -67,7 +68,12 @@ from librarian.shell.infrastructure.shared.files import (
 )
 from librarian.shell.version import VERSION
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
-lazy from librarian.core.indexers import IndexPlan, InferredTsconfig
+lazy from librarian.core.indexers import (
+    Build,
+    BuildSources,
+    IndexPlan,
+    InferredTsconfig,
+)
 lazy from librarian.core.keys import Version
 
 
@@ -249,6 +255,13 @@ def wire_index_meta(meta: IndexMeta) -> WireIndexMeta:
 
 @final
 @record
+class WireFailedBuild:
+    commit: str | None
+    commands: Listed[str]
+
+
+@final
+@record
 class Package:
     name: str
     version: str
@@ -292,6 +305,7 @@ NO_ENVIRONMENT: Final = PythonEnvironment(
     paths=FrozenList(), packages=FrozenList()
 )
 META: Final = TypeAdapter(WireIndexMeta)
+FAILED: Final = TypeAdapter(WireFailedBuild)
 CONFIG: Final = TypeAdapter(PyrightFile)
 TSCONFIG_FILE: Final = TypeAdapter(TsconfigFile)
 ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
@@ -360,6 +374,16 @@ def _decoded(data: bytes | None) -> IndexMeta | None:
         return META.validate_json(data).meta
     except ValidationError:
         return None
+
+
+def _failed(data: bytes | None) -> FailedBuild | None:
+    if data is None:
+        return None
+    try:
+        wire = FAILED.validate_json(data)
+    except ValidationError:
+        return None
+    return FailedBuild(commit=wire.commit, commands=wire.commands)
 
 
 def unwrapped[T](decoded: Decoded[T]) -> T:
@@ -531,6 +555,10 @@ class IndexFiles:
         return self.path.with_name(f"{self.path.name}.lock")
 
     @property
+    def failed_path(self) -> Path:
+        return self.path.with_name(f"{self.path.name}.failed.json")
+
+    @property
     def log_path(self) -> Path:
         return self.path.with_name(f"{self.path.name}.log")
 
@@ -552,6 +580,9 @@ class IndexFiles:
 
     def built(self) -> IndexMeta | None:
         return None if self.stamp() == NO_INDEX else self._recorded()
+
+    def last_build(self) -> Build | None:
+        return _failed(read_optional(self.failed_path)) or self.built()
 
     def busy(self) -> bool:
         with _exclusive(self.lock_path) as free:
@@ -610,14 +641,22 @@ class IndexFiles:
         *,
         plan: IndexPlan,
         indexer: Indexer,
-        record: Callable[[], IndexMeta],
-    ) -> IndexMeta | None:
+        snapshot: Callable[[], BuildSources],
+    ) -> Build | None:
         with _exclusive(self.lock_path) as free:
             return (
-                self._built(root, plan=plan, indexer=indexer, record=record)
+                self._built(root, plan=plan, indexer=indexer, taken=snapshot())
                 if free and plan.commands
                 else None
             )
+
+    def _failure(self, failed: FailedBuild) -> FailedBuild:
+        _ = self.failed_path.write_bytes(
+            FAILED.dump_json(
+                WireFailedBuild(commit=failed.commit, commands=failed.commands)
+            )
+        )
+        return failed
 
     def _built(
         self,
@@ -625,9 +664,25 @@ class IndexFiles:
         *,
         plan: IndexPlan,
         indexer: Indexer,
-        record: Callable[[], IndexMeta],
-    ) -> IndexMeta:
+        taken: BuildSources,
+    ) -> Build:
         staging = self.path.with_suffix(".tmp")
-        indexer.index(root, plan=plan, output=staging)
+        try:
+            indexer.index(root, plan=plan, output=staging)
+        except OSError, SubprocessError:
+            return self._failure(
+                FailedBuild(commit=taken.commit, commands=plan.commands)
+            )
         _ = staging.replace(self.path)
-        return record()
+        indexed = FrozenOrderedSet(self.indexed_paths())
+        meta = self.write_meta(
+            taken.commit,
+            commands=plan.commands,
+            sources=FrozenOrderedDict(
+                (path, data)
+                for path, data in taken.sources.items()
+                if path in indexed
+            ),
+        )
+        self.failed_path.unlink(missing_ok=True)
+        return meta

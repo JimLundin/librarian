@@ -196,9 +196,8 @@ def _resolved(
 def resolve(
     symbols: Sequence[SymbolId], *, graph: Graph
 ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol:
-    known = FrozenOrderedDict((symbol.id, symbol) for symbol in graph.symbols)
     found = FrozenOrderedDict(
-        (symbol, _resolved(symbol, known=known)) for symbol in symbols
+        (symbol, _resolved(symbol, known=graph.by_id)) for symbol in symbols
     )
     match FrozenList(
         unknown

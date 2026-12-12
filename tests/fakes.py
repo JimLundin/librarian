@@ -43,6 +43,7 @@ lazy from librarian.core.claims import ClaimPlan, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
+lazy from librarian.core.indexers import Build, BuildSources, FailedBuild
 lazy from librarian.core.keys import KeySession
 lazy from librarian.core.notices import Drift
 lazy from librarian.core.packages import PackageGraph
@@ -676,6 +677,7 @@ class FakeIndex:
     stored: IndexContents
     present: bool = True
     stamped: str = INDEX_STAMP
+    failed: FailedBuild | None = None
     log: CallLog = field(default_factory=CallLog)
 
     def stamp(self) -> str:
@@ -687,17 +689,20 @@ class FakeIndex:
     def contents(self) -> IndexContents:
         return self.stored
 
-    def indexed_paths(self) -> FrozenList[str]:
-        return FrozenList(self.stored.meta.snapshots())
-
     def rebuild(self, root: Path, /, *, environment: Mapping[str, str]) -> bool:
         self.log.add("rebuild", root, environment)
         return True
 
-    def write_meta(
-        self, _commit: str | None, /, **_options: object
-    ) -> IndexMeta:
-        return self.stored.meta
+    def last_build(self) -> Build | None:
+        return self.failed or self.built()
 
-    def build(self, _root: Path, /, **_options: object) -> IndexMeta | None:
-        return self.built()
+    def build(
+        self,
+        _root: Path,
+        /,
+        *,
+        snapshot: Callable[[], BuildSources],
+        **_options: object,
+    ) -> Build | None:
+        self.log.add("build", snapshot())
+        return self.last_build()

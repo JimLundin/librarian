@@ -203,7 +203,7 @@ def resynced(
                 configs.settings, imports=imports, environment=environment
             ),
             symbols=symbols,
-            ids=FrozenOrderedSet(symbol.id for symbol in symbols),
+            by_id=FrozenOrderedDict((symbol.id, symbol) for symbol in symbols),
             defines=defines,
             uses=regrouped(
                 graph.uses,
