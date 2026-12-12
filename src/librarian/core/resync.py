@@ -159,10 +159,6 @@ def carried(session: KeySession, *, fresh: ConfigFiles) -> ConfigFiles:
     )
 
 
-def current(environment: Environment, *, listing: Sequence[str]) -> bool:
-    return environment.listing == listing
-
-
 def resynced(
     session: KeySession,
     *,

@@ -24,6 +24,7 @@ from librarian.core.graph import Impact, Walk, import_rows, start_walk, step
 from librarian.core.holds import HoldId
 from librarian.core.indexers import IndexPlan
 from librarian.core.languages import parser_for
+from librarian.core.lockfiles import Environment
 from librarian.core.notices import Notice
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.selection import ImportRows
@@ -530,10 +531,11 @@ class FakeHolds:
 
 @final
 class FakeGraph:
-    __slots__ = ("_edges", "_files", "_recordings", "_stamp")
+    __slots__ = ("_edges", "_environment", "_files", "_recordings", "_stamp")
 
     def __init__(self) -> None:
         self._stamp: str | None = None
+        self._environment: Environment | None = None
         self._edges: FrozenList[Edge] = FrozenList()
         self._files: FrozenOrderedDict[str, ReadFile] = FrozenOrderedDict()
         self._recordings: FrozenOrderedDict[RepoPath, Recording] = (
@@ -606,6 +608,17 @@ class FakeGraph:
             files=FrozenList(file.path for file in self._files.values()),
             packages=packages,
         )
+
+    def environment(
+        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+    ) -> Environment:
+        match self._environment:
+            case Environment(listing=kept) as found if kept == listing:
+                return found
+            case _:
+                scanned = scan()
+                self._environment = scanned
+                return scanned
 
     def synced(self) -> Synced:
         return Synced(

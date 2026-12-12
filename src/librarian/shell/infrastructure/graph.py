@@ -2,7 +2,7 @@ from itertools import accumulate, chain, repeat
 from json import dumps
 from sqlite3 import Connection, OperationalError
 from typing import Annotated, Final, Literal, Protocol, assert_never, final
-lazy from collections.abc import Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from pathlib import Path
 
 from pydantic import Field, Json, TypeAdapter
@@ -25,16 +25,21 @@ from librarian.core.graph import (
     start_walk,
     step,
 )
+from librarian.core.grouping import group
 from librarian.core.holds import Commit
 from librarian.core.imports import (
     WHOLE_MODULE,
     Anchor,
+    Ecosystem,
     ImportedPath,
     ImportUsers,
+    ThirdParty,
     UsedBy,
     WholeModule,
 )
 from librarian.core.languages import parser_for
+from librarian.core.lockfiles import Environment
+from librarian.core.packages import PackageName
 from librarian.core.recordings import Recording
 from librarian.core.resync import ChangedRows, Synced
 from librarian.core.scip import (
@@ -44,7 +49,7 @@ from librarian.core.scip import (
     indexed_hashes,
     symbol_hashes,
 )
-from librarian.core.selection import ImportRows
+from librarian.core.selection import FileImport, ImportRows
 from librarian.core.symbols import (
     ID_SEPARATOR,
     Alias,
@@ -91,7 +96,7 @@ lazy from librarian.core.packages import PackageGraph
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import FileStat, ReadFile
 
-SCHEMA_VERSION: Final = "13"
+SCHEMA_VERSION: Final = "14"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS graph_files (
     path     TEXT PRIMARY KEY,
@@ -150,6 +155,26 @@ CREATE TABLE IF NOT EXISTS graph_imports (
     users  TEXT,
     PRIMARY KEY (path, target, anchor)
 ) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_resolved (
+    path TEXT PRIMARY KEY
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_file_imports (
+    path   TEXT NOT NULL,
+    target TEXT NOT NULL,
+    PRIMARY KEY (path, target)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_third_party (
+    path      TEXT NOT NULL,
+    ecosystem TEXT NOT NULL,
+    name      TEXT NOT NULL,
+    users     TEXT,
+    PRIMARY KEY (path, ecosystem, name)
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS graph_modules (
+    module  TEXT NOT NULL,
+    package TEXT NOT NULL,
+    PRIMARY KEY (module, package)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS graph_fixtures (
     id   TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -192,6 +217,16 @@ DECLARATIONS: Final = dumps((
     SymbolKind.CLASS.value,
     SymbolKind.CONTRACT.value,
 ))
+UNRESOLVE: Final = FrozenList((
+    "DELETE FROM graph_resolved",
+    "DELETE FROM graph_file_imports",
+    "DELETE FROM graph_third_party",
+))
+FORGET_RESOLVED: Final = FrozenList((
+    "DELETE FROM graph_resolved WHERE path IN (SELECT value FROM json_each(?))",
+    "DELETE FROM graph_file_imports WHERE path IN (SELECT value FROM json_each(?))",
+    "DELETE FROM graph_third_party WHERE path IN (SELECT value FROM json_each(?))",
+))
 STALE_RUNS: Final = FrozenList((
     "DELETE FROM graph_ran WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
     "DELETE FROM graph_opened WHERE test = ? AND NOT EXISTS (SELECT 1 FROM graph_recordings WHERE test = ? AND run = ?)",
@@ -204,6 +239,10 @@ DROP TABLE IF EXISTS graph_symbols;
 DROP TABLE IF EXISTS graph_edges;
 DROP TABLE IF EXISTS graph_names;
 DROP TABLE IF EXISTS graph_imports;
+DROP TABLE IF EXISTS graph_resolved;
+DROP TABLE IF EXISTS graph_file_imports;
+DROP TABLE IF EXISTS graph_third_party;
+DROP TABLE IF EXISTS graph_modules;
 DROP TABLE IF EXISTS graph_fixtures;
 DROP TABLE IF EXISTS graph_requests;
 DROP TABLE IF EXISTS graph_fixture_edges;
@@ -496,10 +535,39 @@ class ImportedPathRow:
             path=self.path,
             target=self.target,
             anchor=self.anchor,
-            users=UsedBy(symbols=FrozenOrderedSet(self.users))
-            if self.users is not None
-            else WHOLE_MODULE,
+            users=_import_users(self.users),
         )
+
+
+@final
+@record
+class ThirdPartyRow:
+    path: str
+    ecosystem: Ecosystem
+    name: str
+    users: Json[Listed[WireId]] | None
+
+    @property
+    def party(self) -> tuple[str, tuple[ThirdParty, ImportUsers]]:
+        return self.path, (
+            ThirdParty(ecosystem=self.ecosystem, name=self.name),
+            _import_users(self.users),
+        )
+
+
+@final
+@record
+class ModuleRow:
+    module: str
+    package: PackageName
+
+
+def _import_users(users: Sequence[SymbolId] | None) -> ImportUsers:
+    return (
+        UsedBy(symbols=FrozenOrderedSet(users))
+        if users is not None
+        else WHOLE_MODULE
+    )
 
 
 def _stored_users(users: ImportUsers) -> str | None:
@@ -622,6 +690,12 @@ type SymbolImportRows = Listed[SymbolImportRow]
 SYMBOL_IMPORTS: Final = TypeAdapter[SymbolImportRows](SymbolImportRows)
 type ImportedPathRows = Listed[ImportedPathRow]
 IMPORTED_PATHS: Final = TypeAdapter[ImportedPathRows](ImportedPathRows)
+type FileImportRows = Listed[FileImport]
+FILE_IMPORTS: Final = TypeAdapter[FileImportRows](FileImportRows)
+type ThirdPartyRows = Listed[ThirdPartyRow]
+THIRD_PARTY: Final = TypeAdapter[ThirdPartyRows](ThirdPartyRows)
+type ModuleRows = Listed[ModuleRow]
+MODULES: Final = TypeAdapter[ModuleRows](ModuleRows)
 type FixtureRows = Listed[FixtureRow]
 FIXTURES: Final = TypeAdapter[FixtureRows](FixtureRows)
 type FixtureRequestRows = Listed[FixtureRequestRow]
@@ -746,6 +820,8 @@ def _forget(db: Connection, *, paths: Sequence[str]) -> None:
         "DELETE FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
         listed,
     )
+    for statement in FORGET_RESOLVED:
+        _ = db.execute(statement, listed)
     _ = db.execute(
         "DELETE FROM graph_fixtures WHERE path IN (SELECT value FROM json_each(?))",
         listed,
@@ -965,13 +1041,13 @@ def _fixture_uses(db: Connection) -> FrozenList[Edge]:
 
 
 def _file_imports(
-    db: Connection, *, within: str | None, packages: PackageGraph
+    db: Connection, *, within: str, packages: PackageGraph
 ) -> ImportRows:
     names = fetch(
         db,
         adapter=SYMBOL_IMPORTS,
-        sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND (? IS NULL OR n.path IN (SELECT value FROM json_each(?)))",
-        parameters=(DECLARATIONS, within, within),
+        sql="SELECT DISTINCT n.path, s.id AS target FROM graph_names n JOIN graph_symbols f ON f.id = n.src JOIN graph_symbols s ON s.name = n.name WHERE f.exact = 0 AND s.kind IN (SELECT value FROM json_each(?)) AND n.path IN (SELECT value FROM json_each(?))",
+        parameters=(DECLARATIONS, within),
     )
     return import_rows(
         _imported(db, within=within),
@@ -981,16 +1057,117 @@ def _file_imports(
     )
 
 
-def _imported(
-    db: Connection, *, within: str | None
-) -> FrozenList[ImportedPath]:
+def _imported(db: Connection, *, within: str) -> FrozenList[ImportedPath]:
     rows = fetch(
         db,
         adapter=IMPORTED_PATHS,
-        sql="SELECT path, target, anchor, users FROM graph_imports WHERE ? IS NULL OR path IN (SELECT value FROM json_each(?))",
-        parameters=(within, within),
+        sql="SELECT path, target, anchor, users FROM graph_imports WHERE path IN (SELECT value FROM json_each(?))",
+        parameters=(within,),
     )
     return FrozenList(row.imported for row in rows)
+
+
+def _unresolve(db: Connection) -> None:
+    for statement in UNRESOLVE:
+        _ = db.execute(statement)
+
+
+def _resolution_key(packages: PackageGraph) -> str:
+    return dumps(
+        FrozenList(
+            (name, str(package.root.path), FrozenList(package.entries.items()))
+            for name, package in packages.packages.items()
+        )
+    )
+
+
+def _set_meta(db: Connection, *, key: str, value: str) -> None:
+    _ = db.execute(
+        "INSERT OR REPLACE INTO graph_meta VALUES (?, ?)", (key, value)
+    )
+
+
+def _resolve(db: Connection, *, packages: PackageGraph) -> None:
+    key = _resolution_key(packages)
+    if _meta(db, key="packages") != key:
+        _unresolve(db)
+        _set_meta(db, key="packages", value=key)
+    stale = FrozenList(
+        file.path
+        for file in fetch(
+            db,
+            adapter=STORED,
+            sql="SELECT path, hash, mtime_ns, size FROM graph_files WHERE path NOT IN (SELECT path FROM graph_resolved)",
+        )
+    )
+    if not stale:
+        return
+    rows = _file_imports(db, within=_paths(stale), packages=packages)
+    _ = db.executemany(
+        "INSERT INTO graph_resolved VALUES (?)", ((path,) for path in stale)
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_file_imports VALUES (?, ?)",
+        ((row.path, row.target) for row in rows.files),
+    )
+    _ = db.executemany(
+        "INSERT OR IGNORE INTO graph_third_party VALUES (?, ?, ?, ?)",
+        (
+            (path, party.ecosystem.value, party.name, _stored_users(users))
+            for path, parties in rows.third_party.items()
+            for party, users in parties.items()
+        ),
+    )
+
+
+def _resolved_rows(db: Connection) -> ImportRows:
+    parties = fetch(
+        db,
+        adapter=THIRD_PARTY,
+        sql="SELECT path, ecosystem, name, users FROM graph_third_party ORDER BY path, ecosystem, name",
+    )
+    return ImportRows(
+        files=fetch(
+            db,
+            adapter=FILE_IMPORTS,
+            sql="SELECT path, target FROM graph_file_imports ORDER BY path, target",
+        ),
+        third_party=FrozenOrderedDict(
+            (path, FrozenOrderedDict(found))
+            for path, found in group(
+                FrozenList(row.party for row in parties)
+            ).items()
+        ),
+    )
+
+
+def _environment(
+    db: Connection, *, listing: Sequence[str]
+) -> Environment | None:
+    if _meta(db, key="environment") != dumps(listing):
+        return None
+    modules = fetch(
+        db,
+        adapter=MODULES,
+        sql="SELECT module, package FROM graph_modules ORDER BY module, package",
+    )
+    return Environment(
+        listing=FrozenList(listing),
+        modules=group(FrozenList((row.module, row.package) for row in modules)),
+    )
+
+
+def _keep_environment(db: Connection, *, environment: Environment) -> None:
+    _ = db.execute("DELETE FROM graph_modules")
+    _ = db.executemany(
+        "INSERT INTO graph_modules VALUES (?, ?)",
+        (
+            (module, package)
+            for module, packages in environment.modules.items()
+            for package in packages
+        ),
+    )
+    _set_meta(db, key="environment", value=dumps(environment.listing))
 
 
 @final
@@ -1034,6 +1211,7 @@ class GraphStore:
                 "INSERT OR REPLACE INTO graph_meta VALUES ('stamp', ?)",
                 (stamp,),
             )
+            _unresolve(db)
             _mark_exact(
                 db,
                 symbols=_hashes(
@@ -1060,11 +1238,12 @@ class GraphStore:
             _forget(db, paths=paths)
             _update_stats(db, files=touched(stored, read=read))
             _insert(db, files=fresh)
-            if (
-                gone
-                or any(file.path not in stored for file in fresh)
-                or _fixture_rows(db, paths=paths) != before
-            ):
+            reshaped = bool(gone) or any(
+                file.path not in stored for file in fresh
+            )
+            if reshaped:
+                _unresolve(db)
+            if reshaped or _fixture_rows(db, paths=paths) != before:
                 _link_fixtures(db)
             return SyncReport(
                 files=len(present), parsed=len(fresh), removed=len(gone)
@@ -1094,9 +1273,6 @@ class GraphStore:
                 parameters=(SymbolKind.FILE.value,),
             )
 
-    def symbol(self, symbol_id: SymbolId) -> Symbol | None:
-        return self.symbols_by_id((symbol_id,)).get(symbol_id)
-
     def edges_to(
         self, symbol_id: SymbolId, *, kinds: Sequence[EdgeKind] | None = None
     ) -> FrozenList[Edge]:
@@ -1119,7 +1295,7 @@ class GraphStore:
                 *self._fixture_uses(FIXTURE_USES_TO, symbol_id=symbol_id),
             ),
             names=FrozenList(row.use for row in names),
-            target=self.symbol(symbol_id),
+            target=self.symbols_by_id((symbol_id,)).get(symbol_id),
             kinds=kinds,
         )
 
@@ -1182,8 +1358,21 @@ class GraphStore:
             )
 
     def file_imports(self, packages: PackageGraph) -> ImportRows:
-        with connect(self.path) as db:
-            return _file_imports(db, within=None, packages=packages)
+        with transaction(self.path) as db:
+            _resolve(db, packages=packages)
+            return _resolved_rows(db)
+
+    def environment(
+        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+    ) -> Environment:
+        with transaction(self.path) as db:
+            match _environment(db, listing=listing):
+                case None:
+                    scanned = scan()
+                    _keep_environment(db, environment=scanned)
+                    return scanned
+                case kept:
+                    return kept
 
     def synced(self) -> Synced:
         with connect(self.path) as db:
