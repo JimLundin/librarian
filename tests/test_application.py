@@ -177,7 +177,7 @@ def _edit(
             tool=WRITE,
             target=target,
             cwd=str(ROOT),
-            agent=agent,
+            agent=AgentName(agent),
             tool_input=ToolInput(file_path=str(target), content=new.decode()),
         )
     )
@@ -275,6 +275,21 @@ def test_gate_claims_for_the_agent() -> None:
         (held.agent, [edit.aspect for edit in held.terms.edits])
         for held in found.who_owns(TOTAL)
     ] == [("b", [Aspect.BODY])]
+
+
+def test_gate_admits_a_commit_over_the_hold_cap() -> None:
+    worktree, found = _billing()
+    functions = (f"def f{n}():\n    return {n}\n\n" for n in range(210))
+    worktree.write("many.py", "".join(functions).encode())
+    worktree.stage()
+    assert found.gate(AGENT_A, notify=False).allowed
+
+
+def test_renew_leaves_the_write_hooks_holds_to_expire() -> None:
+    worktree, found = _billing()
+    assert _edit(worktree, found, "a", P, (SRC, BODY_EDIT)).allowed
+    assert _claim(found, "a", Aspect.BODY, VAT).ok
+    assert found.renew(AGENT_A) == 1
 
 
 def test_gate_without_notify_posts_nothing() -> None:

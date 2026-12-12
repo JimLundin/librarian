@@ -471,8 +471,10 @@ class FakeHolds:
                     error=None,
                 )
 
-    def renew(self, agent: AgentName) -> int:
-        return len(self.holds_for(agent))
+    def renew(
+        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+    ) -> int:
+        return len(FrozenList(filter(renewable, self.holds_for(agent))))
 
     def release(
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]

@@ -20,7 +20,7 @@ from librarian.core.holds import Aspect, Intent
 from librarian.core.settings import Setting, changed_settings
 from librarian.core.symbols import File, TopLevel, scope_of
 from librarian.core.tree import classify
-lazy from librarian.core.claims import ClaimResult, Target
+lazy from librarian.core.claims import ClaimResult, Held, Target
 lazy from librarian.core.holds import Conflict
 lazy from librarian.core.settings import SettingDigests
 lazy from librarian.core.symbols import Symbol, SymbolId
@@ -30,6 +30,12 @@ AUTO_INTENT: Final = Intent("auto-claimed by write hook")
 BLOCKED: Final = (
     "Librarian blocked this edit: it clashes with another agent's hold."
 )
+
+
+def renewable(held: Held) -> bool:
+    return held.terms.intent != AUTO_INTENT
+
+
 OPTIONS: Final = "Options: leave these symbols alone and do the rest of your task, wait and retry later, or ask the holder via the Conductor. A body change clashes only with another write of that body or its signature, and a new function only with the same name or a signature change of its class."
 
 

@@ -25,12 +25,14 @@ from librarian.core.check import (
     config_proposed,
     decide,
     proposed,
+    renewable,
 )
 from librarian.core.claims import (
     ClaimResult,
     Terms,
     dropped,
     plan_claim,
+    plan_commit,
     released,
     resolve,
     touching,
@@ -225,6 +227,11 @@ class Worktree(Protocol):
     def changed_since(self, commit: str | None) -> FrozenList[str] | None: ...
 
 
+type Planner = Callable[
+    [AgentName, KeySession, FrozenList[Held], int], ClaimPlan
+]
+
+
 class Holds(Protocol):
     def claim(
         self,
@@ -235,7 +242,9 @@ class Holds(Protocol):
         worktree: WorktreeRoot,
     ) -> ClaimResult: ...
 
-    def renew(self, agent: AgentName) -> int: ...
+    def renew(
+        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+    ) -> int: ...
 
     def release(
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]
@@ -467,13 +476,11 @@ class Librarian:
                 return resolve(symbols, graph=session.graph)
 
     def _held(
-        self, agent: AgentName, *, terms: Terms, opened: Opened
+        self, agent: AgentName, *, plan: Planner, opened: Opened
     ) -> ClaimResult:
         result = self.holds.claim(
             agent,
-            plan=lambda live, cap: plan_claim(
-                agent, terms=terms, session=opened.session, live=live, cap=cap
-            ),
+            plan=lambda live, cap: plan(agent, opened.session, live, cap),
             base=self._base(),
             worktree=self._worktree(),
         )
@@ -500,11 +507,11 @@ class Librarian:
                 )
             case opened:
                 return self._tested(
-                    self._held(agent, terms=terms, opened=opened),
+                    self._held(agent, plan=_capped(terms), opened=opened),
                     session=opened.session,
                 )
 
-    def _auto_claim(self, agent: AgentName, *, terms: Terms) -> ClaimResult:
+    def _planned(self, agent: AgentName, *, plan: Planner) -> ClaimResult:
         match self._holding():
             case InvalidPath() as invalid:
                 return ClaimResult(
@@ -513,10 +520,10 @@ class Librarian:
                     error=str(invalid),
                 )
             case opened:
-                return self._held(agent, terms=terms, opened=opened)
+                return self._held(agent, plan=plan, opened=opened)
 
     def renew(self, agent: AgentName) -> int:
-        return self.holds.renew(agent)
+        return self.holds.renew(agent, renewable=renewable)
 
     def release(
         self, agent: AgentName, *, symbols: Sequence[SymbolId] = ()
@@ -729,7 +736,13 @@ class Librarian:
             return previous
         return environment(root, listing=listing)
 
-    def _check(self, agent: AgentName, *, change: Proposed) -> Decision:
+    def _check(
+        self,
+        agent: AgentName,
+        *,
+        change: Proposed,
+        plan: Callable[[Terms], Planner],
+    ) -> Decision:
         if not change.edits:
             return decide(
                 change.changes,
@@ -739,10 +752,14 @@ class Librarian:
             )
         return decide(
             change.changes,
-            result=self._auto_claim(
+            result=self._planned(
                 agent,
-                terms=Terms(
-                    edits=change.edits, reads=FrozenList(), intent=AUTO_INTENT
+                plan=plan(
+                    Terms(
+                        edits=change.edits,
+                        reads=FrozenList(),
+                        intent=AUTO_INTENT,
+                    )
                 ),
             ),
         )
@@ -758,8 +775,9 @@ class Librarian:
                 return None
             case content:
                 return self._check(
-                    AgentName(request.agent),
+                    request.agent,
                     change=_proposed(path, old=current, new=content),
+                    plan=_capped,
                 )
 
     def check_write(self, request: WriteRequest) -> Decision | None:
@@ -784,7 +802,7 @@ class Librarian:
     def gate(self, agent: AgentName, *, notify: bool) -> Decision:
         paths = self.checkout.staged_paths()
         staged = self._staged(paths)
-        decision = self._check(agent, change=staged)
+        decision = self._check(agent, change=staged, plan=_uncapped)
         if decision.allowed and notify and staged.changes:
             _ = self._notify(agent, changes=staged.changes)
         _ = self._reindex(paths)
@@ -882,6 +900,18 @@ class Librarian:
             snapshot=self._build_sources,
         )
         return chosen
+
+
+def _capped(terms: Terms) -> Planner:
+    return lambda agent, session, live, cap: plan_claim(
+        agent, terms=terms, session=session, live=live, cap=cap
+    )
+
+
+def _uncapped(terms: Terms) -> Planner:
+    return lambda agent, session, live, _: plan_commit(
+        agent, terms=terms, session=session, live=live
+    )
 
 
 def _index_plan(librarian: Librarian) -> IndexPlan:

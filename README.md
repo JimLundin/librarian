@@ -5,7 +5,7 @@ Symbol-level holds for parallel coding agents, part of Orchestra. An agent claim
 Install with `uv tool install .` (add `--with mcp` for the MCP server). Librarian has four entry points, one for each program that calls it:
 
 - `librarian mcp` runs the MCP server that agents use to claim, renew and release holds and to read the symbol graph. Start one per agent with `LIBRARIAN_AGENT` set.
-- `librarian hook` is Claude Code's PreToolUse hook for Write, Edit and MultiEdit. It refuses an edit that clashes with another agent's hold.
+- `librarian hook` is Claude Code's PreToolUse hook for Write, Edit and MultiEdit. It refuses an edit that clashes with another agent's hold. It names the agent by `LIBRARIAN_AGENT`, else by Claude Code's session id, and refuses an edit that has neither. Give the hook the same `LIBRARIAN_AGENT` as the agent's MCP server, or the hook's holds and the server's are two agents that clash.
 - `librarian gate --agent <name>` is git's pre-commit hook. It checks the staged changes against the holds, notifies agents whose holds read what changed, and rebuilds a stale index in the background.
 - `librarian map --base <rev>` is for CI. It builds the index if there is none, then writes an HTML map of the symbol graph to stdout that marks the symbols changed since `<rev>`, their dependents and the affected tests. With `--summary` it writes them as Markdown for the job summary.
 

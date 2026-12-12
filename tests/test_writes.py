@@ -4,13 +4,15 @@ from typing import Final
 from std.collections import FrozenList
 
 from librarian.core.check import Decision
+from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
-    UNKNOWN_AGENT,
     EditInput,
     Payload,
     ToolInput,
+    Unnamed,
+    WriteRequest,
     exit_code,
     new_content,
     report,
@@ -32,22 +34,26 @@ def test_a_write_tool_with_a_path_becomes_a_request() -> None:
         session_id="s1",
     )
     request = write_request(payload, agent=None, cwd="/elsewhere")
-    assert request is not None
+    assert isinstance(request, WriteRequest)
     assert request.tool == "Edit"
     assert request.target == PurePath("/repo/a.py")
     assert request.cwd == "/repo"
     assert request.agent == "s1"
 
 
-def test_the_agent_falls_back_to_the_session_then_unknown() -> None:
-    payload = Payload(tool_name="Write", tool_input=ToolInput(file_path="a"))
-    named = write_request(payload, agent="agent", cwd="/cwd")
-    anonymous = write_request(payload, agent=None, cwd="/cwd")
-    assert named is not None
+def test_the_agent_name_wins_over_the_session() -> None:
+    payload = Payload(
+        tool_name="Write", tool_input=ToolInput(file_path="a"), session_id="s"
+    )
+    named = write_request(payload, agent=AgentName("agent"), cwd="/cwd")
+    assert isinstance(named, WriteRequest)
     assert named.agent == "agent"
-    assert anonymous is not None
-    assert anonymous.agent == UNKNOWN_AGENT
-    assert anonymous.cwd == "/cwd"
+    assert named.cwd == "/cwd"
+
+
+def test_a_write_without_an_agent_or_a_session_is_unnamed() -> None:
+    payload = Payload(tool_name="Write", tool_input=ToolInput(file_path="a"))
+    assert write_request(payload, agent=None, cwd="/cwd") == Unnamed()
 
 
 def test_other_tools_and_missing_paths_are_not_requests() -> None:
