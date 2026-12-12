@@ -486,16 +486,13 @@ class FakeHolds:
         ))
         return len(found.messages)
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]:
+    def notices(self, agent: AgentName) -> FrozenList[Notice]:
         found = FrozenList(
             notice for notice in self._notices if notice.agent == agent
         )
-        if mark_seen:
-            self._notices = FrozenList(
-                notice for notice in self._notices if notice.agent != agent
-            )
+        self._notices = FrozenList(
+            notice for notice in self._notices if notice.agent != agent
+        )
         return found
 
 

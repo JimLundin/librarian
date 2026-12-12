@@ -240,9 +240,7 @@ class Holds(Protocol):
 
     def drift(self, plan: Callable[[FrozenList[Held]], Drift]) -> int: ...
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]: ...
+    def notices(self, agent: AgentName) -> FrozenList[Notice]: ...
 
 
 class SymbolGraph(Protocol):
@@ -541,9 +539,7 @@ class Librarian:
                     symbol, live=self.holds.active(), session=session
                 )
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]:
+    def notices(self, agent: AgentName) -> FrozenList[Notice]:
         match self._session():
             case InvalidPath():
                 pass
@@ -556,7 +552,7 @@ class Librarian:
                         head=self._base(),
                     )
                 )
-        return self.holds.notices(agent, mark_seen=mark_seen)
+        return self.holds.notices(agent)
 
     def dependents(
         self, symbol: SymbolId, *, kinds: Sequence[EdgeKind] | None = None

@@ -42,7 +42,7 @@ lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "4"
+SCHEMA_VERSION: Final = "5"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -64,8 +64,7 @@ CREATE TABLE IF NOT EXISTS notices (
     hold       INTEGER NOT NULL,
     agent      TEXT NOT NULL,
     message    TEXT NOT NULL,
-    created_at REAL NOT NULL,
-    seen       INTEGER NOT NULL DEFAULT 0
+    created_at REAL NOT NULL
 );
 """
 DROP: Final = """
@@ -212,6 +211,9 @@ def _version(db: Connection) -> str | None:
 
 def _purge(db: Connection, *, now: float) -> None:
     _ = db.execute("DELETE FROM holds WHERE expires_at <= ?", (now,))
+    _ = db.execute(
+        "DELETE FROM notices WHERE hold NOT IN (SELECT id FROM holds)"
+    )
 
 
 def _terms(terms: Terms) -> str:
@@ -355,18 +357,13 @@ class HoldStore:
             )
             return len(found.messages)
 
-    def notices(
-        self, agent: AgentName, *, mark_seen: bool = True
-    ) -> FrozenList[Notice]:
+    def notices(self, agent: AgentName) -> FrozenList[Notice]:
         with transaction(self.path) as db:
             found = fetch(
                 db,
                 adapter=NOTICES,
-                sql="SELECT id, hold, agent, message FROM notices WHERE agent = ? AND seen = 0 ORDER BY id",
+                sql="SELECT id, hold, agent, message FROM notices WHERE agent = ? ORDER BY id",
                 parameters=(agent,),
             )
-            _ = db.execute(
-                "UPDATE notices SET seen = 1 WHERE agent = ? AND seen = 0 AND ?",
-                (agent, mark_seen),
-            )
+            _ = db.execute("DELETE FROM notices WHERE agent = ?", (agent,))
             return found
