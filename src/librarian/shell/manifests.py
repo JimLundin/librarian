@@ -315,7 +315,7 @@ def _converted[T](
     decoded: Result[T, Malformed], *, convert: Callable[[T], Manifest]
 ) -> Manifest | None:
     match decoded:
-        case Ok(value=value):
+        case Ok(value):
             return convert(value)
         case _:
             return None
@@ -340,7 +340,7 @@ def read_manifest(
 
 def _value(decoded: Result[ConfigValue, Malformed]) -> ConfigValue | None:
     match decoded:
-        case Ok(value=value):
+        case Ok(value):
             return value
         case _:
             return None

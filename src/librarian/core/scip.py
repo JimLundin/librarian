@@ -266,7 +266,7 @@ def _then[T, U](
     decoded: Decoded[T], *, step: Callable[[T], Decoded[U]]
 ) -> Decoded[U]:
     match decoded:
-        case Ok(value=value):
+        case Ok(value):
             return step(value)
         case failed:
             return failed
@@ -278,29 +278,29 @@ def _varint(buf: bytes, *, start: int) -> Read[int]:
         (offset + 1 for offset, byte in enumerate(data) if not byte & 0x80), 0
     )
     if not size:
-        return Err(error=TruncatedVarintError())
+        return Err(TruncatedVarintError())
     value = sum(
         (byte & 0x7F) << (7 * offset) for offset, byte in enumerate(data[:size])
     )
-    return Ok(value=(value, start + size))
+    return Ok((value, start + size))
 
 
 def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
     tag, start = tagged
     number = tag >> 3
     match tag & 7, _varint(buf, start=start):
-        case Wire.VARINT, Ok(value=(value, end)):
-            return Ok(value=(Field(number=number, value=value), end))
-        case Wire.LENGTH, Ok(value=(size, begin)):
+        case Wire.VARINT, Ok((value, end)):
+            return Ok((Field(number=number, value=value), end))
+        case Wire.LENGTH, Ok((size, begin)):
             end = begin + size
-            return Ok(value=(Field(number=number, value=buf[begin:end]), end))
+            return Ok((Field(number=number, value=buf[begin:end]), end))
         case Wire.VARINT | Wire.LENGTH, Err() as failed:
             return failed
         case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
             end = start + width
-            return Ok(value=(Field(number=number, value=buf[start:end]), end))
+            return Ok((Field(number=number, value=buf[start:end]), end))
         case wire, _:
-            return Err(error=UnsupportedWireError(wire=wire))
+            return Err(UnsupportedWireError(wire=wire))
 
 
 def _field(buf: bytes, *, start: int) -> Read[Field]:
@@ -314,7 +314,7 @@ def _after[T](
     read: Read[T] | None, *, reader: Callable[[int], Read[T]], size: int
 ) -> Read[T] | None:
     match read:
-        case Ok(value=(_, end)) if end < size:
+        case Ok((_, end)) if end < size:
             return reader(end)
         case _:
             return None
@@ -322,7 +322,7 @@ def _after[T](
 
 def _item[T](read: tuple[T, int]) -> Decoded[T]:
     item, _ = read
-    return Ok(value=item)
+    return Ok(item)
 
 
 def _repeated[T](
@@ -352,7 +352,7 @@ def _int32(value: int) -> int:
 def _packed(buf: bytes) -> Decoded[FrozenList[int]]:
     return _then(
         _repeated(lambda start: _varint(buf, start=start), size=len(buf)),
-        step=lambda values: Ok(value=FrozenList(map(_int32, values))),
+        step=lambda values: Ok(FrozenList(map(_int32, values))),
     )
 
 
@@ -404,7 +404,7 @@ def _legacy_range(found: Sequence[Field]) -> Decoded[FrozenList[int]]:
             _packed(blob) for blob in _blobs(found, number=OCCURRENCE_RANGE)
         ),
         step=lambda packed: Ok(
-            value=FrozenList(
+            FrozenList(
                 chain(
                     chain.from_iterable(packed),
                     _ints(found, number=OCCURRENCE_RANGE),
@@ -420,7 +420,7 @@ def _numbered(
     return _then(
         fields(blob),
         step=lambda inner: Ok(
-            value=FrozenList(_int(inner, number=number) for number in numbers)
+            FrozenList(_int(inner, number=number) for number in numbers)
         ),
     )
 
@@ -439,7 +439,7 @@ def _occurrence(found: Sequence[Field]) -> Decoded[Occurrence]:
     return _then(
         _typed_range(found) or _legacy_range(found),
         step=lambda values: Ok(
-            value=Occurrence(
+            Occurrence(
                 symbol=_text(found, number=OCCURRENCE_SYMBOL),
                 roles=_int(found, number=OCCURRENCE_ROLES),
                 start=_span(values).start,
@@ -461,9 +461,7 @@ def _target(found: Sequence[Field]) -> str | None:
 
 
 def _implemented(relationship: bytes) -> Decoded[str | None]:
-    return _then(
-        fields(relationship), step=lambda found: Ok(value=_target(found))
-    )
+    return _then(fields(relationship), step=lambda found: Ok(_target(found)))
 
 
 def _implementations_in(
@@ -476,7 +474,7 @@ def _implementations_in(
             for relationship in _blobs(found, number=INFO_RELATIONSHIPS)
         ),
         step=lambda targets: Ok(
-            value=FrozenList(
+            FrozenList(
                 Implementation(implementer=implementer, implemented=target)
                 for target in targets
                 if target is not None
@@ -501,7 +499,7 @@ def _document(found: Sequence[Field]) -> Decoded[Document]:
                 for info in _blobs(found, number=DOCUMENT_SYMBOLS)
             ),
             step=lambda implementations: Ok(
-                value=Document(
+                Document(
                     relative_path=_text(found, number=DOCUMENT_PATH),
                     occurrences=occurrences,
                     implementations=FrozenList(

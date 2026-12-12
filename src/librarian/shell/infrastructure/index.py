@@ -343,9 +343,9 @@ def _decoded(data: bytes | None) -> IndexMeta | None:
 
 def unwrapped[T](decoded: Decoded[T]) -> T:
     match decoded:
-        case Ok(value=value):
+        case Ok(value):
             return value
-        case Err(error=failure):
+        case Err(failure):
             raise failure
         case _:
             assert_never(decoded)
