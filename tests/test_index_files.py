@@ -12,7 +12,9 @@ from std.record import record
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import PYTHON_ENVIRONMENT, IndexPlan, Tool, plan
+from librarian.core.keys import Version
 from librarian.core.scip import NO_CONTENTS, IndexMeta
+from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
     ENVIRONMENT,
@@ -31,6 +33,7 @@ from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
+VERSION: Final = Version("1.2.3")
 STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
 META_SOURCE: Final = b"""\
 type Ids = list[int]
@@ -103,6 +106,7 @@ def _indexer(
     return ProcessIndexer(
         cache=tmp_path / "cache",
         workdir=tmp_path / "work",
+        version=VERSION,
         start=starter or _starter(tmp_path),
     )
 
@@ -154,6 +158,7 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     assert ProcessIndexer.beside(database) == ProcessIndexer(
         cache=tmp_path / "db" / "indexers",
         workdir=tmp_path / "db" / "scip-python",
+        version=version.VERSION,
     )
 
 
@@ -349,7 +354,10 @@ def _failing(process: Process) -> str:
 def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
     files = _files(tmp_path)
     indexer = ProcessIndexer(
-        cache=tmp_path / "cache", workdir=tmp_path / "work", start=_failing
+        cache=tmp_path / "cache",
+        workdir=tmp_path / "work",
+        version=VERSION,
+        start=_failing,
     )
     with pytest.raises(ChildProcessError, match="false"):
         _ = files.build(
@@ -415,6 +423,8 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 f"{work}/checkout",
                 "--project-name",
                 "proj",
+                "--project-version",
+                "1.2.3",
                 OUTPUT,
                 _part(tmp_path, 0),
                 "--quiet",
