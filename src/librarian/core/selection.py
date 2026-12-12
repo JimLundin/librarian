@@ -17,7 +17,7 @@ from librarian.core.packages import (
     PackageName,
     owners,
 )
-from librarian.core.settings import Named, Setting
+from librarian.core.settings import Entry, Named, Setting
 from librarian.core.tree import (
     ROOT,
     Directory,
@@ -33,7 +33,7 @@ from librarian.core.tree import (
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.imports import ThirdParty
 lazy from librarian.core.lockfiles import Configs
-lazy from librarian.core.settings import KeyPath
+lazy from librarian.core.settings import ConfigKey, KeyPath
 lazy from librarian.core.symbols import Symbol, SymbolId
 
 NO_LINKS: Final = FrozenOrderedSet[RepoPath]()
@@ -159,6 +159,14 @@ class ByPath:
 
 @final
 @record
+class ByField:
+    of: Settings
+    field: ConfigKey
+    files: Selection
+
+
+@final
+@record
 class Locked:
     of: Selection
 
@@ -193,6 +201,7 @@ type Selection = (
     | One
     | Settings
     | ByPath
+    | ByField
     | Locked
     | Union
     | Minus
@@ -386,27 +395,26 @@ def _settings(
     )
 
 
-def _applies(
-    setting: Setting, *, under: KeyPath, files: Sequence[File]
-) -> bool:
-    match setting.path.parts[len(under.parts) :]:
-        case [Named(name=glob), *_]:
-            base = str(RepoPath(parts=FrozenList(setting.file.path.parts[:-1])))
-            return any(
-                globbed(
-                    file.path.parts,
-                    base=base,
-                    globs=(glob,),
-                    reading=Reading.WIDE,
-                )
-                for file in files
-            )
+def _matched(glob: str, *, setting: Setting, files: Sequence[File]) -> bool:
+    base = str(RepoPath(parts=FrozenList(setting.file.path.parts[:-1])))
+    return any(
+        globbed(file.path.parts, base=base, globs=(glob,), reading=Reading.WIDE)
+        for file in files
+    )
+
+
+def _glob(setting: Setting, *, selection: ByPath | ByField) -> str | None:
+    match (setting.path.parts[len(selection.of.under.parts) :], selection):
+        case ([Named(name=glob), *_], ByPath()):
+            return glob
+        case ([Entry(fields=fields), *_], ByField(field=field)):
+            return fields.get(field)
         case _:
-            return True
+            return None
 
 
 def _by_path(
-    selection: ByPath, *, tree: FileTree, graph: Graph
+    selection: ByPath | ByField, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Node]:
     files = FrozenList(
         files_of(_select(selection.files, tree=tree, graph=graph))
@@ -416,7 +424,8 @@ def _by_path(
         for setting in settings_of(
             _settings(selection.of, tree=tree, graph=graph)
         )
-        if _applies(setting, under=selection.of.under, files=files)
+        if (glob := _glob(setting, selection=selection)) is None
+        or _matched(glob, setting=setting, files=files)
     )
 
 
@@ -671,7 +680,7 @@ def _defined_in(
 
 
 def _attached(
-    selection: Defines | DefinedIn | Settings | ByPath | Locked,
+    selection: Defines | DefinedIn | Settings | ByPath | ByField | Locked,
     *,
     tree: FileTree,
     graph: Graph,
@@ -685,7 +694,7 @@ def _attached(
             )
         case Settings():
             return _settings(selection, tree=tree, graph=graph)
-        case ByPath():
+        case ByPath() | ByField():
             return _by_path(selection, tree=tree, graph=graph)
         case Locked():
             return _locked(selection, tree=tree, graph=graph)
@@ -804,7 +813,14 @@ def _select(
             | Closure()
         ):
             return _walked(selection, tree=tree, graph=graph)
-        case Defines() | DefinedIn() | Settings() | ByPath() | Locked():
+        case (
+            Defines()
+            | DefinedIn()
+            | Settings()
+            | ByPath()
+            | ByField()
+            | Locked()
+        ):
             return _attached(selection, tree=tree, graph=graph)
         case Union(parts=parts):
             return FrozenOrderedSet(

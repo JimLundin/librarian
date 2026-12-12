@@ -19,6 +19,7 @@ from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since
 from librarian.core.scip import NO_CONTENTS
 from librarian.core.selection import (
+    ByField,
     ByPath,
     Exactly,
     Graph,
@@ -30,6 +31,7 @@ from librarian.core.selection import (
 from librarian.core.settings import (
     ROOT_KEY,
     ConfigKey,
+    Entry,
     InvalidKeyPath,
     Item,
     KeyPath,
@@ -517,3 +519,117 @@ def test_editing_a_star_entry_changes_keys_of_files_in_nested_folders() -> None:
 def test_a_negated_entry_applies_to_every_file(file: str) -> None:
     found = _entries(_by_path(file), session=_ignores_session(WIDE))
     assert 'tool.ruff.lint.per-file-ignores."!src/**"' in found
+
+
+EXCEPTIONS_FILE: Final = "exceptions.toml"
+EXCEPTIONS: Final = """\
+[[exception]]
+path = "src/a.py"
+rule = "unused"
+names = ["f"]
+reason = "external caller"
+
+[[exception]]
+path = "tests/**"
+rule = "comment"
+reason = "fixtures"
+"""
+EXCEPTION_EDITED: Final = EXCEPTIONS.replace('"fixtures"', '"generated"')
+EXCEPTION_INSERTED: Final = EXCEPTIONS.replace(
+    "[[exception]]",
+    '[[exception]]\npath = "src/x/**"\nrule = "unused"\n\n[[exception]]',
+    1,
+)
+EXCEPTION_TREE: Final = file_tree(
+    FrozenList(map(repo_path, (EXCEPTIONS_FILE, *FILES)))
+)
+
+
+def _exceptions_session(text: str) -> KeySession:
+    return KeySession(
+        tree=EXCEPTION_TREE,
+        graph=Graph.of(
+            import_graph((), tree=EXCEPTION_TREE),
+            symbols=(),
+            edges=(),
+            configs=_configs((
+                (repo_path(EXCEPTIONS_FILE), _settings(text, EXCEPTIONS_FILE)),
+            )),
+        ),
+        digests=FrozenOrderedDict((
+            (repo_path(EXCEPTIONS_FILE), regular(text)),
+        )),
+    )
+
+
+def _by_field(file: str) -> ByField:
+    return ByField(
+        of=Settings(
+            of=Exactly(file=tracked_file(EXCEPTION_TREE, EXCEPTIONS_FILE)),
+            under=_path("exception"),
+        ),
+        field=ConfigKey("path"),
+        files=Exactly(file=tracked_file(EXCEPTION_TREE, file)),
+    )
+
+
+def _field_paths(file: str, *, text: str) -> FrozenList[str | None]:
+    session = _exceptions_session(text)
+    return FrozenList(
+        part.fields.get(ConfigKey("path"))
+        for node in select(
+            _by_field(file), tree=session.tree, graph=session.graph
+        )
+        if isinstance(node, Setting)
+        for part in node.path.parts
+        if isinstance(part, Entry)
+    )
+
+
+def _exception_key(file: str, *, text: str) -> Key:
+    claim = Claim(
+        holder=RUN,
+        writes=FrozenList(),
+        reads=FrozenList((
+            Read(selection=_by_field(file), aspect=Aspect.BODY),
+        )),
+        intent=Intent("check"),
+    )
+    return fingerprint(claim, session=_exceptions_session(text))
+
+
+@pytest.mark.parametrize(
+    ("file", "paths"),
+    FrozenList((
+        ("src/a.py", ("src/a.py",)),
+        ("tests/a/b.py", ("tests/**",)),
+        ("src/x/gen_b.py", ()),
+    )),
+)
+def test_field_keyed_entries_apply_to_the_files_their_paths_match(
+    file: str, paths: Sequence[str]
+) -> None:
+    assert _field_paths(file, text=EXCEPTIONS) == FrozenList(paths)
+
+
+def test_editing_a_field_keyed_entry_changes_only_keys_of_files_it_matches() -> (
+    None
+):
+    assert _exception_key("tests/test_a.py", text=EXCEPTIONS) != _exception_key(
+        "tests/test_a.py", text=EXCEPTION_EDITED
+    )
+    assert _exception_key("src/a.py", text=EXCEPTIONS) == _exception_key(
+        "src/a.py", text=EXCEPTION_EDITED
+    )
+
+
+def test_inserting_an_entry_keeps_the_other_entries_settings() -> None:
+    before = _settings(EXCEPTIONS, EXCEPTIONS_FILE)
+    after = _settings(EXCEPTION_INSERTED, EXCEPTIONS_FILE)
+    assert FrozenOrderedSet(before.items()) < FrozenOrderedSet(after.items())
+    assert _exception_key("src/a.py", text=EXCEPTIONS) == _exception_key(
+        "src/a.py", text=EXCEPTION_INSERTED
+    )
+    assert _field_paths("src/x/gen_b.py", text=EXCEPTION_INSERTED) == (
+        FrozenList(("src/x/**",))
+    )
