@@ -23,18 +23,25 @@ from std.collections import (
 from std.record import record
 
 from librarian.core.digests import Digest
-from librarian.core.settings import config_settings
+from librarian.core.holds import Aspect, CheckRun, Read
+from librarian.core.keys import CheckName, Scope
+from librarian.core.selection import (
+    ByPath,
+    Exactly,
+    Locked,
+    One,
+    Settings,
+    Uses,
+)
+from librarian.core.settings import InvalidKeyPath, config_settings, key_path
 from librarian.core.symbols import Function
-from librarian.core.tree import Language, Role
-from librarian.shell.interfaces import library
+from librarian.core.tree import File, Language, Role, Untracked
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
-lazy from librarian.core.holds import CheckRun, Read
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Defines, Selection
-lazy from librarian.core.settings import InvalidKeyPath, KeyPath
+lazy from librarian.core.settings import KeyPath
 lazy from librarian.core.symbols import Symbol
-lazy from librarian.core.tree import File
 
 RUFF: Final = "ruff"
 TYPES: Final = "types"
@@ -186,11 +193,11 @@ NO_RUFF_EDIT: Final = Skipped(
 
 
 def key_paths() -> Paths | InvalidKeyPath:
-    ruff = library.key_path("tool.ruff")
-    if isinstance(ruff, library.InvalidKeyPath):
+    ruff = key_path("tool.ruff")
+    if isinstance(ruff, InvalidKeyPath):
         return ruff
-    ignores = library.key_path("tool.ruff.lint.per-file-ignores")
-    if isinstance(ignores, library.InvalidKeyPath):
+    ignores = key_path("tool.ruff.lint.per-file-ignores")
+    if isinstance(ignores, InvalidKeyPath):
         return ignores
     return Paths(ruff=ruff, ignores=ignores)
 
@@ -395,23 +402,23 @@ def version_bumped(text: str, *, package: str) -> str | None:
 
 
 def _body(selection: Selection) -> Read:
-    return library.Read(selection=selection, aspect=library.Aspect.BODY)
+    return Read(selection=selection, aspect=Aspect.BODY)
 
 
 def ruff_reads(
     subject: Subject, *, config: RuffConfig | None, paths: Paths
 ) -> FrozenList[Read]:
-    own = _body(library.One(symbol=subject.symbol))
+    own = _body(One(symbol=subject.symbol))
     match config:
         case None:
             return FrozenList((own,))
         case _:
-            governed = library.Exactly(file=config.pyproject)
-            settings = _body(library.Settings(of=governed, under=paths.ruff))
+            governed = Exactly(file=config.pyproject)
+            settings = _body(Settings(of=governed, under=paths.ruff))
             by_path = _body(
-                library.ByPath(
-                    of=library.Settings(of=governed, under=paths.ignores),
-                    files=library.Exactly(file=subject.file),
+                ByPath(
+                    of=Settings(of=governed, under=paths.ignores),
+                    files=Exactly(file=subject.file),
                 )
             )
             return FrozenList(
@@ -420,30 +427,25 @@ def ruff_reads(
 
 
 def types_reads(subject: Subject, *, within: Defines) -> FrozenList[Read]:
-    own = library.One(symbol=subject.symbol)
+    own = One(symbol=subject.symbol)
     return FrozenList((
         _body(own),
-        library.Read(
-            selection=library.Uses(of=own, within=within),
-            aspect=library.Aspect.SIGNATURE,
-        ),
-        _body(library.Locked(of=own)),
+        Read(selection=Uses(of=own, within=within), aspect=Aspect.SIGNATURE),
+        _body(Locked(of=own)),
     ))
 
 
 def run_of(check: str, *, keys: Keys) -> CheckRun:
-    return library.CheckRun(
-        check=library.CheckName(check),
-        scope=library.Scope(path=keys.tree.root.path, part=None),
+    return CheckRun(
+        check=CheckName(check),
+        scope=Scope(path=keys.tree.root.path, part=None),
         pins=FrozenOrderedDict(),
     )
 
 
 def _tree_files(keys: Keys) -> FrozenList[File]:
     return FrozenList(
-        node
-        for node in keys.tree.nodes.values()
-        if isinstance(node, library.File)
+        node for node in keys.tree.nodes.values() if isinstance(node, File)
     )
 
 
@@ -457,7 +459,7 @@ def subjects_of(keys: Keys) -> FrozenList[Subject]:
     return FrozenList(
         Subject(file=file, symbol=symbol)
         for file in python_files(keys)
-        if not isinstance(found := keys.symbols_in(file), library.Untracked)
+        if not isinstance(found := keys.symbols_in(file), Untracked)
         for symbol in found
     )
 
@@ -706,9 +708,7 @@ def _using(keys: Keys, *, texts: Mapping[str, str]) -> FrozenOrderedSet[str]:
         str(owner.id)
         for file in python_files(keys)
         for line in using_lines(texts.get(str(file.path), ""), module=PACKAGE)
-        if not isinstance(
-            owner := keys.owner(file, line=line), library.Untracked
-        )
+        if not isinstance(owner := keys.owner(file, line=line), Untracked)
     )
 
 

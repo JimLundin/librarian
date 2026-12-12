@@ -1,14 +1,13 @@
 import os
 from dataclasses import replace
-from typing import Final, Protocol, final
+from typing import Protocol, final
 lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
 
-import librarian.core.tree
-from librarian.core import edges, holds, keys, selection, settings, symbols
+from librarian.core import holds, keys, selection, symbols
 from librarian.core.holds import Claim, Intent, fingerprint
 from librarian.core.keys import KeySession
 from librarian.core.packages import DuplicatePackage
@@ -19,7 +18,7 @@ from librarian.shell.application import Librarian
 lazy from librarian.core.recordings import Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
-lazy from librarian.core.tree import RepoPath
+lazy from librarian.core.tree import File, RepoPath, Untracked
 
 
 class Recordings(Protocol):
@@ -37,28 +36,6 @@ class Application(Protocol):
     def keys(
         self, *, since: Since | None = None
     ) -> KeySession | InvalidPath | DuplicatePackage: ...
-
-
-Read: Final = holds.Read
-Aspect: Final = holds.Aspect
-One: Final = selection.One
-Uses: Final = selection.Uses
-EdgeKind: Final = edges.EdgeKind
-CheckRun: Final = holds.CheckRun
-CheckName: Final = keys.CheckName
-Scope: Final = keys.Scope
-Part: Final = keys.Part
-Settings: Final = selection.Settings
-ByPath: Final = selection.ByPath
-Locked: Final = selection.Locked
-key_path: Final = settings.key_path
-KeyPath: Final = settings.KeyPath
-InvalidKeyPath: Final = settings.InvalidKeyPath
-Symbol: Final = symbols.Symbol
-Untracked: Final = librarian.core.tree.Untracked
-File: Final = librarian.core.tree.File
-Key: Final = keys.Key
-Exactly: Final = selection.Exactly
 
 
 class Opener(Protocol):
@@ -119,19 +96,13 @@ class Keys:
     def all_symbols(self) -> selection.Defines:
         return selection.all_symbols(self.tree)
 
-    def symbols_in(
-        self, file: librarian.core.tree.File
-    ) -> FrozenList[symbols.Symbol] | librarian.core.tree.Untracked:
+    def symbols_in(self, file: File) -> FrozenList[symbols.Symbol] | Untracked:
         return self.session.symbols_in(file)
 
-    def owner(
-        self, file: librarian.core.tree.File, *, line: int
-    ) -> symbols.Symbol | librarian.core.tree.Untracked:
+    def owner(self, file: File, *, line: int) -> symbols.Symbol | Untracked:
         return self.session.owner(file, line=line)
 
-    def test_key(
-        self, run: holds.CheckRun, *, test: librarian.core.tree.File
-    ) -> keys.Key:
+    def test_key(self, run: holds.CheckRun, *, test: File) -> keys.Key:
         recording = self.librarian.graph.recording(test.path)
         return self.key(
             run,

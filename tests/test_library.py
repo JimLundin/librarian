@@ -19,27 +19,37 @@ from librarian.core.keys import (
 from librarian.core.lockfiles import Configs
 from librarian.core.resync import Since, Synced
 from librarian.core.selection import (
+    ByPath,
     Closure,
     Exactly,
     FileImport,
     Graph,
     ImportedBy,
     Imports,
+    Locked,
     OfRole,
+    One,
+    Settings,
     Under,
     Union,
+    Uses,
     import_graph,
 )
-from librarian.core.settings import config_settings
+from librarian.core.settings import KeyPath, config_settings, key_path
 from librarian.core.symbols import extract
 from librarian.core.tree import (
+    Directory,
+    Fault,
     InvalidPath,
+    InvalidSegment,
+    NotADirectory,
+    RepoPath,
     Role,
     Untracked,
     file_tree,
+    parse_path,
     parse_paths,
 )
-from librarian.shell.interfaces import library
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
@@ -155,6 +165,34 @@ def test_tests_that_reach_add_the_tests_importing_the_module() -> None:
     keys = _keys()
     assert _key(keys, _reaching(keys)) == _key(
         keys, Under(directory=keys.tree.root)
+    )
+
+
+def _under(
+    keys: Keys, text: str
+) -> Under | InvalidPath | Untracked | NotADirectory:
+    match parse_path(text):
+        case RepoPath() as path:
+            found = keys.tree.directory(path)
+            return (
+                Under(directory=found)
+                if isinstance(found, Directory)
+                else found
+            )
+        case invalid:
+            return invalid
+
+
+def test_a_caller_selects_a_directory_it_names_as_text() -> None:
+    keys = _keys()
+    under = _under(keys, "tests")
+    assert isinstance(under, Under)
+    assert _key(keys, under) == _key(keys, _exactly(keys, "tests/test_a.py"))
+
+
+def test_a_bad_directory_name_comes_back_as_a_value() -> None:
+    assert _under(_keys(), "tests/..") == InvalidPath(
+        text="tests/..", segment=InvalidSegment(text="..", fault=Fault.PARENT)
     )
 
 
@@ -339,43 +377,36 @@ def _configured(ignored: str) -> Keys:
     )
 
 
-def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, library.Key]:
+def _claim_keys(keys: Keys) -> FrozenOrderedDict[str, Key]:
     file = tracked_file(keys.tree, "a.py")
     subject = keys.owner(file, line=5)
-    assert not isinstance(subject, library.Untracked)
-    own = library.One(symbol=subject)
-    ruff_path = library.key_path("tool.ruff")
-    ignores_path = library.key_path("tool.ruff.lint.per-file-ignores")
-    assert isinstance(ruff_path, library.KeyPath)
-    assert isinstance(ignores_path, library.KeyPath)
-    pyproject = library.Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
-    ruff = library.Settings(of=pyproject, under=ruff_path)
-    ignores = library.Settings(of=pyproject, under=ignores_path)
+    assert not isinstance(subject, Untracked)
+    own = One(symbol=subject)
+    ruff_path = key_path("tool.ruff")
+    ignores_path = key_path("tool.ruff.lint.per-file-ignores")
+    assert isinstance(ruff_path, KeyPath)
+    assert isinstance(ignores_path, KeyPath)
+    pyproject = Exactly(file=tracked_file(keys.tree, "pyproject.toml"))
+    ruff = Settings(of=pyproject, under=ruff_path)
+    ignores = Settings(of=pyproject, under=ignores_path)
     reads = FrozenOrderedDict((
-        ("body", library.Read(selection=own, aspect=library.Aspect.BODY)),
+        ("body", Read(selection=own, aspect=Aspect.BODY)),
         (
             "signatures",
-            library.Read(
-                selection=library.Uses(of=own, within=keys.all_symbols),
-                aspect=library.Aspect.SIGNATURE,
+            Read(
+                selection=Uses(of=own, within=keys.all_symbols),
+                aspect=Aspect.SIGNATURE,
             ),
         ),
-        ("settings", library.Read(selection=ruff, aspect=library.Aspect.BODY)),
+        ("settings", Read(selection=ruff, aspect=Aspect.BODY)),
         (
             "by path",
-            library.Read(
-                selection=library.ByPath(
-                    of=ignores, files=library.Exactly(file=file)
-                ),
-                aspect=library.Aspect.BODY,
+            Read(
+                selection=ByPath(of=ignores, files=Exactly(file=file)),
+                aspect=Aspect.BODY,
             ),
         ),
-        (
-            "locked",
-            library.Read(
-                selection=library.Locked(of=own), aspect=library.Aspect.BODY
-            ),
-        ),
+        ("locked", Read(selection=Locked(of=own), aspect=Aspect.BODY)),
     ))
     return FrozenOrderedDict(
         (name, keys.key(RUN, reads=(read,))) for name, read in reads.items()
