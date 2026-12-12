@@ -72,7 +72,18 @@ class Item:
         return f"[{self.name}]"
 
 
-type KeyPart = Named | Item
+@final
+@record
+class Entry:
+    digest: Digest
+    fields: FrozenOrderedDict[ConfigKey, str]
+
+    @override
+    def __str__(self) -> str:
+        return f"[#{self.digest}]"
+
+
+type KeyPart = Named | Item | Entry
 
 
 def _joined(text: str, part: KeyPart) -> str:
@@ -174,7 +185,9 @@ def _isoformat(value: date | time) -> str:
     return value.isoformat()
 
 
-def _digest(value: ConfigValue | Sequence[ConfigValue]) -> Digest:
+def _digest(
+    value: ConfigValue | Sequence[ConfigValue] | Mapping[str, ConfigValue],
+) -> Digest:
     canonical = dumps(
         value,
         sort_keys=True,
@@ -220,6 +233,26 @@ def _items(
     )
 
 
+def _tables(
+    values: Sequence[ConfigValue],
+) -> FrozenList[Mapping[str, ConfigValue]] | None:
+    tables = FrozenList(entry for entry in values if isinstance(entry, Mapping))
+    if not values or len(tables) != len(values):
+        return None
+    return tables
+
+
+def _entry(table: Mapping[str, ConfigValue]) -> Entry:
+    return Entry(
+        digest=_digest(table),
+        fields=FrozenOrderedDict(
+            (ConfigKey(key), value)
+            for key, value in table.items()
+            if isinstance(value, str)
+        ),
+    )
+
+
 def _entries(
     path: KeyPath, *, entries: Sequence[ConfigValue]
 ) -> FrozenList[tuple[KeyPath, Digest]]:
@@ -251,6 +284,11 @@ def _below(
                 for found in _entries(
                     path.child(Item(name=name)), entries=entries
                 )
+            )
+        case Sequence() if (tables := _tables(value)) is not None:
+            return FrozenList(
+                (path.child(entry), entry.digest)
+                for entry in map(_entry, tables)
             )
         case _:
             return FrozenList(((path, _digest(value)),))
