@@ -14,17 +14,21 @@ from librarian.core.claims import (
 )
 from librarian.core.digests import Digest
 from librarian.core.holds import (
+    Agent,
     AgentName,
     Aspect,
+    Claim,
     Commit,
     Hold,
     HoldId,
     Intent,
+    Read,
     conflicts,
+    fingerprint,
 )
-from librarian.core.keys import Key
+from librarian.core.keys import Key, KeySession
 from librarian.core.lockfiles import Configs
-from librarian.core.selection import Graph, import_graph
+from librarian.core.selection import Exactly, Graph, Settings, import_graph
 from librarian.core.settings import (
     ROOT_KEY,
     KeyPath,
@@ -34,8 +38,7 @@ from librarian.core.settings import (
 )
 from librarian.core.tree import file_tree
 from librarian.shell.manifests import read_config
-from tests.support import repo_path, symbol, tracked_file
-lazy from librarian.core.holds import Claim
+from tests.support import PROVENANCE, repo_path, symbol, tracked_file
 lazy from librarian.core.settings import SettingDigests
 
 PYPROJECT: Final = "pyproject.toml"
@@ -60,14 +63,18 @@ def _settings(text: str) -> SettingDigests:
     )
 
 
-GRAPH: Final = Graph.of(
-    import_graph((), tree=TREE),
-    symbols=(),
-    edges=(),
-    configs=Configs.of(
-        FrozenOrderedDict(((repo_path(PYPROJECT), _settings(CONFIG)),))
-    ),
-)
+def _graph(text: str) -> Graph:
+    return Graph.of(
+        import_graph((), tree=TREE),
+        symbols=(),
+        edges=(),
+        configs=Configs.of(
+            FrozenOrderedDict(((repo_path(PYPROJECT), _settings(text)),))
+        ),
+    )
+
+
+GRAPH: Final = _graph(CONFIG)
 
 
 def _path(text: str) -> KeyPath:
@@ -100,6 +107,22 @@ def _claim(
             intent=INTENT,
         ),
         tree=TREE,
+    )
+
+
+def _ruff(aspect: Aspect) -> Claim:
+    return Claim(
+        holder=Agent(name=AgentName("a")),
+        writes=FrozenList(),
+        reads=FrozenList((
+            Read(
+                selection=Settings(
+                    of=Exactly(file=FILE), under=_path("tool.ruff")
+                ),
+                aspect=aspect,
+            ),
+        )),
+        intent=INTENT,
     )
 
 
@@ -193,3 +216,37 @@ def test_a_config_edit_that_drops_a_table_claims_its_settings() -> None:
 
 def test_a_reformatting_config_edit_claims_nothing() -> None:
     assert not _edited(CONFIG, CONFIG.replace(" = ", "   =   "))
+
+
+def _keyed(aspect: Aspect, text: str) -> Key:
+    session = KeySession(
+        tree=TREE,
+        graph=_graph(text),
+        digests=FrozenOrderedDict(),
+        provenance=PROVENANCE,
+    )
+    return fingerprint(_ruff(aspect), session=session)
+
+
+def test_a_presence_read_of_settings_keys_which_exist_and_not_their_values() -> (
+    None
+):
+    before = _keyed(Aspect.PRESENCE, CONFIG)
+    assert _keyed(Aspect.PRESENCE, CONFIG.replace("80", "90")) == before
+    assert _keyed(Aspect.PRESENCE, CONFIG.replace('["E"]', '["E", "F"]')) == (
+        before
+    )
+    assert _keyed(Aspect.PRESENCE, CONFIG.replace("80", "80\nfix = true")) != (
+        before
+    )
+    assert _keyed(Aspect.PRESENCE, CONFIG.replace("line-length = 80", "")) != (
+        before
+    )
+
+
+def test_a_write_below_a_presence_read_of_settings_conflicts() -> None:
+    assert _conflicts(
+        _claim("b", writes=("tool.ruff.line-length",)), _ruff(Aspect.PRESENCE)
+    ) == FrozenList((
+        "pyproject.toml::tool.ruff.line-length: you change its value, which a reads (intent: 'tidy')",
+    ))

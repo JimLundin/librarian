@@ -450,13 +450,18 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
         if (digest := session.digests.get(file.path)) is not None
     )
     present = FrozenOrderedSet(
-        str(file.path) for file in (files_of(nodes) if presence else ())
+        str(node)
+        for node in (
+            (*(file.path for file in files_of(nodes)), *settings_of(nodes))
+            if presence
+            else ()
+        )
     )
     settings = FrozenOrderedSet(
         _SettingDocument(
             file=str(setting.file.path), path=str(setting.path), digest=digest
         )
-        for setting in settings_of(nodes)
+        for setting in (() if presence else settings_of(nodes))
         if (digest := graph.configs.digest_of(setting)) is not None
     )
     return _digest(
