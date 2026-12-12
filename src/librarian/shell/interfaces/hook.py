@@ -7,10 +7,12 @@ lazy from typing import IO
 
 from pydantic import TypeAdapter, ValidationError
 
-from librarian.core.claims import AGENT_ENV
+from librarian.core.claims import AGENT_ENV, agent_name
 from librarian.core.writes import (
     ALLOWED,
+    BLOCKED,
     Payload,
+    Unnamed,
     WriteRequest,
     exit_code,
     report,
@@ -73,10 +75,15 @@ def run(
     open_application: Opener = Librarian.at,
 ) -> int:
     match write_request(
-        _decode(stdin.read()), agent=env.get(AGENT_ENV), cwd=str(cwd())
+        _decode(stdin.read()),
+        agent=agent_name(None, environment=env.get(AGENT_ENV)),
+        cwd=str(cwd()),
     ):
         case None:
             return ALLOWED
+        case Unnamed() as unnamed:
+            _ = stderr.write(f"{unnamed}\n")
+            return BLOCKED
         case request:
             return _judge(
                 request,

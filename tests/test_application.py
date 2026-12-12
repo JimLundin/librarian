@@ -176,7 +176,7 @@ def _edit(
             tool=WRITE,
             target=target,
             cwd=str(ROOT),
-            agent=agent,
+            agent=AgentName(agent),
             tool_input=ToolInput(file_path=str(target), content=new.decode()),
         )
     )

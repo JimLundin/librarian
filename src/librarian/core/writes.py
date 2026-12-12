@@ -1,14 +1,15 @@
 from functools import reduce
 from pathlib import PurePath
-from typing import Final, NotRequired, TypedDict, final
+from typing import Final, NotRequired, TypedDict, final, override
 lazy from collections.abc import Sequence
 
 from std.collections import FrozenOrderedSet
 from std.record import record
 
+from librarian.core.holds import AgentName
 lazy from librarian.core.check import Decision
 
-UNKNOWN_AGENT: Final = "unknown-agent"
+UNNAMED: Final = "Librarian blocked this edit: it has no agent to hold it. Set LIBRARIAN_AGENT to the name your MCP server uses."
 ALLOWED: Final = 0
 BLOCKED: Final = 2
 
@@ -47,26 +48,38 @@ class WriteRequest:
     tool: str
     target: PurePath
     cwd: str
-    agent: str
+    agent: AgentName
     tool_input: ToolInput
 
 
+@final
+@record
+class Unnamed:
+    @override
+    def __str__(self) -> str:
+        return UNNAMED
+
+
 def write_request(
-    payload: Payload, *, agent: str | None, cwd: str
-) -> WriteRequest | None:
+    payload: Payload, *, agent: AgentName | None, cwd: str
+) -> WriteRequest | Unnamed | None:
     match payload:
         case {
             "tool_name": tool,
             "tool_input": {"file_path": file_path} as tool_input,
         } if tool in WRITE_TOOLS and file_path:
             where = payload.get("cwd") or cwd
-            return WriteRequest(
-                tool=tool,
-                target=PurePath(where) / file_path,
-                cwd=where,
-                agent=agent or payload.get("session_id") or UNKNOWN_AGENT,
-                tool_input=tool_input,
-            )
+            match agent or payload.get("session_id"):
+                case None | "":
+                    return Unnamed()
+                case name:
+                    return WriteRequest(
+                        tool=tool,
+                        target=PurePath(where) / file_path,
+                        cwd=where,
+                        agent=AgentName(name),
+                        tool_input=tool_input,
+                    )
         case _:
             return None
 

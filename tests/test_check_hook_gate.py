@@ -6,10 +6,12 @@ from typing import Final
 from std.collections import FrozenList, FrozenOrderedDict
 
 from librarian.core.check import Decision
+from librarian.core.holds import AgentName
 from librarian.core.writes import (
     ALLOWED,
     BLOCKED,
     EDIT,
+    UNNAMED,
     WRITE,
     ToolInput,
     WriteRequest,
@@ -72,7 +74,7 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
                 tool=EDIT,
                 target=PurePath(tmp_path / "billing.py"),
                 cwd=str(tmp_path),
-                agent="a",
+                agent=AgentName("a"),
                 tool_input=ToolInput(
                     file_path=str(tmp_path / "billing.py"),
                     old_string=OLD,
@@ -116,6 +118,32 @@ def test_hook_allows_what_the_application_does_not_judge(
         == ALLOWED
     )
     assert not err.getvalue()
+
+
+def test_hook_blocks_an_edit_without_an_agent_or_a_session() -> None:
+    opener = FakeOpener(application=FakeApplication())
+    err = StringIO()
+    payload = StringIO(
+        dumps(
+            FrozenOrderedDict({
+                "tool_name": WRITE,
+                "tool_input": FrozenOrderedDict({"file_path": "/repo/a.py"}),
+            }),
+            default=dict,
+        )
+    )
+    assert (
+        hook.run(
+            stdin=payload,
+            stderr=err,
+            env=FrozenOrderedDict(),
+            cwd=_nowhere,
+            open_application=opener,
+        )
+        == BLOCKED
+    )
+    assert err.getvalue() == f"{UNNAMED}\n"
+    assert not opener.opened
 
 
 def test_hook_ignores_other_tools() -> None:

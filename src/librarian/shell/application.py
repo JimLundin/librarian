@@ -769,7 +769,7 @@ class Librarian:
                 return None
             case content:
                 return self._check(
-                    AgentName(request.agent),
+                    request.agent,
                     change=_proposed(path, old=current, new=content),
                     plan=_capped,
                 )
