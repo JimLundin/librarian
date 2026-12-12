@@ -52,6 +52,7 @@ def claim(
     aspect: Aspect,
     *symbol_ids: SymbolId,
     reads: Sequence[SymbolId] = (),
+    read_as: Aspect = Aspect.SIGNATURE,
 ) -> ClaimResult:
     targets = found.resolve(FrozenList(symbol_ids))
     widening = found.resolve(FrozenList(reads))
@@ -63,7 +64,7 @@ def claim(
     terms = Terms(
         edits=edits,
         reads=FrozenList(
-            Reading(target=target, aspect=Aspect.SIGNATURE)
+            Reading(target=target, aspect=read_as)
             for target in widening.values()
         ),
         intent=Stated(text=""),

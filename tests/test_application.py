@@ -256,7 +256,7 @@ def test_same_new_name_conflicts() -> None:
 
 def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     worktree, found = _billing()
-    assert _read(found, "b", MODULE).ok
+    assert _read(found, "b", MODULE, aspect=Aspect.BODY).ok
     _staged(worktree, BODY_EDIT)
     assert found.gate(AGENT_A, notify=True).allowed
     (notice,) = found.notices(AGENT_B)

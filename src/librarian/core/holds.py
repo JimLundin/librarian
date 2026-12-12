@@ -282,18 +282,34 @@ def _path_of(subject: Subject) -> RepoPath:
 def touched(
     claim: Claim, *, writes: OrderedSet[Written], tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Written]:
-    nodes = FrozenOrderedSet(
-        node
+    return FrozenOrderedSet(
+        write
         for read in claim.reads
-        for node in _found(read.selection, tree=tree, graph=graph)
+        for write in _touching(
+            writes=FrozenOrderedSet(
+                write
+                for write in writes
+                if _reaches(write.aspect, read=read.aspect)
+            ),
+            nodes=_found(read.selection, tree=tree, graph=graph),
+        )
     )
+
+
+def _reaches(written: Aspect, *, read: Aspect) -> bool:
+    return written is Aspect.SIGNATURE or written is read
+
+
+def _touching(
+    *, writes: OrderedSet[Written], nodes: OrderedSet[Node]
+) -> FrozenOrderedSet[Written]:
     files = FrozenOrderedSet(file.path for file in files_of(nodes))
-    reads = _subjects(nodes)
+    subjects = _subjects(nodes)
     return FrozenOrderedSet(
         write
         for write in writes
         if _path_of(write.subject) in files
-        or any(overlaps(write.subject, other=read) for read in reads)
+        or any(overlaps(write.subject, other=other) for other in subjects)
     )
 
 

@@ -424,10 +424,15 @@ def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
     assert not drifted(hold, session=replace(SESSION, provenance=indexed))
 
 
-def test_a_write_touches_the_reads_it_selects_or_lies_in() -> None:
+def test_a_write_touches_the_reads_whose_aspect_it_changes() -> None:
     claim = widened(
         _claim(ALICE, RUN, Aspect.BODY),
-        wider=_read(Exactly(file=tracked_file(TREE, "src/a.py"))),
+        wider=(
+            Read(
+                selection=Exactly(file=tracked_file(TREE, "src/a.py")),
+                aspect=Aspect.BODY,
+            ),
+        ),
     )
     run, helper, leaf = (
         Written(subject=each.id, aspect=Aspect.BODY)
@@ -435,5 +440,9 @@ def test_a_write_touches_the_reads_it_selects_or_lies_in() -> None:
     )
     writes = FrozenOrderedSet((run, helper, leaf))
     assert touched(claim, writes=writes, tree=TREE, graph=GRAPH) == (
-        FrozenOrderedSet((run, helper))
+        FrozenOrderedSet((run,))
     )
+    reshaped = Written(subject=HELPER.id, aspect=Aspect.SIGNATURE)
+    assert touched(
+        claim, writes=FrozenOrderedSet((reshaped,)), tree=TREE, graph=GRAPH
+    ) == FrozenOrderedSet((reshaped,))

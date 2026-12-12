@@ -133,7 +133,9 @@ def test_a_commit_in_another_worktree_notifies_the_holds_reading_it(
     wa, wb = _shop(repo, tmp_path)
     a, b = librarian_at(wa), librarian_at(wb)
     assert claim(a, "a", Aspect.BODY, PRICE).ok
-    assert claim(b, "b", Aspect.BODY, LINE, reads=(PRICE,)).ok
+    assert claim(
+        b, "b", Aspect.BODY, LINE, reads=(PRICE,), read_as=Aspect.BODY
+    ).ok
     write_file(
         wa,
         "shop/pricing.py",
@@ -151,7 +153,9 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
 ) -> None:
     _, wb = _shop(repo, tmp_path)
     b = librarian_at(wb)
-    assert claim(b, "b", Aspect.BODY, LINE, reads=(PRICE,)).ok
+    assert claim(
+        b, "b", Aspect.BODY, LINE, reads=(PRICE,), read_as=Aspect.BODY
+    ).ok
     write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
     stage(wb)
     assert b.gate(AgentName("b"), notify=True).allowed

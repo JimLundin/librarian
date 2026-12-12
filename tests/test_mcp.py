@@ -17,7 +17,7 @@ CALLS: Final = FrozenList[tuple[str, Mapping[str, object]]]((
             "reads": FrozenList(({"symbol": TOTAL, "aspect": "signature"},))
         }),
     ),
-    ("who_owns", FrozenOrderedDict({"symbol": TOTAL})),
+    ("who_owns", FrozenOrderedDict({"target": TOTAL})),
     ("my_holds", FrozenOrderedDict()),
     ("renew", FrozenOrderedDict()),
     ("dependents", FrozenOrderedDict({"symbol": TOTAL})),

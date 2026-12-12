@@ -296,8 +296,8 @@ class Tools:
             )
         )
 
-    def who_owns(self, symbol: str) -> Listed[HoldView] | Refused:
-        path, separator, qualname = symbol.partition(ID_SEPARATOR)
+    def who_owns(self, target: str) -> Listed[HoldView] | Refused:
+        path, separator, qualname = target.partition(ID_SEPARATOR)
         match parse_owned(f"{self._path(path)}{separator}{qualname}"):
             case InvalidSymbolId() | InvalidPath() as refused:
                 return Refused(error=f"{refused}; {OWNED_FORM}")
