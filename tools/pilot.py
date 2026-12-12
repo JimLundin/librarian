@@ -487,9 +487,15 @@ def _check_keys(
     keys: Keys, *, check: str, subjects: Sequence[Subject], reads: Reads
 ) -> CheckKeys:
     checked = run_of(check, keys=keys)
-    return FrozenOrderedDict(
-        (subject.id, keys.key(checked, reads=reads(subject)))
+    claims = FrozenOrderedDict(
+        (subject.id, library.Claimed(run=checked, reads=reads(subject)))
         for subject in subjects
+    )
+    found = keys.keys(claims.values())
+    return FrozenOrderedDict(
+        (subject, key)
+        for subject, claimed in claims.items()
+        if (key := found.get(claimed)) is not None
     )
 
 

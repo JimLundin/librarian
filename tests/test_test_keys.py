@@ -23,7 +23,6 @@ from librarian.core.selection import (
     Defines,
     Exactly,
     Graph,
-    Union,
     Uses,
     all_symbols,
     import_graph,
@@ -266,9 +265,12 @@ def test_a_changed_data_file_rekeys_only_the_test_that_opened_it() -> None:
 def _static(session: KeySession, test: str) -> Key:
     exactly = Exactly(file=tracked_file(session.tree, test))
     uses = Uses(of=Defines(of=exactly), within=all_symbols(session.tree))
-    reads = Union(parts=FrozenList((exactly, Closure(step=uses))))
     return _key(
-        session, FrozenList((Read(selection=reads, aspect=Aspect.BODY),))
+        session,
+        FrozenList((
+            Read(selection=exactly, aspect=Aspect.BODY),
+            Read(selection=Closure(step=uses), aspect=Aspect.BODY),
+        )),
     )
 
 

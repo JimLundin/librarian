@@ -3,7 +3,7 @@ from enum import StrEnum, auto
 from hashlib import sha256
 from json import dumps
 from typing import Final, NewType, assert_never, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Iterable, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
@@ -114,6 +114,22 @@ class Claim:
     writes: FrozenList[Write]
     reads: FrozenList[Read]
     intent: Intent
+
+
+@final
+@record
+class Claimed:
+    run: CheckRun
+    reads: FrozenList[Read]
+
+    @property
+    def claim(self) -> Claim:
+        return Claim(
+            holder=self.run,
+            writes=FrozenList(),
+            reads=self.reads,
+            intent=Intent("check"),
+        )
 
 
 @final
@@ -330,12 +346,18 @@ class _SettingDocument:
 
 @final
 @record
-class _Document:
-    holder: _AgentDocument | _CheckDocument
+class _ReadDocument:
     symbols: FrozenList[FrozenList[str]]
     files: FrozenList[tuple[str, FileDigest]]
     present: FrozenList[str]
     settings: FrozenList[_SettingDocument]
+
+
+@final
+@record
+class _Document:
+    holder: _AgentDocument | _CheckDocument
+    reads: FrozenList[Key]
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -401,51 +423,82 @@ def _hashed(symbol: Symbol, *, aspect: Aspect, graph: Graph) -> FrozenList[str]:
             assert_never(aspect)
 
 
-def fingerprint(claim: Claim, *, session: KeySession) -> Key:
-    tree, graph = session.tree, session.graph
-    found = FrozenList(
-        (read.aspect, select(read.selection, tree=tree, graph=graph))
-        for read in claim.reads
-    )
+def _digest(document: _ReadDocument | _Document) -> Key:
+    encoded = dumps(asdict(document), separators=(",", ":")).encode()
+    return Key(sha256(encoded).hexdigest())
+
+
+def _read_digest(read: Read, *, session: KeySession) -> Key:
+    graph = session.graph
+    nodes = select(read.selection, tree=session.tree, graph=graph)
+    presence = read.aspect is Aspect.PRESENCE
     symbols = FrozenOrderedSet(
-        _hashed(symbol, aspect=aspect, graph=graph)
-        for aspect, nodes in found
+        _hashed(symbol, aspect=read.aspect, graph=graph)
         for symbol in symbols_of(nodes)
     )
     files = FrozenOrderedDict(
         (str(file.path), digest)
-        for aspect, nodes in found
-        if aspect is not Aspect.PRESENCE
-        for file in files_of(nodes)
+        for file in (() if presence else files_of(nodes))
         if (digest := session.digests.get(file.path)) is not None
     )
     present = FrozenOrderedSet(
-        str(file.path)
-        for aspect, nodes in found
-        if aspect is Aspect.PRESENCE
-        for file in files_of(nodes)
+        str(file.path) for file in (files_of(nodes) if presence else ())
     )
     settings = FrozenOrderedSet(
         _SettingDocument(
             file=str(setting.file.path), path=str(setting.path), digest=digest
         )
-        for _, nodes in found
         for setting in settings_of(nodes)
         if (digest := graph.configs.digest_of(setting)) is not None
     )
-    document = _Document(
-        holder=_holder(claim.holder),
-        symbols=FrozenList(sorted(symbols)),
-        files=FrozenList(
-            (path, digest)
-            for path in sorted(files)
-            if (digest := files.get(path)) is not None
-        ),
-        present=FrozenList(sorted(present)),
-        settings=FrozenList(sorted(settings, key=_setting_order)),
+    return _digest(
+        _ReadDocument(
+            symbols=FrozenList(sorted(symbols)),
+            files=FrozenList(sorted(files.items())),
+            present=FrozenList(sorted(present)),
+            settings=FrozenList(sorted(settings, key=_setting_order)),
+        )
     )
-    encoded = dumps(asdict(document), separators=(",", ":")).encode()
-    return Key(sha256(encoded).hexdigest())
+
+
+def _keyed(holder: Holder, *, reads: Iterable[Key]) -> Key:
+    document = _Document(
+        holder=_holder(holder),
+        reads=FrozenList(sorted(FrozenOrderedSet(reads))),
+    )
+    return _digest(document)
+
+
+def fingerprints(
+    claims: Sequence[Claimed], *, session: KeySession
+) -> FrozenOrderedDict[Claimed, Key]:
+    digests = FrozenOrderedDict(
+        (read, _read_digest(read, session=session))
+        for read in FrozenOrderedSet(
+            read for claimed in claims for read in claimed.reads
+        )
+    )
+    return FrozenOrderedDict(
+        (
+            claimed,
+            _keyed(
+                claimed.run,
+                reads=(
+                    digest
+                    for read in claimed.reads
+                    if (digest := digests.get(read)) is not None
+                ),
+            ),
+        )
+        for claimed in claims
+    )
+
+
+def fingerprint(claim: Claim, *, session: KeySession) -> Key:
+    return _keyed(
+        claim.holder,
+        reads=(_read_digest(read, session=session) for read in claim.reads),
+    )
 
 
 def drifted(hold: Hold, *, session: KeySession) -> bool:
