@@ -1,5 +1,5 @@
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from functools import partial
 from typing import Final, Never, TypedDict
 
@@ -225,6 +225,11 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
         for text in entries
         if isinstance(text, str)
     )
+    provided: Iterator[tuple[str, Requirement]] = (
+        (name, found)
+        for name in sources
+        if (found := _uv_requirement(name, sources=sources)) is not None
+    )
     return Manifest(
         path=path,
         name=_distribution(project.get("name")),
@@ -235,12 +240,7 @@ def _uv(toml: Pyproject, *, path: RepoPath) -> Manifest:
             and (found := _uv_requirement(name, sources=sources)) is not None
         ),
         workspace=_workspace(
-            tool.get("workspace"),
-            provides=FrozenOrderedDict(
-                (name, found)
-                for name in sources
-                if (found := _uv_requirement(name, sources=sources)) is not None
-            ),
+            tool.get("workspace"), provides=FrozenOrderedDict(provided)
         ),
         entries=NO_ENTRIES,
     )

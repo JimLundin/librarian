@@ -4,7 +4,7 @@ from functools import partial, reduce
 from hashlib import sha256
 from itertools import accumulate, chain, takewhile
 from typing import Final, assert_never, final, override
-lazy from collections.abc import Callable, Iterable, Mapping, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 from std.collections import (
     FrozenList,
@@ -269,7 +269,7 @@ def _then[T, U](
         case Ok(value):
             return step(value)
         case failed:
-            return failed
+            return Err(failed.error)
 
 
 def _varint(buf: bytes, *, start: int) -> Read[int]:
@@ -294,8 +294,8 @@ def _payload(buf: bytes, *, tagged: tuple[int, int]) -> Read[Field]:
         case Wire.LENGTH, Ok((size, begin)):
             end = begin + size
             return Ok((Field(number=number, value=buf[begin:end]), end))
-        case Wire.VARINT | Wire.LENGTH, Err() as failed:
-            return failed
+        case Wire.VARINT | Wire.LENGTH, Err(error):
+            return Err(error)
         case wire, _ if (width := FIXED_WIDTHS.get(wire)) is not None:
             end = start + width
             return Ok((Field(number=number, value=buf[start:end]), end))
@@ -1222,53 +1222,41 @@ def declared_types(
         (each, Resolver(names=names, classes=classes, holding=holding))
         for each, names in dispatches
     )
+    declared: Iterator[tuple[str, Resolved]] = (
+        (symbol, resolver.resolved(declared.declared))
+        for each, resolver in resolvers
+        for declared in each.declared
+        if (symbol := resolver.names.defined.get(declared.name)) is not None
+    )
+    iterated: Iterator[tuple[str, Resolved]] = (
+        (variable, of_refs(ref))
+        for each, resolver in resolvers
+        for iteration in each.iterations
+        if (variable := resolver.names.defined.get(iteration.variable))
+        is not None
+        and (ref := typed_ref(iteration.element, names=resolver.names))
+        is not None
+    )
+    aliases: Iterator[tuple[str, Resolved]] = (
+        (key, resolver.resolved(alias.aliased))
+        for each, resolver in resolvers
+        for alias in each.aliases
+        if not alias.parameters
+        and (
+            key := type_key(alias.alias, names=resolver.names, classes=classes)
+        )
+        is not None
+    )
+    returns: Iterator[tuple[str, Resolved]] = (
+        (symbol, resolver.resolved(returned.declared))
+        for each, resolver in resolvers
+        for returned in each.returns
+        if (symbol := resolver.names.defined.get(returned.name)) is not None
+    )
     return Types(
-        declared=FrozenOrderedDict(
-            chain(
-                (
-                    (symbol, resolver.resolved(declared.declared))
-                    for each, resolver in resolvers
-                    for declared in each.declared
-                    if (symbol := resolver.names.defined.get(declared.name))
-                    is not None
-                ),
-                (
-                    (variable, of_refs(ref))
-                    for each, resolver in resolvers
-                    for iteration in each.iterations
-                    if (
-                        variable := resolver.names.defined.get(
-                            iteration.variable
-                        )
-                    )
-                    is not None
-                    and (
-                        ref := typed_ref(
-                            iteration.element, names=resolver.names
-                        )
-                    )
-                    is not None
-                ),
-            )
-        ),
-        aliases=FrozenOrderedDict(
-            (key, resolver.resolved(alias.aliased))
-            for each, resolver in resolvers
-            for alias in each.aliases
-            if not alias.parameters
-            and (
-                key := type_key(
-                    alias.alias, names=resolver.names, classes=classes
-                )
-            )
-            is not None
-        ),
-        returns=FrozenOrderedDict(
-            (symbol, resolver.resolved(returned.declared))
-            for each, resolver in resolvers
-            for returned in each.returns
-            if (symbol := resolver.names.defined.get(returned.name)) is not None
-        ),
+        declared=FrozenOrderedDict(chain(declared, iterated)),
+        aliases=FrozenOrderedDict(aliases),
+        returns=FrozenOrderedDict(returns),
     )
 
 
