@@ -5,6 +5,7 @@ from functools import partial
 from pathlib import Path
 from typing import Final, Literal, Protocol, final
 lazy from collections.abc import Callable, Mapping, Sequence
+lazy from typing import IO
 
 from std.record import record
 
@@ -45,10 +46,6 @@ class Invocation:
 @record
 class HookCommand:
     repo: str
-
-    @staticmethod
-    def run(_invocation: Invocation) -> int:
-        return hook.run()
 
 
 @final
@@ -174,8 +171,25 @@ def main(
     *,
     environment: Mapping[str, str] = os.environ,
     open_application: Opener = Librarian.at,
+    stdin: IO[str] = sys.stdin,
 ) -> int:
-    command = parse(argv)
+    match parse(argv):
+        case HookCommand():
+            return hook.run(stdin=stdin, env=environment)
+        case command:
+            return _in_repository(
+                command,
+                environment=environment,
+                open_application=open_application,
+            )
+
+
+def _in_repository(
+    command: GateCommand | McpCommand | MapCommand,
+    *,
+    environment: Mapping[str, str],
+    open_application: Opener,
+) -> int:
     match open_application(Path(command.repo), environment=environment):
         case None:
             raise SystemExit(NOT_A_REPOSITORY)

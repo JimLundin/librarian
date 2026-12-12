@@ -1,3 +1,4 @@
+from io import StringIO
 from typing import Final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
@@ -213,3 +214,20 @@ def test_map_summary_writes_markdown(
     application = FakeApplication(codemapped=CHANGED_MAP)
     assert _run(application, QUIET, "map", "--summary") == OK
     assert capsys.readouterr().out == summary(CHANGED_MAP)
+
+
+def test_the_hook_allows_an_edit_outside_any_repository(tmp_path: Path) -> None:
+    edited = tmp_path / "notes.md"
+    payload = (
+        f'{{"tool_name": "Write", "session_id": "s",'
+        f' "tool_input": {{"file_path": "{edited}"}}}}'
+    )
+    assert (
+        main(
+            ("hook",),
+            environment=QUIET,
+            open_application=FakeOpener(application=None),
+            stdin=StringIO(payload),
+        )
+        == OK
+    )
