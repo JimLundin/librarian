@@ -98,6 +98,7 @@ lazy from librarian.core.claims import (
     ClaimPlan,
     Edit,
     Held,
+    Owned,
     Target,
     UnknownSymbol,
 )
@@ -549,13 +550,13 @@ class Librarian:
     def held(self, agent: AgentName) -> FrozenList[Held]:
         return self.holds.holds_for(agent)
 
-    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]:
+    def who_owns(self, owned: Owned) -> FrozenList[Held]:
         match self._session():
             case InvalidPath():
                 return FrozenList()
             case session:
                 return touching(
-                    symbol, live=self.holds.active(), session=session
+                    owned, live=self.holds.active(), session=session
                 )
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:

@@ -203,6 +203,13 @@ def test_free_symbol_is_auto_claimed() -> None:
     ] == [("a", [Aspect.BODY])]
 
 
+def test_who_owns_a_file_finds_holds_on_its_symbols() -> None:
+    _, found = _billing()
+    assert _claim(found, "a", Aspect.BODY, AMOUNT).ok
+    assert [held.agent for held in found.who_owns(repo_path(P))] == ["a"]
+    assert not found.who_owns(repo_path("caller.py"))
+
+
 def test_an_edit_the_writer_holds_claims_nothing_more() -> None:
     worktree, found = _billing()
     assert _claim(found, "a", Aspect.SIGNATURE, TOTAL).ok

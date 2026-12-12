@@ -46,7 +46,7 @@ from librarian.core.tree import (
     parse_path,
     parse_paths,
 )
-lazy from librarian.core.claims import ClaimPlan, Target
+lazy from librarian.core.claims import ClaimPlan, Owned, Target
 lazy from librarian.core.diff import Change
 lazy from librarian.core.edges import Edge, EdgeKind
 lazy from librarian.core.holds import AgentName, Commit, WorktreeRoot
@@ -240,8 +240,8 @@ class FakeApplication:
         self._called("held", agent)
         return self.holds
 
-    def who_owns(self, symbol: SymbolId) -> FrozenList[Held]:
-        self._called("who_owns", symbol)
+    def who_owns(self, owned: Owned) -> FrozenList[Held]:
+        self._called("who_owns", owned)
         return self.holds
 
     def notices(self, agent: AgentName) -> FrozenList[Notice]:

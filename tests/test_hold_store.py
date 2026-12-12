@@ -213,8 +213,15 @@ def test_release_drops_the_named_symbols_then_the_rest(
         [edit.aspect for edit in held.terms.edits]
         for held in store.holds_for(A)
     ] == [[Aspect.BODY], []]
-    assert store.release(A, revise=dropped) == len((VAT, INVOICE))
+    assert store.release(A, revise=dropped) == 2
     assert not store.holds_for(A)
+
+
+def test_release_counts_holds_not_their_writes_and_reads(
+    store: HoldStore,
+) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL, reads=(INVOICE,)).ok
+    assert store.release(A, revise=dropped) == 1
 
 
 def test_a_hold_stores_its_terms_as_tagged_json(store: HoldStore) -> None:
