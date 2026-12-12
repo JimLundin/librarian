@@ -49,7 +49,7 @@ lazy from librarian.core.symbols import (
     scope_of,
     signature_of,
 )
-lazy from librarian.core.tree import FileTree
+lazy from librarian.core.tree import FileTree, RepoPath
 
 AgentName = NewType("AgentName", str)
 HoldId = NewType("HoldId", int)
@@ -271,6 +271,32 @@ def written(
     )
 
 
+def _path_of(subject: Subject) -> RepoPath:
+    match subject:
+        case Setting(file=file):
+            return file.path
+        case _:
+            return subject.path
+
+
+def touched(
+    claim: Claim, *, writes: OrderedSet[Written], tree: FileTree, graph: Graph
+) -> FrozenOrderedSet[Written]:
+    nodes = FrozenOrderedSet(
+        node
+        for read in claim.reads
+        for node in _found(read.selection, tree=tree, graph=graph)
+    )
+    files = FrozenOrderedSet(file.path for file in files_of(nodes))
+    reads = _subjects(nodes)
+    return FrozenOrderedSet(
+        write
+        for write in writes
+        if _path_of(write.subject) in files
+        or any(overlaps(write.subject, other=read) for read in reads)
+    )
+
+
 def read_subjects(
     claim: Claim, *, tree: FileTree, graph: Graph
 ) -> FrozenOrderedSet[Subject]:
@@ -392,7 +418,7 @@ class _ReadDocument:
 class _Document:
     holder: _AgentDocument | _CheckDocument
     reads: FrozenList[Key]
-    provenance: Provenance
+    provenance: Provenance | None
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -502,7 +528,7 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
 
 
 def keyed(
-    holder: Holder, *, reads: Sequence[Key], provenance: Provenance
+    holder: Holder, *, reads: Sequence[Key], provenance: Provenance | None
 ) -> Key:
     document = _Document(
         holder=_holder(holder),
@@ -549,13 +575,23 @@ def fingerprints(
     )
 
 
+def _provenance(holder: Holder, *, session: KeySession) -> Provenance | None:
+    match holder:
+        case Agent():
+            return None
+        case CheckRun():
+            return session.provenance
+        case _:
+            assert_never(holder)
+
+
 def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     return keyed(
         claim.holder,
         reads=FrozenList(
             _read_digest(read, session=session) for read in claim.reads
         ),
-        provenance=session.provenance,
+        provenance=_provenance(claim.holder, session=session),
     )
 
 

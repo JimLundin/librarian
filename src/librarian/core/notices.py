@@ -1,14 +1,20 @@
 from typing import final
 lazy from collections.abc import Sequence
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 from std.record import record
+lazy from std.collections import OrderedSet
 
-from librarian.core.claims import hold_of
-from librarian.core.diff import CONTRACT_CHANGES, Change, SymbolRemoved
-from librarian.core.holds import drifted, fingerprint
-lazy from librarian.core.claims import Held
-lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
+from librarian.core.claims import Terms, claim_of, hold_of, part_of
+from librarian.core.holds import Auto, drifted, fingerprint, touched, written
+lazy from librarian.core.claims import Edit, Held
+lazy from librarian.core.holds import (
+    AgentName,
+    Commit,
+    HoldId,
+    WorktreeRoot,
+    Written,
+)
 lazy from librarian.core.keys import Key, KeySession
 
 
@@ -44,61 +50,35 @@ class Drift:
     rebased: FrozenList[Rebased]
 
 
-def contract_changes(changes: Sequence[Change]) -> FrozenList[Change]:
-    return FrozenList(
-        change for change in changes if isinstance(change, CONTRACT_CHANGES)
-    )
+def _named(written: Written) -> str:
+    return f"the {part_of(written.subject, aspect=written.aspect)} of {written.subject}"
 
 
-def _verb(change: Change) -> str:
-    match change:
-        case SymbolRemoved():
-            return "removed"
-        case _:
-            return "changed the signature of"
-
-
-def committed(author: AgentName, *, changes: Sequence[Change]) -> str:
-    contract = contract_changes(changes)
-    if not contract:
-        return f"{author} changed code"
-    return f"{author} " + "; ".join(
-        f"{_verb(change)} {change.symbol_id}" for change in contract
-    )
+def committed(author: AgentName, *, touched: OrderedSet[Written]) -> str:
+    return f"{author} changed " + "; ".join(map(_named, touched))
 
 
 def moved(head: Commit | None) -> str:
     return f"HEAD moved to {head}"
 
 
-def drift(
-    cause: str,
-    *,
-    considered: Sequence[Held],
-    session: KeySession,
-    base: Commit | None,
-) -> Drift:
-    tree = session.tree
-    return Drift(
-        messages=FrozenList(
-            Message(
-                hold=held.id,
-                agent=held.agent,
-                text=f"{cause}. Your hold {held.id} reads what changed: re-read it before relying on the old contract.",
-            )
-            for held in considered
-            if drifted(hold_of(held, tree=tree), session=session)
+def _message(cause: str, *, held: Held) -> Message:
+    return Message(
+        hold=held.id,
+        agent=held.agent,
+        text=f"{cause}. Your hold {held.id} reads what changed: re-read it before relying on the old contract.",
+    )
+
+
+def _rebased(
+    held: Held, *, session: KeySession, base: Commit | None
+) -> Rebased:
+    return Rebased(
+        hold=held.id,
+        fingerprint=fingerprint(
+            hold_of(held, tree=session.tree).claim, session=session
         ),
-        rebased=FrozenList(
-            Rebased(
-                hold=held.id,
-                fingerprint=fingerprint(
-                    hold_of(held, tree=tree).claim, session=session
-                ),
-                base=base,
-            )
-            for held in considered
-        ),
+        base=base,
     )
 
 
@@ -109,10 +89,6 @@ class AgentAt:
     worktree: WorktreeRoot
 
 
-def _others_here(held: Held, *, author: AgentAt) -> bool:
-    return held.agent != author.agent and held.worktree == author.worktree
-
-
 def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
     return (
         held.agent == holder.agent
@@ -121,21 +97,45 @@ def _behind(held: Held, *, holder: AgentAt, head: Commit | None) -> bool:
     )
 
 
+def _touched_by(
+    held: Held, *, writes: OrderedSet[Written], session: KeySession
+) -> FrozenOrderedSet[Written]:
+    tree = session.tree
+    return touched(
+        hold_of(held, tree=tree).claim,
+        writes=writes,
+        tree=tree,
+        graph=session.graph,
+    )
+
+
 def by_others(
     live: Sequence[Held],
     *,
     author: AgentAt,
-    changes: Sequence[Change],
+    edits: Sequence[Edit],
     session: KeySession,
     base: Commit | None,
 ) -> Drift:
-    return drift(
-        committed(author.agent, changes=changes),
-        considered=FrozenList(
-            held for held in live if _others_here(held, author=author)
+    tree = session.tree
+    commit = claim_of(
+        author.agent,
+        terms=Terms(edits=FrozenList(edits), reads=FrozenList(), intent=Auto()),
+        tree=tree,
+    )
+    writes = written(commit, tree=tree, graph=session.graph)
+    return Drift(
+        messages=FrozenList(
+            _message(committed(author.agent, touched=found), held=held)
+            for held in live
+            if held.agent != author.agent
+            and (found := _touched_by(held, writes=writes, session=session))
         ),
-        session=session,
-        base=base,
+        rebased=FrozenList(
+            _rebased(held, session=session, base=base)
+            for held in live
+            if held.worktree == author.worktree
+        ),
     )
 
 
@@ -146,11 +146,16 @@ def since_base(
     session: KeySession,
     head: Commit | None,
 ) -> Drift:
-    return drift(
-        moved(head),
-        considered=FrozenList(
-            held for held in live if _behind(held, holder=holder, head=head)
+    considered = FrozenList(
+        held for held in live if _behind(held, holder=holder, head=head)
+    )
+    return Drift(
+        messages=FrozenList(
+            _message(moved(head), held=held)
+            for held in considered
+            if drifted(hold_of(held, tree=session.tree), session=session)
         ),
-        session=session,
-        base=head,
+        rebased=FrozenList(
+            _rebased(held, session=session, base=head) for held in considered
+        ),
     )

@@ -242,7 +242,9 @@ def test_a_commit_notifies_holds_whose_reads_drifted() -> None:
     _staged(worktree, BODY_EDIT)
     assert found.gate(AGENT_A, notify=True).allowed
     (notice,) = found.notices(AGENT_B)
-    assert notice.message.startswith("a changed code. Your hold ")
+    assert notice.message.startswith(
+        f"a changed the body of {TOTAL}. Your hold "
+    )
     assert not found.notices(AGENT_B)
 
 

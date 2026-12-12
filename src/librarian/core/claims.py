@@ -423,7 +423,7 @@ def holder_name(holder: Holder) -> str:
             assert_never(holder)
 
 
-def _part(subject: Subject, *, aspect: Aspect) -> str:
+def part_of(subject: Subject, *, aspect: Aspect) -> str:
     match subject:
         case Setting():
             return "value"
@@ -449,10 +449,10 @@ def describe(conflict: Conflict) -> str:
     why = _why(claim.intent)
     match conflict:
         case BothWrite(subject=subject, wanted=wanted, held=held):
-            return f"{subject}: you write its {_part(subject, aspect=wanted)}, {holder} writes its {_part(subject, aspect=held)}{why}"
+            return f"{subject}: you write its {part_of(subject, aspect=wanted)}, {holder} writes its {part_of(subject, aspect=held)}{why}"
         case WriteUnderRead(subject=subject) if conflict.writer == claim.holder:
-            return f"{subject}: {holder} changes its {_part(subject, aspect=Aspect.SIGNATURE)}, which you read{why}"
+            return f"{subject}: {holder} changes its {part_of(subject, aspect=Aspect.SIGNATURE)}, which you read{why}"
         case WriteUnderRead(subject=subject):
-            return f"{subject}: you change its {_part(subject, aspect=Aspect.SIGNATURE)}, which {holder} reads{why}"
+            return f"{subject}: you change its {part_of(subject, aspect=Aspect.SIGNATURE)}, which {holder} reads{why}"
         case _:
             assert_never(conflict)

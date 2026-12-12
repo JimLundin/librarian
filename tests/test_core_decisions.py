@@ -1,7 +1,7 @@
 from dataclasses import replace
 from typing import Final
 
-from std.collections import FrozenList
+from std.collections import FrozenList, FrozenOrderedSet
 
 from librarian.core.check import (
     BLOCKED,
@@ -20,12 +20,7 @@ from librarian.core.claims import (
     describe,
     target_subject,
 )
-from librarian.core.diff import (
-    BodyChanged,
-    SignatureChanged,
-    SymbolAdded,
-    SymbolRemoved,
-)
+from librarian.core.diff import BodyChanged
 from librarian.core.holds import (
     Agent,
     AgentName,
@@ -36,20 +31,15 @@ from librarian.core.holds import (
     Hold,
     HoldId,
     Stated,
+    Written,
 )
 from librarian.core.keys import Key
-from librarian.core.notices import committed, contract_changes
+from librarian.core.notices import committed
 from tests.support import repo_path, symbol
 
 A: Final = repo_path("a.py")
 F: Final = symbol("a.py::f")
 SCOPE: Final = symbol("a.py::")
-EVERY_CHANGE: Final = FrozenList((
-    SymbolAdded(symbol_id=F, parent=SCOPE),
-    SymbolRemoved(symbol_id=F, parent=SCOPE),
-    SignatureChanged(symbol_id=F, parent=SCOPE),
-    BodyChanged(symbol_id=F, parent=SCOPE),
-))
 SOURCE: Final = b"def f():\n    return 1\n\n\nclass C:\n    def m(self):\n        return 1\n"
 OTHER: Final = Hold(
     id=HoldId(1),
@@ -188,17 +178,11 @@ def test_a_conflict_with_a_hook_hold_names_the_hook() -> None:
     )
 
 
-def test_only_signature_and_removal_are_contract_changes() -> None:
-    assert contract_changes(EVERY_CHANGE) == FrozenList((
-        SymbolRemoved(symbol_id=F, parent=SCOPE),
-        SignatureChanged(symbol_id=F, parent=SCOPE),
+def test_a_commit_names_what_it_changed() -> None:
+    touched = FrozenOrderedSet((
+        Written(subject=F, aspect=Aspect.BODY),
+        Written(subject=F, aspect=Aspect.SIGNATURE),
     ))
-
-
-def test_a_commit_names_its_contract_changes() -> None:
-    me = AgentName("me")
-    assert committed(me, changes=EVERY_CHANGE) == (
-        f"me removed {F}; changed the signature of {F}"
+    assert committed(AgentName("me"), touched=touched) == (
+        f"me changed the body of {F}; the signature of {F}"
     )
-    body = FrozenList((BodyChanged(symbol_id=F, parent=SCOPE),))
-    assert committed(me, changes=body) == "me changed code"

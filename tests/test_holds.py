@@ -28,10 +28,11 @@ from librarian.core.holds import (
     drifted,
     fingerprint,
     read_subjects,
+    touched,
     widened,
     written,
 )
-from librarian.core.keys import Key, KeySession
+from librarian.core.keys import Indexed, Key, KeySession
 from librarian.core.selection import (
     Closure,
     Exactly,
@@ -413,4 +414,25 @@ def test_adding_a_method_changes_a_members_read() -> None:
     added = _session(FrozenList((*SYMBOLS, method)))
     assert _keyed(Aspect.MEMBERS, MODEL, added) != _keyed(
         Aspect.MEMBERS, MODEL, SESSION
+    )
+
+
+def test_an_index_arriving_does_not_drift_an_agents_hold() -> None:
+    hold = _hold(_claim(ALICE, RUN, Aspect.BODY))
+    indexed = replace(PROVENANCE, index=Indexed(commands=FrozenList()))
+    assert not drifted(hold, session=replace(SESSION, provenance=indexed))
+
+
+def test_a_write_touches_the_reads_it_selects_or_lies_in() -> None:
+    claim = widened(
+        _claim(ALICE, RUN, Aspect.BODY),
+        wider=_read(Exactly(file=tracked_file(TREE, "src/a.py"))),
+    )
+    run, helper, leaf = (
+        Written(subject=each.id, aspect=Aspect.BODY)
+        for each in (RUN, HELPER, LEAF)
+    )
+    writes = FrozenOrderedSet((run, helper, leaf))
+    assert touched(claim, writes=writes, tree=TREE, graph=GRAPH) == (
+        FrozenOrderedSet((run, helper))
     )

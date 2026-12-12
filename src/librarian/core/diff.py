@@ -1,4 +1,4 @@
-from typing import Final, assert_never, final
+from typing import assert_never, final
 lazy from collections.abc import Mapping
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -44,8 +44,6 @@ class BodyChanged:
 
 
 type Change = SymbolAdded | SymbolRemoved | SignatureChanged | BodyChanged
-
-CONTRACT_CHANGES: Final = (SignatureChanged, SymbolRemoved)
 
 
 def change_label(change: Change) -> str:

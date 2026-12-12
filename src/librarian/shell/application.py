@@ -94,7 +94,13 @@ from librarian.shell.infrastructure.index import (
 from librarian.shell.manifests import read_config, read_manifest
 from librarian.shell.version import VERSION
 lazy from librarian.core.affects import RecordedTest
-lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
+lazy from librarian.core.claims import (
+    ClaimPlan,
+    Edit,
+    Held,
+    Target,
+    UnknownSymbol,
+)
 lazy from librarian.core.diff import Change
 lazy from librarian.core.digests import FileDigest
 lazy from librarian.core.edges import Edge, EdgeKind
@@ -797,11 +803,11 @@ class Librarian:
         staged = self._staged(paths)
         decision = self._check(agent, change=staged, plan=_uncapped)
         if decision.allowed and notify and staged.changes:
-            _ = self._notify(agent, changes=staged.changes)
+            _ = self._notify(agent, edits=staged.edits)
         _ = self._reindex(paths)
         return decision
 
-    def _notify(self, author: AgentName, *, changes: Sequence[Change]) -> int:
+    def _notify(self, author: AgentName, *, edits: Sequence[Edit]) -> int:
         match self._session():
             case InvalidPath():
                 return 0
@@ -810,7 +816,7 @@ class Librarian:
                     partial(
                         by_others,
                         author=AgentAt(agent=author, worktree=self._worktree()),
-                        changes=changes,
+                        edits=edits,
                         session=session,
                         base=self._base(),
                     )
