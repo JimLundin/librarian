@@ -26,7 +26,7 @@ from librarian.core.holds import (
     overlaps,
     widened,
 )
-from librarian.core.selection import Exactly, One, Settings, Union
+from librarian.core.selection import Defines, Exactly, One, Settings, Union
 from librarian.core.settings import (
     InvalidKeyPath,
     Setting,
@@ -280,9 +280,18 @@ def _selection(target: Target) -> Selection:
             return One(symbol=target)
 
 
+def _written(edit: Edit) -> Selection:
+    match edit.target, edit.aspect:
+        case Module(), Aspect.BODY | Aspect.SIGNATURE:
+            module = _selection(edit.target)
+            return Union(parts=FrozenList((module, Defines(of=module))))
+        case _:
+            return _selection(edit.target)
+
+
 def claim_of(agent: AgentName, *, terms: Terms, tree: FileTree) -> Claim:
     writes = FrozenList(
-        Write(selection=_selection(edit.target), aspect=edit.aspect)
+        Write(selection=_written(edit), aspect=edit.aspect)
         for edit in terms.edits
     )
     claim = agent_claim(

@@ -15,6 +15,7 @@ from librarian.core.claims import (
     Module,
     Reading,
     Terms,
+    describe,
     dropped,
     plan_claim,
     released,
@@ -45,6 +46,7 @@ lazy from librarian.core.symbols import SymbolId
 TOTAL: Final = symbol("billing.py::total")
 VAT: Final = symbol("billing.py::Invoice.vat")
 INVOICE: Final = symbol("billing.py::Invoice")
+WHOLE: Final = symbol("billing.py::")
 A: Final = AgentName("a")
 BILLING_PY: Final = repo_path("billing.py")
 STATED: Final = Stated(text="")
@@ -169,6 +171,39 @@ def test_a_signature_hold_covers_a_body_write(store: HoldStore) -> None:
     assert covered.ok
     assert not covered.granted
     assert _claim(store, "a", Aspect.SIGNATURE, VAT).granted
+
+
+def _described(result: ClaimResult) -> FrozenList[str]:
+    return FrozenList(map(describe, result.conflicts))
+
+
+def test_a_file_body_write_holds_every_symbol_in_it(store: HoldStore) -> None:
+    assert _claim(store, "a", Aspect.BODY, WHOLE).ok
+    assert _described(_claim(store, "b", Aspect.BODY, TOTAL)) == FrozenList((
+        f"{TOTAL}: you write its body, a writes its body",
+    ))
+
+
+def test_a_file_write_is_refused_while_a_symbol_in_it_is_held(
+    store: HoldStore,
+) -> None:
+    assert _claim(store, "b", Aspect.BODY, TOTAL).ok
+    assert _described(_claim(store, "a", Aspect.SIGNATURE, WHOLE)) == (
+        FrozenList((f"{TOTAL}: you write its signature, b writes its body",))
+    )
+
+
+def test_a_file_members_write_clashes_only_with_the_module(
+    store: HoldStore,
+) -> None:
+    assert _claim(store, "a", Aspect.MEMBERS, WHOLE).ok
+    assert _claim(store, "b", Aspect.SIGNATURE, TOTAL).ok
+    assert _described(_claim(store, "c", Aspect.SIGNATURE, WHOLE)) == (
+        FrozenList((
+            f"{WHOLE}: you write its signature, a writes its members",
+            f"{TOTAL}: you write its signature, b writes its signature",
+        ))
+    )
 
 
 def test_holds_expire_and_renew(store: HoldStore, clock: FakeClock) -> None:
