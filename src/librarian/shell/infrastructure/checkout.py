@@ -75,9 +75,15 @@ class UnreadableRepositoryError(OSError):
         super().__init__(f"librarian can't read the git repository at {start}")
 
 
+def _existing(start: Path) -> Path:
+    return next(
+        (folder for folder in (start, *start.parents) if folder.is_dir()), start
+    )
+
+
 def _repository(start: Path) -> Repository | None:
     try:
-        found = discover_repository(str(start))
+        found = discover_repository(str(_existing(start)))
         repository = Repository(found) if found is not None else None
     except GitError as error:
         raise UnreadableRepositoryError(start) from error

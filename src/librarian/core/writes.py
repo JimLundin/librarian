@@ -51,7 +51,6 @@ LIBRARIAN_TOOLS: Final = "mcp__librarian__"
 class WriteRequest:
     tool: str
     target: PurePath
-    cwd: str
     agent: Identity
     tool_input: ToolInput
 
@@ -91,7 +90,6 @@ def hook_request(
             return WriteRequest(
                 tool=tool,
                 target=PurePath(where) / file_path,
-                cwd=where,
                 agent=agent,
                 tool_input=tool_input,
             )

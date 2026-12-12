@@ -20,16 +20,13 @@ from librarian.core.writes import (
     report,
 )
 from librarian.shell.application import Librarian
-lazy from librarian.core.agents import Identity, ToolUseId
 lazy from librarian.core.check import Decision
 
 PAYLOAD: Final = TypeAdapter(Payload)
 
 
 class Callers(Protocol):
-    def record_caller(
-        self, tool_use: ToolUseId, *, agent: Identity
-    ) -> None: ...
+    def record_caller(self, caller: Caller) -> None: ...
 
 
 class Application(Protocol):
@@ -55,7 +52,7 @@ def _decode(text: str) -> Payload:
 def _decision(
     request: WriteRequest, *, env: Mapping[str, str], open_application: Opener
 ) -> Decision | None:
-    match open_application(Path(request.cwd), environment=env):
+    match open_application(Path(request.target).parent, environment=env):
         case None:
             return None
         case librarian:
@@ -82,7 +79,7 @@ def _record(
 ) -> int:
     librarian = open_application(Path(caller.cwd), environment=env)
     if librarian is not None:
-        librarian.callers.record_caller(caller.tool_use, agent=caller.agent)
+        librarian.callers.record_caller(caller)
     return ALLOWED
 
 

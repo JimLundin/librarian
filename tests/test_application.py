@@ -202,7 +202,6 @@ def _edit(
         WriteRequest(
             tool=WRITE,
             target=target,
-            cwd=str(worktree.root),
             agent=_identity(agent),
             tool_input=ToolInput(file_path=str(target), content=new.decode()),
         )

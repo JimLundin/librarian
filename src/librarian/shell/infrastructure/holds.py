@@ -25,6 +25,7 @@ from librarian.core.holds import Aspect
 from librarian.core.notices import Notice
 from librarian.core.settings import Setting
 from librarian.core.tree import classify
+from librarian.core.writes import Caller
 from librarian.shell.infrastructure.shared.database import (
     Parameters,
     connect,
@@ -47,7 +48,7 @@ lazy from librarian.core.holds import AgentName, Commit, HoldId, WorktreeRoot
 lazy from librarian.core.keys import Key
 lazy from librarian.core.notices import Drift
 
-SCHEMA_VERSION: Final = "9"
+SCHEMA_VERSION: Final = "10"
 SCHEMA: Final = """
 CREATE TABLE IF NOT EXISTS hold_meta (
     key   TEXT PRIMARY KEY,
@@ -75,6 +76,7 @@ CREATE TABLE IF NOT EXISTS notices (
 CREATE TABLE IF NOT EXISTS callers (
     tool_use   TEXT PRIMARY KEY,
     caller     TEXT NOT NULL,
+    cwd        TEXT NOT NULL,
     created_at REAL NOT NULL
 );
 """
@@ -261,7 +263,15 @@ TERMS: Final = TypeAdapter(WireTerms)
 @final
 @record
 class CallerRow:
+    tool_use: ToolUseId
     caller: Json[WireIdentity]
+    cwd: str
+
+    @property
+    def recorded(self) -> Caller:
+        return Caller(
+            tool_use=self.tool_use, cwd=self.cwd, agent=self.caller.identity
+        )
 
 
 type CallerRows = Listed[CallerRow]
@@ -474,22 +484,22 @@ class HoldStore:
             _ = db.execute("DELETE FROM notices WHERE agent = ?", (agent,))
             return found
 
-    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
+    def record_caller(self, caller: Caller) -> None:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now, ttl=self.ttl)
             _ = db.execute(
-                "INSERT OR REPLACE INTO callers VALUES (?, ?, ?)",
-                (tool_use, _holder(agent), now),
+                "INSERT OR REPLACE INTO callers VALUES (?, ?, ?, ?)",
+                (caller.tool_use, _holder(caller.agent), caller.cwd, now),
             )
 
-    def caller(self, tool_use: ToolUseId) -> Identity | None:
+    def caller(self, tool_use: ToolUseId) -> Caller | None:
         with transaction(self.path) as db:
             _purge(db, now=self.clock(), ttl=self.ttl)
             found = first(
                 db,
                 adapter=CALLERS,
-                sql="DELETE FROM callers WHERE tool_use = ? RETURNING caller",
+                sql="DELETE FROM callers WHERE tool_use = ? RETURNING tool_use, caller, cwd",
                 parameters=(tool_use,),
             )
-            return found.caller.identity if found is not None else None
+            return found.recorded if found is not None else None

@@ -39,7 +39,6 @@ def test_a_write_tool_with_a_path_becomes_a_request() -> None:
     assert isinstance(request, WriteRequest)
     assert request.tool == "Edit"
     assert request.target == PurePath("/repo/a.py")
-    assert request.cwd == "/repo"
     assert request.agent == Session(id=SessionId("s1"))
 
 
@@ -50,7 +49,7 @@ def test_the_agent_name_wins_over_the_session() -> None:
     named = hook_request(payload, named="agent", cwd="/cwd")
     assert isinstance(named, WriteRequest)
     assert named.agent == Named(name=AgentName("agent"))
-    assert named.cwd == "/cwd"
+    assert named.target == PurePath("/cwd/a")
 
 
 def test_a_subagent_is_named_by_its_session_and_its_id() -> None:

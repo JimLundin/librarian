@@ -1,5 +1,5 @@
 from dataclasses import replace
-from functools import partial
+from functools import cache, partial
 from hashlib import sha256
 from pathlib import Path
 from typing import Final, Protocol, final
@@ -126,6 +126,7 @@ lazy from librarian.core.sync import (
     WorktreeStatus,
 )
 lazy from librarian.core.tree import FileTree
+lazy from librarian.core.writes import Caller
 
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
@@ -269,11 +270,9 @@ class Holds(Protocol):
 
 
 class Callers(Protocol):
-    def record_caller(
-        self, tool_use: ToolUseId, *, agent: Identity
-    ) -> None: ...
+    def record_caller(self, caller: Caller) -> None: ...
 
-    def caller(self, tool_use: ToolUseId) -> Identity | None: ...
+    def caller(self, tool_use: ToolUseId) -> Caller | None: ...
 
 
 class SymbolGraph(Protocol):
@@ -941,6 +940,20 @@ class Librarian:
             snapshot=self._build_sources,
         )
         return chosen
+
+
+def worktrees[T](
+    open_application: Callable[[Path], T | None],
+) -> Callable[[Path], T | None]:
+    return partial(_within, opened=cache(open_application))
+
+
+def _within[T](start: Path, *, opened: Callable[[Path], T | None]) -> T | None:
+    match Checkout.at(start):
+        case None:
+            return None
+        case checkout:
+            return opened(checkout.root)
 
 
 def _capped(terms: Terms, *, agent: AgentName) -> Planner:

@@ -22,7 +22,6 @@ def test_the_payload_cwd_wins_over_the_hook_cwd() -> None:
     request = hook_request(payload, named="agent", cwd="/hook")
     assert isinstance(request, WriteRequest)
     assert request.target == PurePath("/repo/a.py")
-    assert request.cwd == "/repo"
     assert request.tool_input == tool_input
 
 

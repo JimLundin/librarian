@@ -61,7 +61,7 @@ lazy from librarian.core.scip import IndexContents, IndexMeta
 lazy from librarian.core.symbols import Symbol
 lazy from librarian.core.sync import ReadFile
 lazy from librarian.core.tree import FileTree
-lazy from librarian.core.writes import WriteRequest
+lazy from librarian.core.writes import Caller, WriteRequest
 
 ALLOWED: Final = Decision(
     allowed=True, changes=FrozenList(), conflicts=FrozenList(), message=""
@@ -177,14 +177,14 @@ class FakeNotes:
 @record
 class FakeCallers:
     log: CallLog = field(default_factory=CallLog)
-    known: FrozenOrderedDict[ToolUseId, Identity] = field(
-        default_factory=FrozenOrderedDict["ToolUseId", "Identity"]
+    known: FrozenOrderedDict[ToolUseId, Caller] = field(
+        default_factory=FrozenOrderedDict["ToolUseId", "Caller"]
     )
 
-    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
-        self.log.add("record_caller", tool_use, agent)
+    def record_caller(self, caller: Caller) -> None:
+        self.log.add("record_caller", caller)
 
-    def caller(self, tool_use: ToolUseId) -> Identity | None:
+    def caller(self, tool_use: ToolUseId) -> Caller | None:
         self.log.add("caller", tool_use)
         return self.known.get(tool_use)
 
@@ -325,6 +325,19 @@ class FakeOpener:
     ) -> FakeApplication | None:
         self.log.add("open", start, environment)
         return self.application
+
+
+@final
+@record
+class FakeWorktrees:
+    found: FrozenOrderedDict[Path, FakeApplication] = field(
+        default_factory=FrozenOrderedDict["Path", FakeApplication]
+    )
+    log: CallLog = field(default_factory=CallLog)
+
+    def __call__(self, start: Path) -> FakeApplication | None:
+        self.log.add("worktree", start)
+        return self.found.get(start)
 
 
 def _stamp(data: bytes) -> int:
@@ -473,7 +486,7 @@ class FakeHolds:
     def __init__(self) -> None:
         self._holds: FrozenList[Held] = FrozenList()
         self._notices: FrozenList[Notice] = FrozenList()
-        self._callers: FrozenOrderedDict[ToolUseId, Identity] = (
+        self._callers: FrozenOrderedDict[ToolUseId, Caller] = (
             FrozenOrderedDict()
         )
 
@@ -566,10 +579,13 @@ class FakeHolds:
         )
         return found
 
-    def record_caller(self, tool_use: ToolUseId, *, agent: Identity) -> None:
-        self._callers = FrozenOrderedDict({**self._callers, tool_use: agent})
+    def record_caller(self, caller: Caller) -> None:
+        self._callers = FrozenOrderedDict({
+            **self._callers,
+            caller.tool_use: caller,
+        })
 
-    def caller(self, tool_use: ToolUseId) -> Identity | None:
+    def caller(self, tool_use: ToolUseId) -> Caller | None:
         found = self._callers.get(tool_use)
         self._callers = FrozenOrderedDict(
             (key, value)

@@ -1,6 +1,6 @@
-from pathlib import PurePath
+from pathlib import Path, PurePath
 from typing import Final, NotRequired, Protocol, TypedDict, final
-lazy from collections.abc import Sequence
+lazy from collections.abc import Callable, Sequence
 
 from std.collections import FrozenList, FrozenOrderedDict
 from std.record import record
@@ -28,6 +28,7 @@ from librarian.core.symbols import (
 )
 from librarian.core.tree import InvalidPath
 from librarian.core.views import EdgeView, Hop, edge_views
+from librarian.core.writes import Caller
 from librarian.shell.wire import Listed, WireIntent, read_symbol_id, wire_intent
 lazy from librarian.core.agents import Committer, Identity
 lazy from librarian.core.check import Decision
@@ -173,7 +174,7 @@ def impact_view(impact: Impact, *, tests_only: bool) -> ImpactView:
 
 
 class Callers(Protocol):
-    def caller(self, tool_use: ToolUseId) -> Identity | None: ...
+    def caller(self, tool_use: ToolUseId) -> Caller | None: ...
 
 
 class Application(Protocol):
@@ -250,35 +251,52 @@ def _tool_use(context: Context | None) -> ToolUseId | None:
 
 @final
 @record
+class Acting:
+    agent: Identity
+    librarian: Application
+
+    @property
+    def name(self) -> AgentName:
+        return name_of(self.agent)
+
+    def resolve(
+        self, symbols: Sequence[str]
+    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
+        return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
+
+
+@final
+@record
 class Tools:
     librarian: Application
     fallback: Committer | None
+    worktree: Callable[[Path], Application | None]
 
-    def _caller(self, context: Context | None) -> Identity | None:
+    def _caller(self, context: Context | None) -> Caller | None:
         match _tool_use(context):
             case None:
                 return None
             case tool_use:
                 return self.librarian.callers.caller(tool_use)
 
-    def _who(self, agent: str | None, *, context: Context | None) -> Identity:
+    def _acting(self, agent: str | None, *, context: Context | None) -> Acting:
         if agent:
-            return Named(name=AgentName(agent))
-        found = self._caller(context) or self.fallback
-        if found is None:
-            raise MissingAgentError
-        return found
-
-    def _name(self, agent: str | None, *, context: Context | None) -> AgentName:
-        return name_of(self._who(agent, context=context))
+            return Acting(
+                agent=Named(name=AgentName(agent)), librarian=self.librarian
+            )
+        match self._caller(context), self.fallback:
+            case Caller(cwd=cwd, agent=found), _:
+                return Acting(
+                    agent=found,
+                    librarian=self.worktree(Path(cwd)) or self.librarian,
+                )
+            case None, None:
+                raise MissingAgentError
+            case None, fallback:
+                return Acting(agent=fallback, librarian=self.librarian)
 
     def _path(self, path: str) -> str:
         return self.librarian.relative(PurePath(path))
-
-    def _resolve(
-        self, symbols: Sequence[str]
-    ) -> FrozenOrderedDict[SymbolId, Target] | UnknownSymbol | InvalidPath:
-        return self.librarian.resolve(FrozenList(map(read_symbol_id, symbols)))
 
     def claim(
         self,
@@ -289,8 +307,8 @@ class Tools:
         agent: str | None = None,
         context: Context | None = None,
     ) -> ClaimView:
-        who = self._who(agent, context=context)
-        match self._resolve(
+        acting = self._acting(agent, context=context)
+        match acting.resolve(
             FrozenList(item.symbol for item in (*writes, *reads))
         ):
             case UnknownSymbol() | InvalidPath() as refused:
@@ -317,14 +335,15 @@ class Tools:
                     ),
                     intent=Stated(text=intent),
                 )
-                return claim_view(self.librarian.claim(who, terms=terms))
+                return claim_view(
+                    acting.librarian.claim(acting.agent, terms=terms)
+                )
 
     def renew(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Renewed:
-        return Renewed(
-            renewed=self.librarian.renew(self._name(agent, context=context))
-        )
+        acting = self._acting(agent, context=context)
+        return Renewed(renewed=acting.librarian.renew(acting.name))
 
     def release(
         self,
@@ -333,10 +352,10 @@ class Tools:
         agent: str | None = None,
         context: Context | None = None,
     ) -> Released:
+        acting = self._acting(agent, context=context)
         return Released(
-            released=self.librarian.release(
-                self._name(agent, context=context),
-                symbols=FrozenList(map(read_symbol_id, symbols)),
+            released=acting.librarian.release(
+                acting.name, symbols=FrozenList(map(read_symbol_id, symbols))
             )
         )
 
@@ -351,18 +370,15 @@ class Tools:
     def my_holds(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Listed[HoldView]:
-        return hold_views(
-            self.librarian.held(self._name(agent, context=context))
-        )
+        acting = self._acting(agent, context=context)
+        return hold_views(acting.librarian.held(acting.name))
 
     def notices(
         self, agent: str | None = None, *, context: Context | None = None
     ) -> Listed[str]:
+        acting = self._acting(agent, context=context)
         return FrozenList(
-            notice.message
-            for notice in self.librarian.notices(
-                self._name(agent, context=context)
-            )
+            notice.message for notice in acting.librarian.notices(acting.name)
         )
 
     def symbols(self, path: str) -> Listed[SymbolView]:
@@ -404,10 +420,13 @@ class Tools:
 
 
 def build_server(
-    librarian: Application, *, fallback: Committer | None
+    librarian: Application,
+    *,
+    fallback: Committer | None,
+    worktree: Callable[[Path], Application | None],
 ) -> MCPServer:
     server = MCPServer("librarian")
-    tools = Tools(librarian=librarian, fallback=fallback)
+    tools = Tools(librarian=librarian, fallback=fallback, worktree=worktree)
     server.add_tool(tools.claim, description=CLAIM)
     server.add_tool(tools.renew, description=RENEW)
     server.add_tool(tools.release, description=RELEASE)

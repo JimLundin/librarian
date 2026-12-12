@@ -1,16 +1,17 @@
 import os
 import sys
 from argparse import ArgumentParser
+from functools import partial
 from pathlib import Path
 from typing import Final, Literal, Protocol, final
-lazy from collections.abc import Mapping, Sequence
+lazy from collections.abc import Callable, Mapping, Sequence
 
 from std.record import record
 
 from librarian.core.agents import AGENT_ENV, SESSION_ENV, committer
 from librarian.core.codemap import NoMergeBase, page, summary
 from librarian.core.writes import report
-from librarian.shell.application import Librarian
+from librarian.shell.application import Librarian, worktrees
 from librarian.shell.interfaces import hook, mcp
 lazy from librarian.core.agents import Committer
 
@@ -37,6 +38,7 @@ def _committer(value: str | None, *, fallback: Committer | None) -> Committer:
 class Invocation:
     librarian: mcp.Application
     fallback: Committer | None
+    worktree: Callable[[Path], mcp.Application | None]
 
 
 @final
@@ -73,7 +75,9 @@ class McpCommand:
     @staticmethod
     def run(invocation: Invocation) -> int:
         mcp.build_server(
-            invocation.librarian, fallback=invocation.fallback
+            invocation.librarian,
+            fallback=invocation.fallback,
+            worktree=invocation.worktree,
         ).run()
         return OK
 
@@ -182,6 +186,9 @@ def main(
                     fallback=committer(
                         named=environment.get(AGENT_ENV),
                         session=environment.get(SESSION_ENV),
+                    ),
+                    worktree=worktrees(
+                        partial(open_application, environment=environment)
                     ),
                 )
             )

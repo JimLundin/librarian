@@ -48,6 +48,7 @@ lazy from librarian.core.agents import Identity
 lazy from librarian.core.claims import Held
 lazy from librarian.core.holds import Intent
 lazy from librarian.core.symbols import SymbolId
+lazy from librarian.core.writes import Caller
 
 TOTAL: Final = symbol("billing.py::total")
 VAT: Final = symbol("billing.py::Invoice.vat")
@@ -311,13 +312,14 @@ def test_a_hold_keeps_its_agents_session(store: HoldStore) -> None:
 def test_a_recorded_caller_is_read_once(
     store: HoldStore, caller: Identity
 ) -> None:
-    store.record_caller(TOOL_USE, agent=caller)
-    assert store.caller(TOOL_USE) == caller
+    recorded = Caller(tool_use=TOOL_USE, cwd="/repo/wb", agent=caller)
+    store.record_caller(recorded)
+    assert store.caller(TOOL_USE) == recorded
     assert store.caller(TOOL_USE) is None
 
 
 def test_an_unread_caller_goes_stale(
     store: HoldStore, clock: FakeClock
 ) -> None:
-    store.record_caller(TOOL_USE, agent=LANE)
+    store.record_caller(Caller(tool_use=TOOL_USE, cwd="/repo", agent=LANE))
     assert _later(store, clock, 700).caller(TOOL_USE) is None

@@ -1,12 +1,28 @@
 import sqlite3
-from typing import Final
-lazy from pathlib import Path
+from asyncio import run
+from functools import partial
+from io import StringIO
+from json import dumps
+from pathlib import Path
+from typing import Final, final
+lazy from collections.abc import Mapping
 
-from librarian.core.agents import Named
+from mcp.client import Client
+from mcp_types import RequestParamsMeta
+from std.collections import FrozenList, FrozenOrderedDict
+from std.record import record
+
+from librarian.core.agents import Named, Session, SessionId
 from librarian.core.holds import AgentName, Aspect
+from librarian.core.writes import ALLOWED, BLOCKED
+from librarian.shell.application import INDEXER_ENV, worktrees
 from librarian.shell.infrastructure.graph import SCHEMA_VERSION, schema_version
 from librarian.shell.infrastructure.shared.database import connect
+from librarian.shell.interfaces import hook
+from librarian.shell.interfaces.mcp import TOOL_USE, AspectView, build_server
+from tests.fakes import EMPTY_INDEX
 from tests.program import (
+    InProcessLaunch,
     claim,
     dependents,
     holds_path,
@@ -18,6 +34,7 @@ from tests.scip_fixtures import billing_index
 from tests.support import (
     BILLING,
     add_worktree,
+    call_tool,
     commit,
     stage,
     symbol,
@@ -34,6 +51,8 @@ PRICING: Final = (
     "def price(amount: int, rate: float) -> float:\n    return amount * rate\n"
 )
 REPORT: Final = "from shop.pricing import price\n\n\ndef line(amount: int) -> str:\n    return str(price(amount, 1.25))\n"
+PINNED: Final = FrozenOrderedDict({INDEXER_ENV: ""})
+SESSION: Final = Session(id=SessionId("s"))
 SIG_EDIT: Final = BILLING.replace(
     "def total(items):", "def total(items, discount=0):"
 ).encode()
@@ -163,3 +182,89 @@ def test_an_agents_own_commit_does_not_notify_its_holds(
     commit(wb, "b")
     write_index(wb, billing_index())
     assert b.notices(AgentName("b")) == ()
+
+
+@final
+@record
+class Outcome:
+    code: int
+    message: str
+
+
+def _hook(launch: InProcessLaunch, payload: Mapping[str, object]) -> Outcome:
+    err = StringIO()
+    code = hook.run(
+        stdin=StringIO(dumps(payload, default=dict)),
+        stderr=err,
+        env=PINNED,
+        cwd=Path.cwd,
+        open_application=launch.opened,
+    )
+    return Outcome(code=code, message=err.getvalue())
+
+
+def _subagent_claims(
+    launch: InProcessLaunch, *, session: Path, agent: str, cwd: Path, write: str
+) -> None:
+    tool_use = f"toolu_{agent}"
+    recorded = _hook(
+        launch,
+        FrozenOrderedDict({
+            "session_id": "s",
+            "agent_id": agent,
+            "cwd": str(cwd),
+            "tool_name": "mcp__librarian__claim",
+            "tool_use_id": tool_use,
+        }),
+    )
+    assert recorded.code == ALLOWED
+    server = build_server(
+        librarian_at(session),
+        fallback=SESSION,
+        worktree=worktrees(partial(launch.opened, environment=PINNED)),
+    )
+
+    async def scenario() -> None:
+        async with Client(server) as client:
+            _ = await call_tool(
+                client,
+                "claim",
+                meta=RequestParamsMeta(
+                    **FrozenOrderedDict({TOOL_USE: tool_use})
+                ),
+                writes=FrozenList((AspectView(symbol=write, aspect="body"),)),
+            )
+
+    run(scenario())
+
+
+def test_subagents_hold_and_edit_in_the_worktrees_of_their_files(
+    repo: Path, tmp_path: Path
+) -> None:
+    wa, wb = _shop(repo, tmp_path)
+    launch = InProcessLaunch(indexer=EMPTY_INDEX)
+    _subagent_claims(launch, session=repo, agent="x", cwd=wa, write=str(PRICE))
+    _subagent_claims(launch, session=repo, agent="y", cwd=wb, write=str(LINE))
+    assert [
+        (held.agent, held.worktree)
+        for held in librarian_at(repo).holds.active()
+    ] == [("s/x", str(wa.resolve())), ("s/y", str(wb.resolve()))]
+    refused = _hook(
+        launch,
+        FrozenOrderedDict({
+            "session_id": "s",
+            "agent_id": "y",
+            "cwd": str(repo),
+            "tool_name": "Edit",
+            "tool_input": FrozenOrderedDict({
+                "file_path": str(wb / "shop/pricing.py"),
+                "old_string": "amount * rate",
+                "new_string": "amount * rate * 1.0",
+            }),
+        }),
+    )
+    assert refused.code == BLOCKED
+    assert "s/x writes its body" in refused.message
+    write_file(wb, "shop/report.py", REPORT.replace("1.25", "1.5"))
+    stage(wb)
+    assert librarian_at(wb).gate(SESSION, notify=True).allowed

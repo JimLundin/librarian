@@ -2,9 +2,11 @@ from typing import Final, final
 lazy from collections.abc import Mapping
 lazy from pathlib import Path
 
+from mcp.client import Client
 from pygit2 import Commit, Oid, Repository, Signature, init_repository
 from std.collections import FrozenList
 from std.record import record
+lazy from mcp_types import CallToolResult, RequestParamsMeta
 
 from librarian.core.digests import Digest, FileDigest, Mode
 from librarian.core.keys import NameMatched, Provenance, Version
@@ -117,6 +119,12 @@ def add_worktree(root: Path, name: str, path: Path) -> None:
         name, repository.head.peel(Commit)
     )
     _ = repository.add_worktree(name, str(path), branch)
+
+
+async def call_tool(
+    client: Client, name: str, *, meta: RequestParamsMeta, **arguments: object
+) -> CallToolResult:
+    return await client.call_tool(name, arguments, meta=meta)
 
 
 def entry[K, V](mapping: Mapping[K, V], key: K) -> V:

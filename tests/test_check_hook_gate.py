@@ -14,6 +14,7 @@ from librarian.core.writes import (
     EDIT,
     UNNAMED,
     WRITE,
+    Caller,
     ToolInput,
     WriteRequest,
 )
@@ -74,7 +75,6 @@ def test_hook_asks_the_application_and_allows(tmp_path: Path) -> None:
             WriteRequest(
                 tool=EDIT,
                 target=PurePath(tmp_path / "billing.py"),
-                cwd=str(tmp_path),
                 agent=Named(name=AgentName("a")),
                 tool_input=ToolInput(
                     file_path=str(tmp_path / "billing.py"),
@@ -263,6 +263,13 @@ def test_hook_records_who_calls_a_librarian_tool(tmp_path: Path) -> None:
         == ALLOWED
     )
     assert application.callers.log.calls == FrozenList((
-        call("record_caller", ToolUseId("toolu_1"), Session(id=SessionId("s"))),
+        call(
+            "record_caller",
+            Caller(
+                tool_use=ToolUseId("toolu_1"),
+                cwd=str(tmp_path),
+                agent=Session(id=SessionId("s")),
+            ),
+        ),
     ))
     assert not application.log.calls
