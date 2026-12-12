@@ -17,6 +17,7 @@ from librarian.core.tree import FileTree, InvalidPath
 from librarian.shell.application import Librarian
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.digests import Digest
+lazy from librarian.core.indexers import IndexPlan
 lazy from librarian.core.recordings import Coverages, Recording
 lazy from librarian.core.resync import Synced
 lazy from librarian.core.sync import Refresh
@@ -45,6 +46,8 @@ class Application(Protocol):
     def notes(self) -> Notes: ...
 
     def refresh(self) -> Refresh: ...
+
+    def build_index(self) -> IndexPlan: ...
 
     def keys(
         self, *, since: Since | None = None
@@ -78,6 +81,7 @@ class Keys:
     def opened(
         cls, librarian: Application
     ) -> Keys | InvalidPath | DuplicatePackage:
+        _ = librarian.build_index()
         _ = librarian.refresh()
         synced = librarian.graph.synced()
         match librarian.keys():
@@ -88,6 +92,7 @@ class Keys:
 
     def refreshed(self) -> Keys | InvalidPath | DuplicatePackage:
         librarian = self.librarian
+        _ = librarian.build_index()
         _ = librarian.refresh()
         synced = librarian.graph.synced()
         match resync_paths(self.synced, after=synced):

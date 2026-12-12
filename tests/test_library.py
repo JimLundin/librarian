@@ -206,13 +206,14 @@ def test_a_bad_directory_name_comes_back_as_a_value() -> None:
 
 
 OPENING: Final = FrozenList((
+    call("build_index"),
     call("refresh"),
     call("synced"),
     call("keys", None),
 ))
 
 
-def test_keys_at_refreshes_the_graph_then_opens_a_session() -> None:
+def test_keys_at_builds_a_missing_index_then_refreshes_the_graph() -> None:
     application = FakeApplication(session=_session())
     opener = FakeOpener(application=application)
     _ = Keys.at(ROOT, open_application=opener)
@@ -244,6 +245,7 @@ def test_refreshed_resyncs_the_files_changed_since_the_session_opened() -> None:
     refreshed = replace(keys, librarian=edited).refreshed()
     assert application.log.calls == FrozenList((
         *OPENING,
+        call("build_index"),
         call("refresh"),
         call("synced"),
         call(

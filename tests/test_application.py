@@ -522,6 +522,15 @@ def test_an_index_build_takes_the_indexed_sources_at_head() -> None:
     assert index.log.calls == FrozenList((call("build", sources),))
 
 
+def test_an_index_build_leaves_a_current_index_alone() -> None:
+    current = IndexMeta(
+        commit="0", files=FrozenList(), commands=FrozenList(("index",))
+    )
+    index = FakeIndex(stored=IndexContents(edges=FrozenList(), meta=current))
+    _ = _librarian(FakeWorktree(ROOT, FILES), index, "index").build_index()
+    assert index.log.calls == FrozenList()
+
+
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
     built = IndexMeta(
         commit=None, files=FrozenList(), commands=FrozenList(("other",))

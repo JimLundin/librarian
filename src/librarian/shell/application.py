@@ -880,10 +880,6 @@ class Librarian:
             ),
         )
 
-    def _index_now(self) -> None:
-        if self.index.built() is None and index_stale(self, staged=()):
-            _ = self.build_index()
-
     def _committed_changes(self, base: str) -> FrozenList[Change]:
         checkout = self.checkout
         return FrozenList(
@@ -908,7 +904,7 @@ class Librarian:
                 return self._committed_changes(shared)
 
     def codemap(self, base: str | None = None) -> CodeMap | NoMergeBase:
-        self._index_now()
+        _ = self.build_index()
         match self._changes_since(base):
             case NoMergeBase() as unrelated:
                 return unrelated
@@ -933,6 +929,8 @@ class Librarian:
 
     def build_index(self) -> IndexPlan:
         chosen = _index_plan(self)
+        if not index_stale(self, staged=()):
+            return chosen
         _ = self.index.build(
             self.checkout.root,
             plan=chosen,
