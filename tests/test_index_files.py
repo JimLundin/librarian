@@ -6,14 +6,20 @@ from sys import executable
 from typing import Final, final
 lazy from collections.abc import Mapping, Sequence
 
-import pytest
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
 from std.record import record
 
 from librarian.core.graph import NO_INDEX
-from librarian.core.indexers import PYTHON_ENVIRONMENT, IndexPlan, Tool, plan
+from librarian.core.indexers import (
+    PYTHON_ENVIRONMENT,
+    BuildSources,
+    FailedBuild,
+    IndexPlan,
+    Tool,
+    plan,
+)
 from librarian.core.keys import Version
-from librarian.core.scip import NO_CONTENTS, IndexMeta
+from librarian.core.scip import NO_CONTENTS, index_meta
 from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
@@ -31,13 +37,17 @@ from librarian.shell.infrastructure.index import (
     TsconfigFile,
     TsconfigOptions,
 )
-from tests.scip_fixtures import CALLER, billing_index
+from tests.scip_fixtures import CALLER, billing_index, doc, index
 from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
 VERSION: Final = Version("1.2.3")
 STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
+NO_SOURCES: Final = BuildSources(commit="abc", sources=FrozenOrderedDict())
+ONE: Final = index(doc("one.py"))
+TWO: Final = index(doc("two.py"))
+TYPESCRIPT: Final = index(doc("app.ts"))
 META_SOURCE: Final = b"""\
 type Ids = list[int]
 
@@ -128,11 +138,6 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
         environment=None,
         tsconfig=None,
     )
-
-
-def _recorded(files: IndexFiles) -> IndexMeta:
-    assert files.path.read_bytes()
-    return files.write_meta("abc", commands=(), sources=FrozenOrderedDict())
 
 
 def _process(
@@ -254,10 +259,10 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             _process(tmp_path, root, "setup", "--fast"): Reply(),
             _process(
                 tmp_path, root, "first", "proj", OUTPUT, _part(tmp_path, 0)
-            ): Reply(output=b"one"),
+            ): Reply(output=ONE),
             _process(
                 tmp_path, root, "second", OUTPUT, _part(tmp_path, 1)
-            ): Reply(output=b"two"),
+            ): Reply(output=TWO),
         }),
     )
     meta = files.build(
@@ -268,11 +273,11 @@ def test_a_build_joins_each_command_part_into_the_index(tmp_path: Path) -> None:
             setup=("setup --fast",),
         ),
         indexer=_indexer(tmp_path, starter),
-        record=lambda: _recorded(files),
+        snapshot=lambda: NO_SOURCES,
     )
     assert meta is not None
     assert files.built() == meta
-    assert files.path.read_bytes() == b"onetwo"
+    assert files.path.read_bytes() == ONE + TWO
     assert _all_started(starter)
     assert sorted(path.name for path in files.path.parent.iterdir()) == [
         "index.scip",
@@ -316,7 +321,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         root,
         plan=chosen,
         indexer=_indexer(tmp_path, starter),
-        record=lambda: _recorded(files),
+        snapshot=lambda: NO_SOURCES,
     )
     assert _all_started(starter)
     assert (work / "checkout").resolve() == root.resolve()
@@ -343,7 +348,7 @@ def test_a_build_without_commands_runs_and_records_nothing(
             _project(tmp_path),
             plan=_plan(setup=("setup",)),
             indexer=_indexer(tmp_path, starter),
-            record=lambda: _recorded(files),
+            snapshot=lambda: NO_SOURCES,
         )
         is None
     )
@@ -356,22 +361,94 @@ def _failing(process: Process) -> str:
     raise ChildProcessError(program)
 
 
-def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
-    files = _files(tmp_path)
-    indexer = ProcessIndexer(
+def _failing_indexer(tmp_path: Path) -> ProcessIndexer:
+    return ProcessIndexer(
         cache=tmp_path / "cache",
         workdir=tmp_path / "work",
         version=VERSION,
         start=_failing,
     )
-    with pytest.raises(ChildProcessError, match="false"):
-        _ = files.build(
-            _project(tmp_path),
-            plan=_plan("false"),
-            indexer=indexer,
-            record=lambda: _recorded(files),
-        )
+
+
+def test_a_failing_command_records_the_failed_build(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    failed = files.build(
+        _project(tmp_path),
+        plan=_plan("false"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=lambda: NO_SOURCES,
+    )
+    assert failed == FailedBuild(commit="abc", commands=FrozenList(("false",)))
+    assert files.last_build() == failed
     assert not files.path.exists()
+
+
+def test_a_build_after_a_failure_clears_it(tmp_path: Path) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _ = files.build(
+        root,
+        plan=_plan("false"),
+        indexer=_failing_indexer(tmp_path),
+        snapshot=lambda: NO_SOURCES,
+    )
+    starter = _starter(
+        tmp_path,
+        FrozenOrderedDict({
+            _process(tmp_path, root, "index", OUTPUT, _part(tmp_path, 0)): (
+                Reply(output=ONE)
+            )
+        }),
+    )
+    meta = files.build(
+        root,
+        plan=_plan("index --output {output}"),
+        indexer=_indexer(tmp_path, starter),
+        snapshot=lambda: NO_SOURCES,
+    )
+    assert files.last_build() == meta == files.built()
+    assert not files.failed_path.exists()
+
+
+@final
+@record
+class EditingIndex:
+    source: Path
+
+    def index(
+        self, _root: Path, /, *, output: Path, **_options: object
+    ) -> None:
+        _ = output.write_bytes(billing_index())
+        _ = self.source.write_text(f"{BILLING}\nLATE = 1\n", encoding="utf-8")
+
+
+def _taken(root: Path, *paths: str) -> BuildSources:
+    return BuildSources(
+        commit="abc",
+        sources=FrozenOrderedDict(
+            (path, (root / path).read_bytes()) for path in paths
+        ),
+    )
+
+
+def test_a_build_records_the_sources_taken_before_it_ran(
+    tmp_path: Path,
+) -> None:
+    files = _files(tmp_path)
+    root = _project(tmp_path)
+    _ = (root / "billing.py").write_text(BILLING, encoding="utf-8")
+    _ = (root / "unindexed.py").write_text("x = 1\n", encoding="utf-8")
+    meta = files.build(
+        root,
+        plan=_plan("index"),
+        indexer=EditingIndex(source=root / "billing.py"),
+        snapshot=lambda: _taken(root, "billing.py", "unindexed.py"),
+    )
+    assert meta == index_meta(
+        "abc",
+        commands=("index",),
+        sources=FrozenOrderedDict({"billing.py": BILLING.encode()}),
+    )
 
 
 def _built(
@@ -382,7 +459,7 @@ def _built(
         root,
         plan=chosen,
         indexer=_indexer(tmp_path, starter),
-        record=lambda: _recorded(files),
+        snapshot=lambda: NO_SOURCES,
     )
     assert _all_started(starter)
     return files.path.read_bytes()
@@ -465,10 +542,10 @@ def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
                 OUTPUT,
                 _part(tmp_path, 0),
                 f"{work}/tsconfig.json",
-            ): Reply(output=b"typescript")
+            ): Reply(output=TYPESCRIPT)
         }),
     )
-    assert _built(tmp_path, root, chosen, starter) == b"typescript"
+    assert _built(tmp_path, root, chosen, starter) == TYPESCRIPT
     assert TSCONFIG_FILE.validate_json(
         (work / "tsconfig.json").read_bytes()
     ) == TsconfigFile(

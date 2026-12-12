@@ -9,6 +9,7 @@ from librarian.core.claims import ClaimResult, Edit, Terms
 from librarian.core.diff import SignatureChanged, change_line
 from librarian.core.edges import Edge, EdgeKind
 from librarian.core.holds import AgentName, Aspect, Intent
+from librarian.core.indexers import BuildSources, FailedBuild
 from librarian.core.scip import (
     NO_CONTENTS,
     IndexContents,
@@ -417,6 +418,39 @@ def test_reading_a_stale_graph_rebuilds_the_index_in_the_background() -> None:
     assert index.log.calls == FrozenList((
         call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "index"),))),
     ))
+
+
+def test_reading_the_graph_waits_on_a_failed_build_until_its_sources_change() -> (
+    None
+):
+    failed = FailedBuild(commit="0", commands=FrozenList(("index",)))
+    index = FakeIndex(stored=_billing_contents(), present=False, failed=failed)
+    worktree = FakeWorktree(ROOT, FILES)
+    found = _librarian(worktree, index, "index")
+    _ = found.impact(())
+    assert index.log.calls == FrozenList()
+    worktree.write(P, f"{BILLING}\nLATE = 1\n".encode())
+    worktree.stage()
+    worktree.commit()
+    _ = found.impact(())
+    assert index.log.calls == FrozenList((
+        call("rebuild", ROOT, FrozenOrderedDict(((INDEXER_ENV, "index"),))),
+    ))
+
+
+def test_an_index_build_takes_the_indexed_sources_at_head() -> None:
+    index = FakeIndex(stored=NO_CONTENTS, present=False)
+    worktree = FakeWorktree(
+        ROOT, FrozenOrderedDict({**FILES, "README.md": "# billing\n"})
+    )
+    _ = _librarian(worktree, index, "index").build_index()
+    sources = BuildSources(
+        commit="0",
+        sources=FrozenOrderedDict(
+            (path, text.encode()) for path, text in FILES.items()
+        ),
+    )
+    assert index.log.calls == FrozenList((call("build", sources),))
 
 
 def test_reading_the_graph_rebuilds_an_index_built_by_other_indexers() -> None:
