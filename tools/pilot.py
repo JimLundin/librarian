@@ -1,5 +1,5 @@
 import re
-from ast import AST, Import, ImportFrom, parse, walk
+from ast import AST, Import, ImportFrom, Name, parse, walk
 from collections.abc import Callable, Container, Mapping, Sequence
 from dataclasses import replace
 from functools import partial, reduce
@@ -18,7 +18,6 @@ from std.collections import (
     FrozenList,
     FrozenOrderedDict,
     FrozenOrderedSet,
-    OrderedCollection,
     OrderedSet,
 )
 from std.record import record
@@ -46,10 +45,12 @@ RUFF_TABLE: Final = "[tool.ruff]"
 NO_OP: Final = "_ = None"
 BODY_EXPECTATION: Final = "only the edited function's ruff and type keys change; its callers' type keys stay put."
 RUFF_EXPECTATION: Final = "every ruff key changes; no type key does."
-NO_RUFF_VALUE: Final = "no `[tool.ruff]` integer value"
+RUFF_TITLE: Final = "`tool.ruff` value"
 SHOWN: Final = 10
 SCRATCH: Final = Path(".librarian/scratch")
-USAGE: Final = "usage: uv run python -m tools.pilot <checkout>\n"
+USAGE: Final = (
+    "usage: uv run python -m tools.pilot <checkout> [--ruff-config <path>]\n"
+)
 NUMBER: Final = re.compile(r"^([\w-]+) = (\d+)$")
 NO_SUBJECTS: Final = FrozenOrderedSet[str]()
 
@@ -116,6 +117,7 @@ class Step:
     outcomes: FrozenList[Outcome]
     refresh: float
     rekey: float
+    note: str = ""
 
 
 @final
@@ -158,6 +160,7 @@ class Edit:
     path: str
     text: str
     expected: Changes
+    using: FrozenOrderedSet[str] | None = None
 
 
 @final
@@ -166,7 +169,7 @@ class Session:
     root: Path
     keys: Keys
     keying: Keying
-    configs: FrozenOrderedDict[str, RuffConfig]
+    governed: FrozenOrderedDict[str, RuffConfig]
     paths: Paths
 
 
@@ -175,6 +178,11 @@ class Session:
 class Progress:
     session: Session
     steps: FrozenList[Step | Skipped]
+
+
+NO_RUFF_EDIT: Final = Skipped(
+    title=RUFF_TITLE, reason="no `[tool.ruff]` integer value"
+)
 
 
 def key_paths() -> Paths | InvalidKeyPath:
@@ -201,6 +209,19 @@ def governing[T](path: str, *, configs: Mapping[str, T]) -> T | None:
         ),
         None,
     )
+
+
+def ruff_config_for[T](
+    path: str, *, configs: Mapping[str, T], given: str | None
+) -> T | None:
+    if given is not None:
+        return configs.get(given)
+    nearest = governing(path, configs=configs)
+    match FrozenList(configs.values()):
+        case [only] if nearest is None:
+            return only
+        case _:
+            return nearest
 
 
 def _differing(was: CheckKeys, *, now: CheckKeys) -> FrozenOrderedSet[str]:
@@ -237,27 +258,53 @@ def in_files(
     )
 
 
-def _imported(node: AST) -> FrozenList[str]:
-    match node:
-        case Import(names=names):
-            return FrozenList(alias.name for alias in names)
-        case ImportFrom(module=str() as name, level=0):
-            return FrozenList((name,))
-        case _:
-            return FrozenList()
-
-
 def _package(name: str) -> str:
     package, _, _ = name.partition(".")
     return package
 
 
-def imports_module(text: str, *, module: str) -> bool:
-    return any(
-        _package(name) == module
+def _bound(node: AST, *, module: str) -> FrozenList[str]:
+    match node:
+        case Import(names=names):
+            return FrozenList(
+                alias.asname or module
+                for alias in names
+                if _package(alias.name) == module
+            )
+        case ImportFrom(module=str() as name, level=0, names=names) if (
+            _package(name) == module
+        ):
+            return FrozenList(alias.asname or alias.name for alias in names)
+        case _:
+            return FrozenList()
+
+
+def bound_names(text: str, *, module: str) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        name
         for node in walk(parse(text))
-        for name in _imported(node)
+        for name in _bound(node, module=module)
     )
+
+
+def imports_module(text: str, *, module: str) -> bool:
+    return bool(bound_names(text, module=module))
+
+
+def using_lines(text: str, *, module: str) -> FrozenOrderedSet[int]:
+    bound = bound_names(text, module=module)
+    return FrozenOrderedSet(
+        node.lineno
+        for node in walk(parse(text))
+        if isinstance(node, Name) and node.id in bound
+    )
+
+
+def usage_note(
+    found: OrderedSet[str], *, using: Container[str], module: str
+) -> str:
+    own = sum(1 for subject in found if subject in using)
+    return f"Of the {len(found)} changed type keys, {own} belong to subjects whose own span uses a name bound from `{module}`; the other {len(found) - own} change only because their file imports it."
 
 
 def _called(name: str, *, texts: Mapping[str, str], outside: str) -> bool:
@@ -416,12 +463,12 @@ def subjects_of(keys: Keys) -> FrozenList[Subject]:
 
 
 def check_reads(
-    keys: Keys, *, configs: Mapping[str, RuffConfig], paths: Paths
+    keys: Keys, *, governed: Mapping[str, RuffConfig], paths: Paths
 ) -> FrozenOrderedDict[str, Reads]:
     within = keys.all_symbols
 
     def ruff(subject: Subject) -> FrozenList[Read]:
-        config = governing(str(subject.file.path), configs=configs)
+        config = governed.get(str(subject.file.path))
         return ruff_reads(subject, config=config, paths=paths)
 
     def types(subject: Subject) -> FrozenList[Read]:
@@ -447,10 +494,10 @@ def _check_keys(
 
 
 def keyed(
-    keys: Keys, *, configs: Mapping[str, RuffConfig], paths: Paths
+    keys: Keys, *, governed: Mapping[str, RuffConfig], paths: Paths
 ) -> Keying:
     subjects = subjects_of(keys)
-    checks = check_reads(keys, configs=configs, paths=paths)
+    checks = check_reads(keys, governed=governed, paths=paths)
     timed = FrozenList(
         (
             check,
@@ -526,6 +573,7 @@ def _step_lines(index: int, *, step: Step | Skipped) -> FrozenList[str]:
                     for line in _outcome_lines(outcome)
                 ),
                 "",
+                *((step.note, "") if step.note else ()),
                 timing,
                 "",
             ))
@@ -575,6 +623,8 @@ def _ruff_config(
             return None
         case value:
             settings = config_settings(value, content=Digest(""))
+            if not any(found.overlaps(paths.ruff) for found in settings):
+                return None
             ignores = any(found.overlaps(paths.ignores) for found in settings)
             return RuffConfig(pyproject=pyproject, ignores=ignores)
 
@@ -587,6 +637,21 @@ def _ruff_configs(
         for file in _tree_files(keys)
         if file.path.name == PYPROJECT
         and (config := _ruff_config(file, root=root, paths=paths)) is not None
+    )
+
+
+def _governed(
+    keys: Keys, *, configs: Mapping[str, RuffConfig], given: str | None
+) -> FrozenOrderedDict[str, RuffConfig]:
+    return FrozenOrderedDict(
+        (str(file.path), config)
+        for file in python_files(keys)
+        if (
+            config := ruff_config_for(
+                str(file.path), configs=configs, given=given
+            )
+        )
+        is not None
     )
 
 
@@ -616,43 +681,39 @@ def _body_edit(
             )
 
 
-def _ruff_edited(
-    root: Path, *, configs: OrderedCollection[str]
-) -> tuple[str, str] | None:
-    return next(
-        (
-            (path, text)
-            for path in configs
-            if (text := ruff_value_changed((root / path).read_text()))
-            is not None
-        ),
-        None,
-    )
-
-
 def _ruff_edit(
-    root: Path, *, configs: OrderedCollection[str], subjects: Sequence[Subject]
+    root: Path, *, target: str, subjects: Sequence[Subject]
 ) -> Edit | Skipped:
-    title = "`tool.ruff` value"
-    match _ruff_edited(root, configs=configs):
-        case (path, text):
+    match ruff_value_changed((root / target).read_text()):
+        case None:
+            return NO_RUFF_EDIT
+        case text:
             every = FrozenOrderedSet(subject.id for subject in subjects)
             return Edit(
-                title=f"{title} in `{path}`",
+                title=f"{RUFF_TITLE} in `{target}`",
                 expectation=RUFF_EXPECTATION,
-                path=path,
+                path=target,
                 text=text,
                 expected=FrozenOrderedDict((
                     (RUFF, every),
                     (TYPES, NO_SUBJECTS),
                 )),
             )
-        case _:
-            return Skipped(title=title, reason=NO_RUFF_VALUE)
+
+
+def _using(keys: Keys, *, texts: Mapping[str, str]) -> FrozenOrderedSet[str]:
+    return FrozenOrderedSet(
+        str(owner.id)
+        for file in python_files(keys)
+        for line in using_lines(texts.get(str(file.path), ""), module=PACKAGE)
+        if not isinstance(
+            owner := keys.owner(file, line=line), library.Untracked
+        )
+    )
 
 
 def _lock_edit(
-    root: Path, *, subjects: Sequence[Subject], texts: Mapping[str, str]
+    root: Path, *, keys: Keys, texts: Mapping[str, str]
 ) -> Edit | Skipped:
     title = f"`{PACKAGE}` version in `{LOCKFILE}`"
     match version_bumped((root / LOCKFILE).read_text(), package=PACKAGE):
@@ -672,8 +733,9 @@ def _lock_edit(
                 text=text,
                 expected=FrozenOrderedDict((
                     (RUFF, NO_SUBJECTS),
-                    (TYPES, in_files(subjects, files=importers)),
+                    (TYPES, in_files(subjects_of(keys), files=importers)),
                 )),
+                using=_using(keys, texts=texts),
             )
 
 
@@ -687,17 +749,27 @@ def _applied(progress: Progress, *, edit: Edit) -> Progress | Failed:
                 partial(
                     keyed,
                     refreshed,
-                    configs=session.configs,
+                    governed=session.governed,
                     paths=session.paths,
                 )
             )
             found = changed(session.keying.keyed, after=keying.keyed)
+            note = (
+                usage_note(
+                    found.get(TYPES, NO_SUBJECTS),
+                    using=edit.using,
+                    module=PACKAGE,
+                )
+                if edit.using is not None
+                else ""
+            )
             step = Step(
                 title=edit.title,
                 expectation=edit.expectation,
                 outcomes=outcomes(found, expected=edit.expected),
                 refresh=refresh,
                 rekey=rekey,
+                note=note,
             )
             return Progress(
                 session=replace(session, keys=refreshed, keying=keying),
@@ -740,21 +812,23 @@ def _command(*arguments: str, cwd: Path) -> str:
 
 
 def _edits(
-    root: Path, *, keys: Keys, configs: OrderedCollection[str]
+    root: Path, *, keys: Keys, ruff_target: str | None
 ) -> FrozenList[Edit | Skipped]:
     subjects = subjects_of(keys)
     texts = _texts(root, files=python_files(keys))
     return FrozenList((
         _body_edit(root, subjects=subjects, texts=texts),
-        _ruff_edit(root, configs=configs, subjects=subjects),
-        _lock_edit(root, subjects=subjects, texts=texts),
+        _ruff_edit(root, target=ruff_target, subjects=subjects)
+        if ruff_target is not None
+        else NO_RUFF_EDIT,
+        _lock_edit(root, keys=keys, texts=texts),
     ))
 
 
 def _piloted(
-    session: Session, *, checkout: str, opened: float
+    session: Session, *, checkout: str, opened: float, ruff_target: str | None
 ) -> Report | Failed:
-    edits = _edits(session.root, keys=session.keys, configs=session.configs)
+    edits = _edits(session.root, keys=session.keys, ruff_target=ruff_target)
     start: Progress | Failed = Progress(session=session, steps=FrozenList())
     match reduce(_advanced, edits, start):
         case Progress(steps=steps):
@@ -774,45 +848,64 @@ def _piloted(
             return failed
 
 
-def pilot(root: Path, *, checkout: str) -> Report | Failed:
+def pilot(
+    root: Path, *, checkout: str, ruff_config: str | None
+) -> Report | Failed:
     _ = _command("uv", "sync", "--frozen", "--all-packages", "-q", cwd=root)
     found = key_paths()
     opened, seconds = _timed(partial(Keys.at, root))
     match (found, opened):
         case (Paths() as paths, Keys() as keys):
             configs = _ruff_configs(keys, root=root, paths=paths)
+            governed = _governed(keys, configs=configs, given=ruff_config)
             session = Session(
                 root=root,
                 keys=keys,
-                keying=keyed(keys, configs=configs, paths=paths),
-                configs=configs,
+                keying=keyed(keys, governed=governed, paths=paths),
+                governed=governed,
                 paths=paths,
             )
-            return _piloted(session, checkout=checkout, opened=seconds)
+            target = ruff_config or next(iter(configs), None)
+            return _piloted(
+                session, checkout=checkout, opened=seconds, ruff_target=target
+            )
         case _:
             return Failed(reason=f"cannot key {root}: {found}, {opened}")
 
 
-def _cloned(source: Path) -> Report | Failed:
+def _cloned(source: Path, *, ruff_config: str | None) -> Report | Failed:
     SCRATCH.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=SCRATCH) as scratch:
         root = Path(scratch).resolve() / source.name
         clone = ("git", "clone", "-q", "--local", str(source), str(root))
         _ = _command(*clone, cwd=Path(scratch))
-        return pilot(root, checkout=source.name)
+        return pilot(root, checkout=source.name, ruff_config=ruff_config)
+
+
+def _reported(result: Report | Failed) -> int:
+    match result:
+        case Report():
+            _ = stdout.write(render(result))
+            return 0
+        case _:
+            _ = stderr.write(f"{result.reason}\n")
+            return 1
 
 
 def main(arguments: Sequence[str]) -> int:
     match arguments:
         case [checkout]:
-            result = _cloned(Path(checkout).resolve())
-            match result:
-                case Report():
-                    _ = stdout.write(render(result))
-                    return 0
-                case _:
-                    _ = stderr.write(f"{result.reason}\n")
-                    return 1
+            return _reported(
+                _cloned(Path(checkout).resolve(), ruff_config=None)
+            )
+        case [checkout, "--ruff-config", given] | [
+            "--ruff-config",
+            given,
+            checkout,
+        ]:
+            return _reported(
+                _cloned(Path(checkout).resolve(), ruff_config=given)
+            )
         case _:
             _ = stderr.write(USAGE)
             return 2

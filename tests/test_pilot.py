@@ -36,8 +36,11 @@ from tools.pilot import (
     keyed,
     outcomes,
     render,
+    ruff_config_for,
     ruff_value_changed,
     subjects_of,
+    usage_note,
+    using_lines,
     version_bumped,
     with_no_op,
 )
@@ -87,6 +90,35 @@ def test_the_nearest_pyproject_at_or_above_a_file_governs_it() -> None:
     assert governing("packages/a/src/m.py", configs=configs) == "a"
     assert governing("packages/b/m.py", configs=configs) == "root"
     assert governing("m.py", configs=FrozenOrderedDict[str, str]()) is None
+
+
+def test_a_given_ruff_config_governs_every_file() -> None:
+    configs = FrozenOrderedDict[str, str]((
+        ("packages/a/pyproject.toml", "a"),
+        ("config/pyproject.toml", "given"),
+    ))
+    assert (
+        ruff_config_for(
+            "packages/a/m.py", configs=configs, given="config/pyproject.toml"
+        )
+        == "given"
+    )
+
+
+def test_without_a_given_config_the_nearest_ruff_table_governs() -> None:
+    configs = FrozenOrderedDict[str, str]((
+        ("packages/a/pyproject.toml", "a"),
+        ("config/pyproject.toml", "config"),
+    ))
+    assert (
+        ruff_config_for("packages/a/m.py", configs=configs, given=None) == "a"
+    )
+    assert ruff_config_for("checks/m.py", configs=configs, given=None) is None
+
+
+def test_the_only_ruff_table_governs_files_with_none_above() -> None:
+    configs = FrozenOrderedDict[str, str]((("config/pyproject.toml", "only"),))
+    assert ruff_config_for("checks/m.py", configs=configs, given=None) == "only"
 
 
 def test_changed_names_the_subjects_whose_key_differs_appears_or_goes() -> None:
@@ -190,6 +222,36 @@ def test_a_module_is_imported_only_by_import_statements_naming_it() -> None:
     assert not imports_module("from .pytest import x\n", module="pytest")
 
 
+USES: Final = """\
+import pytest as pt
+from pytest import fixture
+
+CASE = "pytest.mark"
+
+
+@fixture
+def f() -> None:
+    pt.skip()
+
+
+def g() -> None:
+    pass
+"""
+
+
+def test_uses_are_the_lines_naming_what_a_module_import_bound() -> None:
+    assert using_lines(USES, module="pytest") == FrozenOrderedSet((7, 9))
+    assert using_lines(USES, module="hypothesis") == FrozenOrderedSet[int]()
+
+
+def test_the_usage_note_counts_changed_subjects_that_use_the_module() -> None:
+    note = usage_note(
+        _set("a", "b", "c"), using=_set("b", "z"), module="pytest"
+    )
+    assert "Of the 3 changed type keys, 1 belong" in note
+    assert "the other 2 change only" in note
+
+
 def test_the_first_integer_under_tool_ruff_is_bumped() -> None:
     edited = ruff_value_changed(PYPROJECT)
     assert edited == PYPROJECT.replace("line-length = 80", "line-length = 81")
@@ -260,16 +322,11 @@ def _paths() -> Paths:
 
 
 def _keyed_with(keys: Keys) -> Keyed:
-    configs = FrozenOrderedDict[str, RuffConfig]((
-        (
-            "pyproject.toml",
-            RuffConfig(
-                pyproject=tracked_file(keys.tree, "pyproject.toml"),
-                ignores=True,
-            ),
-        ),
-    ))
-    return keyed(keys, configs=configs, paths=_paths()).keyed
+    config = RuffConfig(
+        pyproject=tracked_file(keys.tree, "pyproject.toml"), ignores=True
+    )
+    governed = FrozenOrderedDict[str, RuffConfig]((("a.py", config),))
+    return keyed(keys, governed=governed, paths=_paths()).keyed
 
 
 def _changes(before: Keys, *, after: Keys) -> FrozenOrderedDict[str, int]:
