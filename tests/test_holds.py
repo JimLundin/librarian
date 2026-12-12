@@ -42,7 +42,7 @@ from librarian.core.selection import (
 )
 from librarian.core.symbols import Class, Function, Position, Span, Symbol
 from librarian.core.tree import RepoPath, file_tree
-from tests.support import regular, repo_path, symbol, tracked_file
+from tests.support import PROVENANCE, regular, repo_path, symbol, tracked_file
 lazy from librarian.core.selection import Selection
 
 PATHS: Final = FrozenList(repo_path(text) for text in ("src/a.py", "src/b.py"))
@@ -95,7 +95,10 @@ def _session(
     digests: Mapping[RepoPath, FileDigest] = DIGESTS,
 ) -> KeySession:
     return KeySession(
-        tree=TREE, graph=_graph(symbols), digests=FrozenOrderedDict(digests)
+        tree=TREE,
+        graph=_graph(symbols),
+        digests=FrozenOrderedDict(digests),
+        provenance=PROVENANCE,
     )
 
 

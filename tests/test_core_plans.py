@@ -64,4 +64,5 @@ def test_given_commands_make_a_plan_with_nothing_else() -> None:
         commands=FrozenList(("a", "b")),
         missing=FrozenList(),
         environment=None,
+        tsconfig=None,
     )

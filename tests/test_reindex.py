@@ -80,6 +80,7 @@ def test_a_build_that_finds_the_lock_held_builds_nothing(
         commands=FrozenList(("true",)),
         missing=FrozenList(),
         environment=None,
+        tsconfig=None,
     )
     with files.lock_path.open("ab") as other:
         flock(other, LOCK_EX)

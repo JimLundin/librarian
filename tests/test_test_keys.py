@@ -37,6 +37,7 @@ from librarian.core.selection import (
 from librarian.core.symbols import extract
 from librarian.core.tree import file_tree
 from tests.support import (
+    PROVENANCE,
     entry,
     regular,
     repo_path,
@@ -210,6 +211,7 @@ def _session(sources: Mapping[str, str]) -> KeySession:
         digests=FrozenOrderedDict(
             (path, regular(_digest(source))) for path, source in parsed.items()
         ),
+        provenance=PROVENANCE,
     )
 
 

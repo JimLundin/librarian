@@ -54,7 +54,14 @@ from librarian.core.tree import (
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import UNTRACKED, FakeApplication, FakeOpener, call
-from tests.support import entry, regular, repo_path, symbol, tracked_file
+from tests.support import (
+    PROVENANCE,
+    entry,
+    regular,
+    repo_path,
+    symbol,
+    tracked_file,
+)
 lazy from librarian.core.keys import Key
 lazy from librarian.core.selection import Selection
 lazy from librarian.core.symbols import Symbol
@@ -90,6 +97,7 @@ def _session() -> KeySession:
         tree=tree,
         graph=Graph.of(imports, symbols=(), edges=()),
         digests=digests,
+        provenance=PROVENANCE,
     )
 
 
@@ -373,7 +381,9 @@ def _configured(ignored: str) -> Keys:
     ))
     return _opened(
         FakeApplication(
-            session=KeySession(tree=tree, graph=graph, digests=digests)
+            session=KeySession(
+                tree=tree, graph=graph, digests=digests, provenance=PROVENANCE
+            )
         )
     )
 

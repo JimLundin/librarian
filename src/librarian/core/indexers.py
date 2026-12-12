@@ -10,11 +10,16 @@ lazy from std.collections import OrderedSet
 lazy from librarian.core.scip import IndexMeta
 
 SEPARATOR: Final = ";;"
-INFER_TSCONFIG: Final = " --infer-tsconfig"
+TSCONFIG: Final = "tsconfig.json"
+TSCONFIG_PROJECT: Final = f" {{workdir}}/{TSCONFIG}"
+TYPESCRIPT_SUFFIXES: Final = FrozenOrderedSet((".ts", ".tsx"))
+TYPE_ROOTS: Final = "node_modules/@types"
+EVERY_FILE: Final = "**/*"
 UV_RUN: Final = "uv run --frozen --all-packages "
 SCIP_PYTHON: Final = "@sourcegraph/scip-python@0.6.8"
 SCIP_TYPESCRIPT: Final = "@sourcegraph/scip-typescript@0.6.2"
 RUST_TOOLCHAIN: Final = "stable"
+INDEXER_PINS: Final = FrozenList((SCIP_PYTHON, SCIP_TYPESCRIPT, RUST_TOOLCHAIN))
 CHECKOUT_LINK: Final = "checkout"
 PYRIGHT_CONFIG: Final = "pyrightconfig.json"
 TYPED_PYTHON: Final = "3.12"
@@ -56,11 +61,32 @@ class Indexer:
 
 @final
 @record
+class InferredTsconfig:
+    allow_js: bool
+
+
+@final
+@record
 class IndexPlan:
     setup: FrozenList[str]
     commands: FrozenList[str]
     missing: FrozenList[Indexer]
     environment: str | None
+    tsconfig: InferredTsconfig | None
+
+
+@final
+@record
+class CompilerOptions:
+    allow_js: bool
+    type_roots: FrozenList[str]
+
+
+@final
+@record
+class TypescriptConfig:
+    compiler_options: CompilerOptions
+    include: FrozenList[str]
 
 
 @final
@@ -76,7 +102,7 @@ INDEXERS: Final = FrozenList((
         language="python",
         tool=Tool.NPX,
         setup=FrozenList(),
-        command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --output {{output}} --quiet",
+        command=f"npx --yes {SCIP_PYTHON} index --cwd {{workdir}} --target-only {{workdir}}/{CHECKOUT_LINK} --project-name {{project}} --project-version {{version}} --output {{output}} --quiet",
         suffixes=FrozenOrderedSet((".py", ".pyi")),
         names=FrozenOrderedSet(),
         needs_tsconfig=False,
@@ -129,7 +155,7 @@ def command_for(
     prefix = UV_RUN if in_uv else ""
     environment = ENVIRONMENT_FLAG if in_uv else ""
     tsconfig = (
-        INFER_TSCONFIG if indexer.needs_tsconfig and not has_tsconfig else ""
+        TSCONFIG_PROJECT if indexer.needs_tsconfig and not has_tsconfig else ""
     )
     return prefix + indexer.command + environment + tsconfig
 
@@ -163,6 +189,26 @@ def pyright_config(
     )
 
 
+def inferred_tsconfig(files: Sequence[str]) -> InferredTsconfig:
+    return InferredTsconfig(
+        allow_js=not any(
+            PurePosixPath(path).suffix in TYPESCRIPT_SUFFIXES for path in files
+        )
+    )
+
+
+def typescript_config(
+    root: PurePosixPath, *, inferred: InferredTsconfig
+) -> TypescriptConfig:
+    return TypescriptConfig(
+        compiler_options=CompilerOptions(
+            allow_js=inferred.allow_js,
+            type_roots=FrozenList((str(root / TYPE_ROOTS),)),
+        ),
+        include=FrozenList((str(root / EVERY_FILE),)),
+    )
+
+
 def plan(
     files: Sequence[str],
     *,
@@ -186,6 +232,9 @@ def plan(
             indexer for indexer in present if indexer not in ready
         ),
         environment=environment_command(ready, has_uv_lock=has_uv_lock),
+        tsconfig=inferred_tsconfig(files)
+        if not has_tsconfig and any(indexer.needs_tsconfig for indexer in ready)
+        else None,
     )
 
 
@@ -195,6 +244,7 @@ def given(commands: Sequence[str]) -> IndexPlan:
         commands=FrozenList(commands),
         missing=FrozenList(),
         environment=None,
+        tsconfig=None,
     )
 
 

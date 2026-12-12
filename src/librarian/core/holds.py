@@ -33,7 +33,14 @@ from librarian.core.symbols import (
     Function,
     TopLevel,
 )
-lazy from librarian.core.keys import CheckName, KeySession, Scope, Tool, Version
+lazy from librarian.core.keys import (
+    CheckName,
+    KeySession,
+    Provenance,
+    Scope,
+    Tool,
+    Version,
+)
 lazy from librarian.core.selection import Graph, Node, Selection
 lazy from librarian.core.symbols import (
     Symbol,
@@ -358,6 +365,7 @@ class _ReadDocument:
 class _Document:
     holder: _AgentDocument | _CheckDocument
     reads: FrozenList[Key]
+    provenance: Provenance
 
 
 def _setting_order(document: _SettingDocument) -> tuple[str, str]:
@@ -461,10 +469,13 @@ def _read_digest(read: Read, *, session: KeySession) -> Key:
     )
 
 
-def _keyed(holder: Holder, *, reads: Iterable[Key]) -> Key:
+def _keyed(
+    holder: Holder, *, reads: Iterable[Key], provenance: Provenance
+) -> Key:
     document = _Document(
         holder=_holder(holder),
         reads=FrozenList(sorted(FrozenOrderedSet(reads))),
+        provenance=provenance,
     )
     return _digest(document)
 
@@ -488,6 +499,7 @@ def fingerprints(
                     for read in claimed.reads
                     if (digest := digests.get(read)) is not None
                 ),
+                provenance=session.provenance,
             ),
         )
         for claimed in claims
@@ -498,6 +510,7 @@ def fingerprint(claim: Claim, *, session: KeySession) -> Key:
     return _keyed(
         claim.holder,
         reads=(_read_digest(read, session=session) for read in claim.reads),
+        provenance=session.provenance,
     )
 
 

@@ -11,7 +11,7 @@ from librarian.core.resync import Rebuild, Synced, resync_paths, resynced
 from librarian.core.settings import ConfigFiles
 from librarian.core.tree import file_tree
 from tests.recorded import RecordedRepo, recorded_repo, repo_sources, stored
-from tests.support import repo_path
+from tests.support import PROVENANCE, repo_path
 
 BILLING_EDIT: Final = b"""import math
 
@@ -70,7 +70,10 @@ def _resyncs_like_a_fresh_graph(
     assert isinstance(changed, FrozenOrderedSet)
     rows = graph.changed_rows(changed, packages=NO_PACKAGES)
     session = KeySession(
-        tree=repo.tree, graph=before, digests=FrozenOrderedDict()
+        tree=repo.tree,
+        graph=before,
+        digests=FrozenOrderedDict(),
+        provenance=PROVENANCE,
     )
     after = resynced(
         session,

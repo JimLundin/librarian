@@ -14,7 +14,7 @@ from librarian.core.tree import file_tree
 from librarian.shell.interfaces.library import Keys
 from librarian.shell.manifests import read_config
 from tests.fakes import FakeApplication, FakeOpener
-from tests.support import regular, repo_path, tracked_file
+from tests.support import PROVENANCE, regular, repo_path, tracked_file
 from tools.pilot import (
     RUFF,
     TYPES,
@@ -304,7 +304,9 @@ def _configured(pyproject: str, lock: str) -> Keys:
         (repo_path("a.py"), regular("1a")),
         *((repo_path(path), regular(text)) for path, text in texts.items()),
     ))
-    session = KeySession(tree=tree, graph=graph, digests=digests)
+    session = KeySession(
+        tree=tree, graph=graph, digests=digests, provenance=PROVENANCE
+    )
     opened = Keys.at(
         Path("/repo"),
         open_application=FakeOpener(

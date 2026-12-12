@@ -44,8 +44,10 @@ from librarian.core.indexers import (
     CHECKOUT_LINK,
     ENVIRONMENT_FILE,
     PYRIGHT_CONFIG,
+    TSCONFIG,
     Tool,
     pyright_config,
+    typescript_config,
 )
 from librarian.core.scip import (
     NO_CONTENTS,
@@ -63,8 +65,10 @@ from librarian.shell.infrastructure.shared.files import (
     read_optional,
     stat_optional,
 )
+from librarian.shell.version import VERSION
 from librarian.shell.wire import Listed, WirePath, WireSymbol, wire_symbol
-lazy from librarian.core.indexers import IndexPlan
+lazy from librarian.core.indexers import IndexPlan, InferredTsconfig
+lazy from librarian.core.keys import Version
 
 
 @final
@@ -267,12 +271,29 @@ class PyrightFile:
     extra_paths: Listed[str]
 
 
+@final
+@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
+@record
+class TsconfigOptions:
+    allow_js: bool
+    type_roots: Listed[str]
+
+
+@final
+@with_config(ConfigDict(alias_generator=to_camel, serialize_by_alias=True))
+@record
+class TsconfigFile:
+    compiler_options: TsconfigOptions
+    include: Listed[str]
+
+
 type Packages = Listed[Package]
 NO_ENVIRONMENT: Final = PythonEnvironment(
     paths=FrozenList(), packages=FrozenList()
 )
 META: Final = TypeAdapter(WireIndexMeta)
 CONFIG: Final = TypeAdapter(PyrightFile)
+TSCONFIG_FILE: Final = TypeAdapter(TsconfigFile)
 ENVIRONMENT: Final = TypeAdapter(PythonEnvironment)
 PACKAGES: Final = TypeAdapter[Packages](Packages)
 REBUILD: Final = "librarian.shell.interfaces.rebuild"
@@ -378,6 +399,7 @@ class Indexer(Protocol):
 class ProcessIndexer:
     cache: Path
     workdir: Path
+    version: Version
     start: Start = start_process
 
     @classmethod
@@ -385,6 +407,7 @@ class ProcessIndexer:
         return cls(
             cache=database.with_name("indexers"),
             workdir=database.with_name("scip-python"),
+            version=VERSION,
         )
 
     @property
@@ -408,6 +431,7 @@ class ProcessIndexer:
         _ = self._started(
             command.format(
                 project=quote(root.name),
+                version=quote(self.version),
                 output=quote(str(part)),
                 workdir=quote(str(self.workdir.resolve())),
             ),
@@ -453,11 +477,29 @@ class ProcessIndexer:
             PACKAGES.dump_json(environment.packages)
         )
 
+    def _tsconfig(self, inferred: InferredTsconfig, *, root: Path) -> None:
+        config = typescript_config(
+            PurePosixPath(root.resolve()), inferred=inferred
+        )
+        _ = (self.workdir / TSCONFIG).write_bytes(
+            TSCONFIG_FILE.dump_json(
+                TsconfigFile(
+                    compiler_options=TsconfigOptions(
+                        allow_js=config.compiler_options.allow_js,
+                        type_roots=config.compiler_options.type_roots,
+                    ),
+                    include=config.include,
+                )
+            )
+        )
+
     def index(self, root: Path, *, plan: IndexPlan, output: Path) -> None:
         _ = FrozenList(
             self._prepare(command, root=root) for command in plan.setup
         )
         self._configure(plan.environment, root=root)
+        if plan.tsconfig is not None:
+            self._tsconfig(plan.tsconfig, root=root)
         parts = FrozenList(
             self._run(command, root=root, output=output, number=number)
             for number, command in enumerate(plan.commands)

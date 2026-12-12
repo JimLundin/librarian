@@ -38,7 +38,13 @@ from librarian.core.selection import (
 from librarian.core.settings import Setting, config_settings
 from librarian.core.tree import ROOT, file_tree
 from librarian.shell.manifests import read_config
-from tests.support import manifest_of, regular, repo_path, tracked_file
+from tests.support import (
+    PROVENANCE,
+    manifest_of,
+    regular,
+    repo_path,
+    tracked_file,
+)
 lazy from librarian.core.keys import Key
 
 UV_LOCK: Final = """\
@@ -186,6 +192,7 @@ def _session(
         digests=FrozenOrderedDict(
             (repo_path(path), regular(text)) for path, text in locks.items()
         ),
+        provenance=PROVENANCE,
     )
 
 

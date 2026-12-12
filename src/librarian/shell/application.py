@@ -39,8 +39,16 @@ from librarian.core.codemap import CodeMap
 from librarian.core.digests import Digest
 from librarian.core.graph import Impact, affected_tests
 from librarian.core.holds import AgentName, Commit, WorktreeRoot
-from librarian.core.indexers import IndexSource, configured, given, plan, stale
-from librarian.core.keys import KeySession
+from librarian.core.indexers import (
+    INDEXER_PINS,
+    TSCONFIG,
+    IndexSource,
+    configured,
+    given,
+    plan,
+    stale,
+)
+from librarian.core.keys import Indexed, KeySession, NameMatched, Provenance
 from librarian.core.lockfiles import NO_ENVIRONMENT, Configs, third_party_paths
 from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
@@ -81,6 +89,7 @@ from librarian.shell.infrastructure.index import (
     available,
 )
 from librarian.shell.manifests import read_config, read_manifest
+from librarian.shell.version import VERSION
 lazy from librarian.core.affects import RecordedTest
 lazy from librarian.core.claims import ClaimPlan, Held, Target, UnknownSymbol
 lazy from librarian.core.diff import Change
@@ -101,7 +110,6 @@ lazy from librarian.core.tree import FileTree
 DB_ENV: Final = "LIBRARIAN_DB"
 INDEX_ENV: Final = "LIBRARIAN_SCIP"
 INDEXER_ENV: Final = "LIBRARIAN_INDEXER"
-TSCONFIG: Final = "tsconfig.json"
 UV_LOCK: Final = "uv.lock"
 MODULE_CODE: Final = "<module>"
 
@@ -594,8 +602,18 @@ class Librarian:
                 ),
             ),
             digests=FrozenOrderedDict(digests),
+            provenance=Provenance(
+                librarian=VERSION, indexers=INDEXER_PINS, index=self._indexed()
+            ),
             manifests=configs.manifests,
         )
+
+    def _indexed(self) -> Indexed | NameMatched:
+        match self.index.built():
+            case None:
+                return NameMatched()
+            case built:
+                return Indexed(commands=built.commands)
 
     def keys(
         self, *, since: Since | None = None

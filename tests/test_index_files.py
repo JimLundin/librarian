@@ -12,12 +12,15 @@ from std.record import record
 
 from librarian.core.graph import NO_INDEX
 from librarian.core.indexers import PYTHON_ENVIRONMENT, IndexPlan, Tool, plan
+from librarian.core.keys import Version
 from librarian.core.scip import NO_CONTENTS, IndexMeta
+from librarian.shell import version
 from librarian.shell.infrastructure.index import (
     CONFIG,
     ENVIRONMENT,
     PACKAGES,
     REBUILD,
+    TSCONFIG_FILE,
     Detached,
     IndexFiles,
     Package,
@@ -25,12 +28,15 @@ from librarian.shell.infrastructure.index import (
     ProcessIndexer,
     PyrightFile,
     PythonEnvironment,
+    TsconfigFile,
+    TsconfigOptions,
 )
 from tests.scip_fixtures import CALLER, billing_index
 from tests.support import BILLING, entry
 from tools.recordings import recorded
 
 OUTPUT: Final = "--output"
+VERSION: Final = Version("1.2.3")
 STORED_META: Final = Path(__file__).with_name("data") / "index-meta.json"
 META_SOURCE: Final = b"""\
 type Ids = list[int]
@@ -103,6 +109,7 @@ def _indexer(
     return ProcessIndexer(
         cache=tmp_path / "cache",
         workdir=tmp_path / "work",
+        version=VERSION,
         start=starter or _starter(tmp_path),
     )
 
@@ -119,6 +126,7 @@ def _plan(*commands: str, setup: Sequence[str] = ()) -> IndexPlan:
         commands=FrozenList(commands),
         missing=FrozenList(),
         environment=None,
+        tsconfig=None,
     )
 
 
@@ -154,6 +162,7 @@ def test_files_sit_beside_the_database(tmp_path: Path) -> None:
     assert ProcessIndexer.beside(database) == ProcessIndexer(
         cache=tmp_path / "db" / "indexers",
         workdir=tmp_path / "db" / "scip-python",
+        version=version.VERSION,
     )
 
 
@@ -301,6 +310,7 @@ def test_a_build_links_the_checkout_beside_its_python_environment(
         commands=FrozenList(("index {workdir} --output {output}",)),
         missing=FrozenList(),
         environment="environment",
+        tsconfig=None,
     )
     _ = files.build(
         root,
@@ -349,7 +359,10 @@ def _failing(process: Process) -> str:
 def test_a_failing_command_fails_the_build(tmp_path: Path) -> None:
     files = _files(tmp_path)
     indexer = ProcessIndexer(
-        cache=tmp_path / "cache", workdir=tmp_path / "work", start=_failing
+        cache=tmp_path / "cache",
+        workdir=tmp_path / "work",
+        version=VERSION,
+        start=_failing,
     )
     with pytest.raises(ChildProcessError, match="false"):
         _ = files.build(
@@ -415,6 +428,8 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
                 f"{work}/checkout",
                 "--project-name",
                 "proj",
+                "--project-version",
+                "1.2.3",
                 OUTPUT,
                 _part(tmp_path, 0),
                 "--quiet",
@@ -426,10 +441,11 @@ def test_scip_python_runs_in_the_uv_environment_on_the_linked_checkout(
     assert _built(tmp_path, root, chosen, starter) == package
 
 
-def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
+def test_scip_typescript_reads_an_inferred_tsconfig_from_the_workdir(
     tmp_path: Path,
 ) -> None:
     root = _project(tmp_path)
+    work = (tmp_path / "work").resolve()
     chosen = plan(
         ("web/app.ts",),
         installed=FrozenOrderedSet((Tool.NPX,)),
@@ -448,11 +464,21 @@ def test_scip_typescript_infers_a_tsconfig_when_the_repo_has_none(
                 "index",
                 OUTPUT,
                 _part(tmp_path, 0),
-                "--infer-tsconfig",
+                f"{work}/tsconfig.json",
             ): Reply(output=b"typescript")
         }),
     )
     assert _built(tmp_path, root, chosen, starter) == b"typescript"
+    assert TSCONFIG_FILE.validate_json(
+        (work / "tsconfig.json").read_bytes()
+    ) == TsconfigFile(
+        compiler_options=TsconfigOptions(
+            allow_js=False,
+            type_roots=FrozenList((f"{root.resolve()}/node_modules/@types",)),
+        ),
+        include=FrozenList((f"{root.resolve()}/**/*",)),
+    )
+    assert not (root / "tsconfig.json").exists()
 
 
 def test_rust_analyzer_is_installed_into_the_stable_toolchain_first(
