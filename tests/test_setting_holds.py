@@ -6,6 +6,7 @@ from std.collections import FrozenList, FrozenOrderedDict
 from librarian.core.check import Proposed, config_proposed
 from librarian.core.claims import (
     Edit,
+    Reading,
     Terms,
     claim_of,
     describe,
@@ -104,7 +105,10 @@ def _claim(
                 Edit(target=_setting(text), aspect=Aspect.BODY)
                 for text in writes
             ),
-            reads=FrozenList(map(_setting, reads)),
+            reads=FrozenList(
+                Reading(target=_setting(text), aspect=Aspect.SIGNATURE)
+                for text in reads
+            ),
             intent=INTENT,
         ),
         tree=TREE,

@@ -168,7 +168,7 @@ def test_an_agent_claim_reads_what_its_writes_use() -> None:
 
 def test_a_widened_claim_also_reads_the_wider_selection() -> None:
     claim = widened(
-        _claim(ALICE, RUN, Aspect.BODY), wider=_read(One(symbol=MODEL))
+        _claim(ALICE, RUN, Aspect.BODY), wider=(_read(One(symbol=MODEL)),)
     )
     assert read_subjects(claim, tree=TREE, graph=GRAPH) == FrozenOrderedSet((
         HELPER.id,
@@ -299,7 +299,8 @@ def test_a_signature_write_two_steps_down_does_not_conflict() -> None:
 
 def test_reads_widened_to_the_closure_conflict_two_steps_down() -> None:
     held = widened(
-        _claim(ALICE, RUN, Aspect.BODY), wider=_read(Closure(step=USES_OF_RUN))
+        _claim(ALICE, RUN, Aspect.BODY),
+        wider=(_read(Closure(step=USES_OF_RUN)),),
     )
     assert _conflicts(_claim(BOB, LEAF, Aspect.SIGNATURE), held) == FrozenList((
         WriteUnderRead(hold=_hold(held), subject=LEAF.id, writer=BOB),
@@ -350,7 +351,7 @@ def test_a_hold_does_not_drift_when_only_a_body_changes(
     changed = replace(target, body=Digest(f"{target.body}{digest}"))
     hold = _hold(
         widened(
-            _claim(ALICE, RUN, Aspect.BODY), wider=_read(One(symbol=target))
+            _claim(ALICE, RUN, Aspect.BODY), wider=(_read(One(symbol=target)),)
         )
     )
     assert not drifted(hold, session=_changed(target, changed))
@@ -360,7 +361,7 @@ def test_a_hold_drifts_when_a_read_file_changes() -> None:
     file = tracked_file(TREE, "src/b.py")
     hold = _hold(
         widened(
-            _claim(ALICE, RUN, Aspect.BODY), wider=_read(Exactly(file=file))
+            _claim(ALICE, RUN, Aspect.BODY), wider=(_read(Exactly(file=file)),)
         )
     )
     edited = FrozenOrderedDict[RepoPath, FileDigest]((
