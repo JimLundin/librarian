@@ -291,14 +291,23 @@ class HoldStore:
                         granted=granted, conflicts=FrozenList(), error=None
                     )
 
-    def renew(self, agent: AgentName) -> int:
+    def renew(
+        self, agent: AgentName, *, renewable: Callable[[Held], bool]
+    ) -> int:
         now = self.clock()
         with transaction(self.path) as db:
             _purge(db, now=now)
-            return db.execute(
-                "UPDATE holds SET expires_at = ? WHERE agent = ?",
-                (now + self.ttl, agent),
-            ).rowcount
+            mine = _holds(
+                db,
+                sql="SELECT id, agent, terms, fingerprint, base, worktree, expires_at FROM holds WHERE agent = ?",
+                parameters=(agent,),
+            )
+            extended = FrozenList(held.id for held in mine if renewable(held))
+            _ = db.executemany(
+                "UPDATE holds SET expires_at = ? WHERE id = ?",
+                ((now + self.ttl, hold) for hold in extended),
+            )
+            return len(extended)
 
     def release(
         self, agent: AgentName, *, revise: Callable[[Held], Held | None]

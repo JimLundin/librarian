@@ -296,13 +296,8 @@ def _covered(edit: Edit, *, mine: OrderedSet[Written]) -> bool:
     )
 
 
-def plan_claim(
-    agent: AgentName,
-    *,
-    terms: Terms,
-    session: KeySession,
-    live: Sequence[Held],
-    cap: int,
+def plan_commit(
+    agent: AgentName, *, terms: Terms, session: KeySession, live: Sequence[Held]
 ) -> ClaimPlan:
     missing = next(filter(None, map(_missing, terms.edits)), None)
     if missing is not None:
@@ -328,10 +323,6 @@ def plan_claim(
     claim = claim_of(agent, terms=asked, tree=tree)
     if found := conflicts(claim, holds=holds, tree=tree, graph=graph):
         return ClaimPlan(grant=None, conflicts=found, error=None)
-    held = sum(hold.terms.size for hold in live if hold.agent == agent)
-    if held + asked.size > cap:
-        error = f"hold cap reached: {held} held + {asked.size} asked > {cap}"
-        return ClaimPlan(grant=None, conflicts=FrozenList(), error=error)
     return ClaimPlan(
         grant=Grant(
             terms=asked, fingerprint=fingerprint(claim, session=session)
@@ -339,6 +330,26 @@ def plan_claim(
         conflicts=FrozenList(),
         error=None,
     )
+
+
+def plan_claim(
+    agent: AgentName,
+    *,
+    terms: Terms,
+    session: KeySession,
+    live: Sequence[Held],
+    cap: int,
+) -> ClaimPlan:
+    planned = plan_commit(agent, terms=terms, session=session, live=live)
+    match planned.grant:
+        case None:
+            return planned
+        case grant:
+            held = sum(hold.terms.size for hold in live if hold.agent == agent)
+            if held + grant.terms.size <= cap:
+                return planned
+            error = f"hold cap reached: {held} held + {grant.terms.size} asked > {cap}"
+            return ClaimPlan(grant=None, conflicts=FrozenList(), error=error)
 
 
 def released(

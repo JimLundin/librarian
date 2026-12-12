@@ -35,7 +35,7 @@ lazy from librarian.core.symbols import Symbol, SymbolId
 NO_AGENT: Final = "pass agent or set LIBRARIAN_AGENT"
 
 CLAIM: Final = 'Claim what you will edit before editing it. All of it is granted or none. writes: [{"symbol": "path/to/file.py::Class.method", "aspect": "body|signature|members"}]. Use "body" to change internals, "signature" to change or remove a contract, "members" on a scope ("path::" or a class) to add symbols to it. Librarian reads what your writes use; list in reads any other symbols you rely on, or "path::" for a whole file. Name a config setting by its key path in its file, such as "pyproject.toml::tool.ruff"; it has one aspect, its value, and a write to it clashes with any write or read of a setting above or below it. State your intent: other agents see it on conflict.'
-RENEW: Final = "Extend all your holds. Call every few minutes while you work."
+RENEW: Final = "Extend the holds you claimed. Call every few minutes while you work. Holds the write hook took for your edits are not extended: they expire on their own."
 RELEASE: Final = (
     "Release your holds on the given symbols, or all of them when you finish."
 )

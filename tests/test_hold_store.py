@@ -96,6 +96,10 @@ def _owners(store: HoldStore, symbol_id: SymbolId) -> FrozenList[Held]:
     return touching(symbol_id, live=store.active(), session=SESSION)
 
 
+def _every(_held: Held) -> bool:
+    return True
+
+
 def _later(store: HoldStore, clock: FakeClock, seconds: float) -> HoldStore:
     return replace(store, clock=FakeClock(now=clock.now + seconds))
 
@@ -118,11 +122,24 @@ def test_a_signature_hold_covers_a_body_write(store: HoldStore) -> None:
 
 def test_holds_expire_and_renew(store: HoldStore, clock: FakeClock) -> None:
     assert _claim(store, "a", Aspect.BODY, TOTAL).ok
-    assert _later(store, clock, 500).renew(A) == 1
+    assert _later(store, clock, 500).renew(A, renewable=_every) == 1
     assert _owners(_later(store, clock, 1000), TOTAL)
     later = _later(store, clock, 1700)
     assert not _owners(later, TOTAL)
     assert _claim(later, "b", Aspect.BODY, TOTAL).ok
+
+
+def test_renew_skips_the_holds_it_is_not_asked_to_renew(
+    store: HoldStore, clock: FakeClock
+) -> None:
+    assert _claim(store, "a", Aspect.BODY, TOTAL).ok
+    assert _claim(store, "a", Aspect.BODY, VAT).ok
+    kept = FrozenList(held.id for held in store.holds_for(A))[:1]
+    later = _later(store, clock, 500)
+    assert later.renew(A, renewable=lambda held: held.id in kept) == 1
+    assert [held.id for held in _later(store, clock, 1000).holds_for(A)] == [
+        *kept
+    ]
 
 
 def test_an_expired_hold_is_gone_once_seen_late(
