@@ -1,4 +1,6 @@
+from functools import partial
 from typing import Final
+lazy from collections.abc import Mapping, Sequence
 lazy from pathlib import Path
 
 from std.collections import FrozenList, FrozenOrderedDict, FrozenOrderedSet
@@ -7,11 +9,36 @@ from librarian.core.digests import Digest
 from librarian.core.edges import Edge, EdgeKind, Evidence
 from librarian.core.graph import affected_tests
 from librarian.core.holds import Commit
+from librarian.core.lockfiles import Environment
+from librarian.core.packages import (
+    NO_ENTRIES,
+    NO_PACKAGES,
+    Package,
+    PackageGraph,
+    PackageName,
+)
 from librarian.core.recordings import Recording
 from librarian.core.scip import NO_CONTENTS
-from tests.recorded import present, recorded_repo, repo_sources, stored
+from librarian.core.selection import ImportRows
+from librarian.core.tree import FileTree, file_tree
+from tests.recorded import (
+    RECORDED_STAMP,
+    present,
+    recorded_contents,
+    recorded_repo,
+    repo_sources,
+    stored,
+)
 from tests.scip_fixtures import CALLER
-from tests.support import BILLING, entry, repo_path, symbol, symbols
+from tests.support import (
+    BILLING,
+    entry,
+    repo_path,
+    symbol,
+    symbols,
+    tracked_directory,
+    tracked_file,
+)
 lazy from librarian.shell.infrastructure.graph import GraphStore
 
 AMOUNT: Final = symbol("billing.py::Invoice.amount")
@@ -22,6 +49,7 @@ CALLS: Final = Edge(
     src=REPORT, dst=TOTAL, kind=EdgeKind.CALL, path=repo_path("caller.py")
 )
 REPO: Final = "billing"
+IMPORTS: Final = "imports-py"
 TEST_FILE: Final = repo_path("tests/test_billing.py")
 
 
@@ -109,7 +137,7 @@ def test_a_store_reparses_only_changed_files_and_drops_removed_ones(
         (path, data) for path, data in sources.items() if path != "caller.py"
     )
     assert stored(graph, gone).removed == 1
-    assert graph.symbol(REPORT) is None
+    assert REPORT not in graph.symbols_by_id((REPORT,))
 
 
 def test_reverting_an_edit_restores_exactness(tmp_path: Path) -> None:
@@ -191,3 +219,119 @@ def test_recordings_of_one_run_merge_and_a_new_run_replaces(
         str(AMOUNT),
     ))
     assert _ran(graph, "two", str(REPORT)) == FrozenOrderedSet((str(REPORT),))
+
+
+def _store(db: Path, sources: Mapping[str, bytes]) -> GraphStore:
+    graph = GraphStore.open(db)
+    _ = stored(graph, sources)
+    return graph
+
+
+def _warm(
+    tmp_path: Path, sources: Mapping[str, bytes], *, packages: PackageGraph
+) -> GraphStore:
+    graph = _store(tmp_path / "warm.db", sources)
+    _ = graph.file_imports(packages)
+    return graph
+
+
+def _fresh_imports(
+    tmp_path: Path, sources: Mapping[str, bytes], *, packages: PackageGraph
+) -> ImportRows:
+    return _store(tmp_path / "fresh.db", sources).file_imports(packages)
+
+
+def test_import_rows_after_an_edit_match_a_fresh_build(tmp_path: Path) -> None:
+    sources = repo_sources(IMPORTS)
+    graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
+    edited = FrozenOrderedDict({
+        **sources,
+        "b.py": b"import os\n\n\ndef b_fn():\n    return os.sep\n",
+    })
+    _ = stored(graph, edited)
+    assert graph.file_imports(NO_PACKAGES) == _fresh_imports(
+        tmp_path, edited, packages=NO_PACKAGES
+    )
+
+
+def test_import_rows_after_a_new_file_match_a_fresh_build(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict({
+        **repo_sources(IMPORTS),
+        "c.py": b"from d import d_fn\n\n\ndef c_fn():\n    return d_fn()\n",
+    })
+    graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
+    added = FrozenOrderedDict({
+        **sources,
+        "d.py": b"def d_fn():\n    return 1\n",
+    })
+    _ = stored(graph, added)
+    assert graph.file_imports(NO_PACKAGES) == _fresh_imports(
+        tmp_path, added, packages=NO_PACKAGES
+    )
+
+
+def test_import_rows_after_an_index_load_match_a_fresh_build(
+    tmp_path: Path,
+) -> None:
+    graph = _named(tmp_path)
+    _ = graph.file_imports(NO_PACKAGES)
+    sources = repo_sources(REPO)
+    graph.load_index(RECORDED_STAMP, contents=recorded_contents(REPO, sources))
+    fresh = recorded_repo(REPO, tmp_path / "fresh.db").graph
+    assert graph.file_imports(NO_PACKAGES) == fresh.file_imports(NO_PACKAGES)
+
+
+def _core_package(tree: FileTree) -> PackageGraph:
+    name = PackageName("@w/core")
+    return PackageGraph(
+        packages=FrozenOrderedDict({
+            name: Package(
+                name=name,
+                manifest=tracked_file(tree, "packages/core/package.json"),
+                root=tracked_directory(tree, "packages/core"),
+                entries=NO_ENTRIES,
+            )
+        }),
+        depends=FrozenOrderedDict(),
+    )
+
+
+def test_import_rows_under_new_packages_match_a_fresh_build(
+    tmp_path: Path,
+) -> None:
+    sources = FrozenOrderedDict({
+        "packages/core/package.json": b'{"name": "@w/core"}',
+        "packages/core/src/index.ts": b"export const f = 1;\n",
+        "packages/app/a.ts": b'import { f } from "@w/core";\n',
+    })
+    packages = _core_package(file_tree(FrozenList(map(repo_path, sources))))
+    graph = _warm(tmp_path, sources, packages=NO_PACKAGES)
+    assert graph.file_imports(packages) == _fresh_imports(
+        tmp_path, sources, packages=packages
+    )
+    assert graph.file_imports(packages) != graph.file_imports(NO_PACKAGES)
+
+
+def _scanned(listing: Sequence[str]) -> Environment:
+    return Environment(
+        listing=FrozenList(listing),
+        modules=FrozenOrderedDict(
+            (name, FrozenOrderedSet((PackageName(name), PackageName("shared"))))
+            for name in listing
+        ),
+    )
+
+
+def test_an_environment_is_scanned_again_only_for_a_new_listing(
+    tmp_path: Path,
+) -> None:
+    graph = _named(tmp_path)
+    first = FrozenList(("a-1.0.dist-info", "b-2.0.dist-info"))
+    kept = graph.environment(first, scan=partial(_scanned, first))
+    assert graph.environment(first, scan=partial(_scanned, ())) == kept
+    second = FrozenList(("a-1.1.dist-info",))
+    assert graph.environment(
+        second, scan=partial(_scanned, second)
+    ) == _scanned(second)

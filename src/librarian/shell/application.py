@@ -59,17 +59,11 @@ from librarian.core.keys import (
     Opened,
     Provenance,
 )
-from librarian.core.lockfiles import NO_ENVIRONMENT, Configs, third_party_paths
+from librarian.core.lockfiles import Configs, third_party_paths
 from librarian.core.notices import AgentAt, by_others, since_base
 from librarian.core.packages import NO_PACKAGES, DuplicatePackage, package_graph
 from librarian.core.recordings import CodeStart, ModuleStart, Recording, ran
-from librarian.core.resync import (
-    Since,
-    carried,
-    current,
-    resynced,
-    stale_configs,
-)
+from librarian.core.resync import Since, carried, resynced, stale_configs
 from librarian.core.selection import Graph, import_graph, tree_files
 from librarian.core.settings import (
     NO_KEYS,
@@ -283,6 +277,10 @@ class SymbolGraph(Protocol):
     def symbol_edges(self) -> FrozenList[Edge]: ...
 
     def file_imports(self, packages: PackageGraph) -> ImportRows: ...
+
+    def environment(
+        self, listing: Sequence[str], *, scan: Callable[[], Environment]
+    ) -> Environment: ...
 
     def changed_rows(
         self, paths: OrderedSet[RepoPath], *, packages: PackageGraph
@@ -646,7 +644,7 @@ class Librarian:
         digests = checkout.digests(tree, status=checkout.status())
         stale = stale_configs(session, digests=digests)
         configs = carried(session, fresh=self._decoded(stale, digests=digests))
-        environment = self._environment(session.graph.configs.environment)
+        environment = self._environment()
         match package_graph(configs.manifests.values(), tree=tree):
             case DuplicatePackage() as duplicate:
                 return duplicate
@@ -687,7 +685,7 @@ class Librarian:
                 packages=packages,
                 digests=digests,
                 configs=configs,
-                environment=self._environment(NO_ENVIRONMENT),
+                environment=self._environment(),
             ),
             unlinked=unlinked,
         )
@@ -729,12 +727,12 @@ class Librarian:
             ),
         )
 
-    def _environment(self, previous: Environment) -> Environment:
+    def _environment(self) -> Environment:
         root = self.checkout.root
         listing = dist_infos(root)
-        if current(previous, listing=listing):
-            return previous
-        return environment(root, listing=listing)
+        return self.graph.environment(
+            listing, scan=partial(environment, root, listing=listing)
+        )
 
     def _check(
         self,
