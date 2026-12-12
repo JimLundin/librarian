@@ -589,6 +589,7 @@ def _exceptions_session(text: str) -> KeySession:
         digests=FrozenOrderedDict((
             (repo_path(EXCEPTIONS_FILE), regular(text)),
         )),
+        provenance=PROVENANCE,
     )
 
 
